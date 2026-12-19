@@ -5,7 +5,8 @@
 //! Methods: the app's `ping`, `command.run {id, params?}`, `command.list {filter?}`,
 //! `session.inspect`, plus `command.batch {steps}`, `project.open {path}`,
 //! `project.save {path?}`, `mesh.import {path, resolution?, name?}`,
-//! `mesh.reimport {path?, preserveStrokes?}`, `mesh.export {path, format?, recomputeNormals?}`,
+//! `mesh.reimport {path?, preserveStrokes?, importCameras?}`,
+//! `mesh.reimportWithCameras {path?, preserveStrokes?, importCameras}`, `mesh.export {path, format?, recomputeNormals?}`,
 //! `bake.mesh.add {path, cage?}`,
 //! `resource.import {path}`, `material.save {path, layer?, name?}`, `material.load {path}`
 //! (workspace-scoped versions of the engine commands),
@@ -29,6 +30,9 @@ use crate::{AutomationError, Headless, bad};
 /// How long a TCP connection may stay silent between requests before the server closes it (10 minutes)
 const MCP_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+/// Older windows ignore extra reimport options, but reject an unknown method before editing
+pub const REIMPORT_WITH_CAMERAS: &str = "mesh.reimportWithCameras";
+
 pub const METHODS: &[&str] = &[
     "ping",
     "methods",
@@ -40,6 +44,7 @@ pub const METHODS: &[&str] = &[
     "project.save",
     "mesh.import",
     "mesh.reimport",
+    REIMPORT_WITH_CAMERAS,
     "mesh.export",
     "bake.mesh.add",
     "resource.import",
@@ -98,7 +103,14 @@ impl Headless {
             "project.open" => self.open(required(p, "path")?),
             "project.save" => self.save(str_of(p, "path")),
             "mesh.import" => self.import_mesh(required(p, "path")?, u32_of(p, "resolution")?, str_of(p, "name")),
-            "mesh.reimport" => self.reimport_mesh(str_of(p, "path"), bool_of(p, "preserveStrokes")?),
+            "mesh.reimport" | REIMPORT_WITH_CAMERAS => {
+                let cameras = p.get("importCameras").map(|v| v.as_bool().ok_or_else(|| bad("`importCameras` must be true or false"))).transpose()?;
+                if method == REIMPORT_WITH_CAMERAS && cameras.is_none() {
+                    return Err(bad("`importCameras` is required"));
+                }
+
+                self.reimport_mesh_with_cameras(str_of(p, "path"), bool_of(p, "preserveStrokes")?, cameras)
+            }
             "mesh.export" => self.export_mesh(required(p, "path")?, str_of(p, "format"), bool_of(p, "recomputeNormals")?),
             "bake.mesh.add" => self.add_bake_mesh(required(p, "path")?, bool_of(p, "cage")?),
             "resource.import" => self.import_resource(required(p, "path")?),
@@ -255,6 +267,19 @@ mod tests {
     fn session() -> Mutex<Headless> {
         let s = texturecraft_engine::Session::new_project("t", texturecraft_engine::geom::primitives::cube(2.0), "builtin:cube", None, 128).unwrap();
         Mutex::new(Headless::new(s, Filesystem::Denied))
+    }
+
+    #[test]
+    fn reload_cameras_rpc_reuses_the_saved_choice_without_reading_a_host_path() {
+        let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        let s = texturecraft_engine::Session::from_mesh_bytes("triangle.obj", obj, 128, "t").unwrap();
+        let mut h = Headless::new(s, Filesystem::Denied);
+        h.handle("mesh.reimport", &json!({"importCameras":true})).unwrap();
+        h.handle("mesh.reimport", &json!({})).unwrap();
+        assert!(h.session.doc.project.mesh_import_cameras);
+        assert!(h.handle("mesh.reimport", &json!({"importCameras":1})).is_err());
+        h.handle("mesh.reimport", &json!({"importCameras":false})).unwrap();
+        assert!(!h.session.doc.project.mesh_import_cameras);
     }
 
     #[test]

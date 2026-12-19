@@ -33,9 +33,7 @@ use texturecraft_engine::project_cmds::{MAX_PROJECT_NAME_CHARS, validate_project
 use crate::TextureCraftApp;
 use crate::file_dialogs::Bound;
 use crate::i18n::{tr, trf};
-use crate::project_form::{
-    ColorManagement, NOT_AVAILABLE, auto_unwrap_field, color_management_section, physical_size_section, tangent_space_field, uv_layout_radios,
-};
+use crate::project_form::{ColorManagement, auto_unwrap_field, color_management_section, physical_size_section, tangent_space_field, uv_layout_radios};
 use crate::state::ProjectConfig;
 
 /// The menu command that opens the dialog, which the host keeps with its result and automation lists as its key.
@@ -64,6 +62,7 @@ pub(crate) fn open(app: &mut TextureCraftApp) {
     let value = ProjectConfig {
         mesh: None,
         reimport: false,
+        import_cameras: app.session.doc.project.mesh_import_cameras,
         preserve: true,
         draft_name: None,
         normal_format: None,
@@ -157,7 +156,7 @@ fn apply(app: &mut TextureCraftApp, config: ProjectConfig, facts: &ProjectFacts)
     }
 
     // Apply the mesh first so a failed mesh change leaves the remaining settings untouched
-    let mesh_applied = match mesh_command(chosen, reimport.as_deref(), config.preserve) {
+    let mesh_applied = match mesh_command(chosen, reimport.as_deref(), config.preserve, config.import_cameras) {
         Some((command, params)) => app.run(command, params).is_some(),
         None => true,
     };
@@ -189,10 +188,10 @@ fn apply(app: &mut TextureCraftApp, config: ProjectConfig, facts: &ProjectFacts)
 
 /// The command OK runs for the mesh: the project moves to `chosen`, or `reimport` (the project's
 /// own file, when Reimport mesh is ticked) is read again. `preserve` is the Import settings box.
-fn mesh_command(chosen: Option<&str>, reimport: Option<&str>, preserve: bool) -> Option<(&'static str, Value)> {
+fn mesh_command(chosen: Option<&str>, reimport: Option<&str>, preserve: bool, import_cameras: bool) -> Option<(&'static str, Value)> {
     match (chosen, reimport) {
-        (Some(path), _) => Some(("file.changeMesh", json!({"path": path, "preserveStrokes": preserve}))),
-        (None, Some(path)) => Some(("file.reimportMesh", json!({"path": path, "preserveStrokes": preserve}))),
+        (Some(path), _) => Some(("file.changeMesh", json!({"path": path, "preserveStrokes": preserve, "importCameras": import_cameras}))),
+        (None, Some(path)) => Some(("file.reimportMesh", json!({"path": path, "preserveStrokes": preserve, "importCameras": import_cameras}))),
         (None, None) => None,
     }
 }
@@ -338,6 +337,7 @@ impl StackDialog for ProjectConfigDialog {
             "mesh": facts.chosen(config),
             "reimport": config.reimport,
             "preserve": config.preserve,
+            "importCameras": config.import_cameras,
             "name": config.draft_name.as_deref().unwrap_or(&facts.name),
             "normalFormat": format_key(config.normal_format.unwrap_or(facts.normal_format)),
             "colorManagement": color_key(config.color_management),
@@ -363,6 +363,13 @@ impl StackDialog for ProjectConfigDialog {
                     return Err(inactive());
                 }
                 config.reimport = on;
+            }
+            "importCameras" => {
+                let on = value.as_bool().ok_or_else(rejects)?;
+                if !facts.importing(config) {
+                    return Err(inactive());
+                }
+                config.import_cameras = on;
             }
             "preserve" => {
                 let on = value.as_bool().ok_or_else(rejects)?;
@@ -465,12 +472,12 @@ fn settings_rows(ui: &mut Ui, config: &mut ProjectConfig, facts: &ProjectFacts) 
 
     // Import settings matter only when a mesh will be read
     TitleRow::new(tr("Import settings")).strength(HeaderStrength::Subheading).show(ui);
-    Checkbox::new(Bind::given(false))
-        .label(tr("Import cameras"))
-        .enabled(false)
-        .tooltip(TooltipSpec::new(tr("Keep the cameras stored in the mesh file")).disabled_text(tr(NOT_AVAILABLE)))
-        .show(ui);
     let importing = facts.importing(config);
+    Checkbox::new(Bind::bound(&mut config.import_cameras))
+        .label(tr("Import cameras"))
+        .enabled(importing)
+        .tooltip(tr("Add mesh cameras and update imported cameras with matching names. Keep saved views."))
+        .show(ui);
     Checkbox::new(Bind::bound(&mut config.preserve))
         .label(tr("Preserve stroke positions on mesh"))
         .enabled(importing)
@@ -486,15 +493,17 @@ mod tests {
     #[test]
     fn the_import_setting_goes_to_the_command() {
         for preserve in [true, false] {
-            let (command, params) = mesh_command(Some("/a/b.obj"), None, preserve).unwrap();
+            let (command, params) = mesh_command(Some("/a/b.obj"), None, preserve, !preserve).unwrap();
+            assert_eq!(params["importCameras"], !preserve);
 
             assert_eq!((command, params["preserveStrokes"].as_bool()), ("file.changeMesh", Some(preserve)));
 
-            let (command, params) = mesh_command(None, Some("/a/c.obj"), preserve).unwrap();
+            let (command, params) = mesh_command(None, Some("/a/c.obj"), preserve, !preserve).unwrap();
+            assert_eq!(params["importCameras"], !preserve);
 
             assert_eq!((command, params["preserveStrokes"].as_bool(), params["path"].as_str()), ("file.reimportMesh", Some(preserve), Some("/a/c.obj")));
         }
 
-        assert!(mesh_command(None, None, true).is_none(), "nothing to read");
+        assert!(mesh_command(None, None, true, true).is_none(), "nothing to read");
     }
 }

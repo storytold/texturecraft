@@ -98,6 +98,262 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
 }
 
 #[test]
+fn reload_cameras_uses_only_the_embedded_copy_or_an_agent_path() {
+    let folder = TempDir::new("agent-camera-reload");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let method = "mesh.reimportWithCameras";
+    let mesh = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::fs::write(folder.join("new.obj"), mesh).unwrap();
+    app.session = texturecraft_engine::Session::from_mesh_bytes("old.obj", mesh, 128, "scene").unwrap();
+
+    for enabled in [true, false] {
+        let params = json!({"importCameras": enabled, "path": null});
+        assert_eq!(handle(app, &ctx, method, &params)["ok"], true);
+        assert_eq!(app.session.doc.project.mesh_import_cameras, enabled);
+    }
+
+    let enabled = json!({"importCameras":true});
+    assert_eq!(handle(app, &ctx, method, &enabled)["ok"], true);
+    assert!(app.session.doc.project.mesh_import_cameras);
+    let path = json!({"path":"new.obj","importCameras":false});
+    assert_eq!(handle(app, &ctx, method, &path)["ok"], false);
+    assert_eq!(handle_agent(app, &ctx, method, &json!({"path":"new.obj"}), &scope)["ok"], false);
+    assert!(app.session.doc.project.mesh_import_cameras);
+    assert_eq!(handle_agent(app, &ctx, method, &path, &scope)["ok"], true);
+    assert!(!app.session.doc.project.mesh_import_cameras);
+    assert_eq!(app.session.doc.project.mesh_file, "new.obj");
+}
+
+/// Two identically named views start at the same pose. Only one lens changes on reload
+fn identical_bookmarks(refreshed_index: usize) -> (texturecraft_engine::Session, Vec<u8>, texturecraft_engine::core::Camera) {
+    let camera = |fov| json!({"name":"Shot","type":"perspective","perspective":{"yfov":fov,"znear":0.1}});
+    let mesh = serde_json::to_vec(&json!({
+        "asset":{"version":"2.0"},
+        "buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],
+        "bufferViews":[{"buffer":0, "byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "cameras":[camera(0.8), camera(0.5)],
+        "nodes":[{"mesh":0},{"camera":0,"translation":[0.5,0.5,4.0]},{"camera":1,"translation":[0.5,0.5,4.0]}],
+        "scenes":[{"nodes":[0,1,2]}],"scene":0
+    }))
+    .unwrap();
+    let mut session = texturecraft_engine::Session::from_mesh_bytes("shot.gltf", &mesh, 128, "scene").unwrap();
+    let views = &mut session.doc.project.cameras;
+    let unchanged_index = 1 - refreshed_index;
+    let refreshed = views[refreshed_index].clone();
+    assert_ne!(views[unchanged_index].fov, refreshed.fov);
+    views[refreshed_index] = views[unchanged_index].clone();
+    session.doc.project.mesh_import_cameras = true;
+    (session, mesh, refreshed)
+}
+
+fn reload_during_imported_glide(method: &str, changed: bool) {
+    let folder = TempDir::new("agent-reload-bookmark");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let remove_first = method == "remove";
+    let refreshed_index = usize::from(!remove_first);
+    let unchanged_index = 1 - refreshed_index;
+    let (mut session, mesh, refreshed) = identical_bookmarks(refreshed_index);
+    if remove_first {
+        session.doc.project.cameras.insert(0, texturecraft_engine::core::Camera::default());
+    }
+    h.state_mut().session = session;
+    h.run_steps(3);
+
+    let app = h.state_mut();
+    let start = app.session.camera;
+    if changed {
+        app.run("camera.bookmark2", json!({})).unwrap();
+    } else {
+        app.run("camera.select", json!({"index": unchanged_index + usize::from(remove_first)})).unwrap();
+    }
+    if remove_first {
+        let request = json!({"id":"camera.remove","params":{"index":0}});
+        assert_eq!(handle(app, &ctx, "command.run", &request)["ok"], true);
+    }
+    let params = json!({"importCameras": true});
+    match method {
+        "file.changeMesh" => {
+            let path = folder.join("updated.gltf");
+            std::fs::write(&path, mesh).unwrap();
+            app.run(method, json!({"path": path, "importCameras": true})).unwrap();
+        }
+        "file.reimportMesh" | "remove" => {
+            app.run("file.reimportMesh", params).unwrap();
+        }
+        "command.run" => {
+            let request = json!({"id":"file.reimportMesh","params":params});
+            assert_eq!(handle(app, &ctx, method, &request)["ok"], true);
+        }
+        "bridge" => assert_eq!(handle(app, &ctx, "mesh.reimportWithCameras", &params)["ok"], true),
+        "mesh.reimport" => assert_eq!(handle_agent(app, &ctx, method, &json!({}), &scope)["ok"], true),
+        _ => assert_eq!(handle_agent(app, &ctx, method, &params, &scope)["ok"], true),
+    }
+    assert_eq!(app.session.doc.project.cameras[refreshed_index], refreshed);
+    assert_eq!(app.session.camera, start, "{method} changed the live frame");
+    h.run_steps(60);
+    let session = &h.state().session;
+    if changed {
+        assert_eq!(session.camera, start, "{method} resumed the old bookmark");
+    } else {
+        assert_ne!(session.camera, start);
+        assert_eq!(texturecraft_engine::camera_cmds::current(session), Some(unchanged_index));
+    }
+}
+
+#[test]
+fn desktop_reload_drops_an_ambiguous_glide_after_undo_or_redo() {
+    for redo in [false, true] {
+        let mut h = harness(false);
+        let ctx = h.ctx.clone();
+        let (mut session, _, refreshed) = identical_bookmarks(usize::from(!redo));
+        session.doc.project.cameras.insert(0, texturecraft_engine::core::Camera::default());
+        h.state_mut().session = session;
+        h.run_steps(3);
+
+        let app = h.state_mut();
+        app.run("camera.remove", json!({"index":0})).unwrap();
+        if redo {
+            app.run("edit.undo", json!({})).unwrap();
+        }
+        let start = app.session.camera;
+        app.run("camera.bookmark2", json!({})).unwrap();
+        if redo {
+            let request = json!({"id":"edit.redo"});
+            assert_eq!(handle(app, &ctx, "command.run", &request)["ok"], true);
+        } else {
+            app.run("edit.undo", json!({})).unwrap();
+        }
+        app.run("file.reimportMesh", json!({})).unwrap();
+        let moved_to = if redo { 0 } else { 2 };
+        assert_eq!(app.session.doc.project.cameras[moved_to], refreshed);
+        assert_eq!(app.session.camera, start);
+        h.run_steps(60);
+        assert_eq!(h.state().session.camera, start);
+    }
+}
+
+#[test]
+fn desktop_reload_after_undoing_a_rename_stops_only_bookmark_glides() {
+    for (view, control) in [("camera.bookmark2", false), ("camera.select", true), ("camera.view.back", true)] {
+        let mut h = harness(false);
+        let ctx = h.ctx.clone();
+        let (session, _, refreshed) = identical_bookmarks(1);
+        h.state_mut().session = session;
+        h.run_steps(3);
+
+        let app = h.state_mut();
+        app.run("camera.rename", json!({"index":1, "to":"Local"})).unwrap();
+        assert!(!app.session.doc.project.cameras[1].from_mesh);
+        let start = app.session.camera;
+        let params = if view == "camera.select" { json!({"index":1}) } else { json!({}) };
+        app.run(view, params).unwrap();
+        if control {
+            assert_eq!(handle(app, &ctx, "command.run", &json!({"id":"edit.undo"}))["ok"], true);
+        } else {
+            app.run("edit.undo", json!({})).unwrap();
+        }
+        assert!(app.session.doc.project.cameras[1].from_mesh);
+        app.run("file.reimportMesh", json!({"importCameras":true})).unwrap();
+        assert_eq!(app.session.doc.project.cameras[1], refreshed);
+        assert_eq!(app.session.camera, start);
+        h.run_steps(60);
+        let camera = h.state().session.camera;
+        if view == "camera.view.back" {
+            assert!((camera.eye() - camera.target).normalize().z < -0.999);
+        } else {
+            assert_eq!(camera, start, "{view} resumed the old bookmark");
+        }
+    }
+}
+
+#[test]
+fn desktop_reload_keeps_a_glide_after_an_unrelated_undo() {
+    let mut h = harness(false);
+    h.state_mut().session = identical_bookmarks(1).0;
+    h.run_steps(3);
+    let app = h.state_mut();
+    app.run("layer.add.fill", json!({"roughness":0.5})).unwrap();
+    app.run("camera.bookmark1", json!({})).unwrap();
+    app.run("edit.undo", json!({})).unwrap();
+    app.run("file.reimportMesh", json!({})).unwrap();
+    h.run_steps(60);
+    assert_eq!(texturecraft_engine::camera_cmds::current(&h.state().session), Some(0));
+}
+
+#[test]
+fn desktop_reload_follows_the_replaced_bookmark_after_an_earlier_removal() {
+    reload_during_imported_glide("remove", true);
+}
+
+#[test]
+fn desktop_reload_follows_the_unchanged_bookmark_after_an_earlier_removal() {
+    reload_during_imported_glide("remove", false);
+}
+
+#[test]
+fn desktop_reload_cancels_the_glide_to_a_replaced_bookmark() {
+    reload_during_imported_glide("file.reimportMesh", true);
+    reload_during_imported_glide("file.changeMesh", true);
+    reload_during_imported_glide("command.run", true);
+    reload_during_imported_glide("bridge", true);
+}
+
+#[test]
+fn agent_reload_cancels_the_glide_to_a_replaced_bookmark() {
+    reload_during_imported_glide("mesh.reimport", true);
+    reload_during_imported_glide("mesh.reimportWithCameras", true);
+}
+
+#[test]
+fn agent_reload_keeps_a_glide_to_an_unchanged_bookmark() {
+    reload_during_imported_glide("mesh.reimportWithCameras", false);
+}
+
+#[test]
+fn agent_reload_only_interrupts_a_camera_glide_when_it_reframes_the_mesh() {
+    let folder = TempDir::new("agent-reload-glide");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let mesh = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    h.state_mut().session = texturecraft_engine::Session::from_mesh_bytes("mesh.obj", mesh, 128, "scene").unwrap();
+
+    h.run_steps(3);
+    for (method, params) in [("mesh.reimport", json!({})), ("mesh.reimportWithCameras", json!({"importCameras": true}))] {
+        for failure in [true, false] {
+            h.state_mut().run("camera.set", json!({"yaw": 70, "pitch": 30})).unwrap();
+            // Issue the reload before the next frame, while the glide is still pending
+            h.state_mut().run("camera.view.back", json!({})).unwrap();
+            let before = h.state().session.camera;
+            let mut request = params.clone();
+            if failure {
+                request["path"] = json!("missing.obj");
+            }
+            let reply = handle_agent(h.state_mut(), &ctx, method, &request, &scope);
+            assert_eq!(reply["ok"], !failure, "{method} {reply}");
+            let after = h.state().session.camera;
+            h.run_steps(60);
+            let final_view = h.state().session.camera;
+            if failure {
+                assert_eq!(after, before);
+                assert_ne!(final_view, before);
+                assert!((final_view.eye() - final_view.target).normalize().z < -0.999);
+            } else {
+                assert_ne!(after, before);
+                assert_eq!(final_view, after, "{method} resumed the previous glide");
+            }
+        }
+    }
+}
+
+#[test]
 fn an_agent_keeps_the_project_with_unsaved_changes() {
     let folder = TempDir::new("agent-unsaved");
     let scope = scope(&folder);

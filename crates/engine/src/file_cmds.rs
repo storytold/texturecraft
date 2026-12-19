@@ -83,7 +83,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Reimport mesh",
             ["Edit"],
             None,
-            "{path?, preserveStrokes?: bool (painted pixels follow the surface when the UVs changed; default false)} → {preserved?: texels re-projected}",
+            "{path?, importCameras?: bool (merge mesh cameras by name and remember the choice), preserveStrokes?: bool (painted pixels follow the surface when the UVs changed; default false)} → {preserved?: texels re-projected}",
             always,
             reimport
         ),
@@ -92,7 +92,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Change mesh",
             [],
             None,
-            "{path: the new mesh file, preserveStrokes?: bool (painted pixels follow the surface where the UVs differ; default true)} → {preserved?: texels re-projected}. Keeps layers, texture sets and settings; texture sets map to the new mesh by material index",
+            "{path: the new mesh file, importCameras?: bool (merge mesh cameras by name and remember the choice), preserveStrokes?: bool (painted pixels follow the surface where the UVs differ; default true)} → {preserved?: texels re-projected}. Keeps layers, texture sets and settings; texture sets map to the new mesh by material index",
             always,
             change_mesh
         ),
@@ -156,10 +156,13 @@ fn leaf_of(name: &str) -> String {
 /// with, so its unnamed parts keep their names (and the geometry masks that use them). A saved
 /// UV layout replaces the file's UVs and the automatic unwrap.
 fn read_stored_mesh(project: &Project, ext: &str, bytes: &[u8], saved_layout: Option<&[Vec2]>) -> Result<Mesh> {
-    let stem = std::path::Path::new(&project.mesh_file).file_stem().and_then(|stem| stem.to_str()).filter(|stem| !stem.is_empty()).unwrap_or("mesh");
-    let file_name = format!("{stem}.{ext}");
-
+    let file_name = stored_mesh_name(project, ext);
     import_mesh_geometry(&file_name, bytes, saved_layout.map_or(MeshUvSource::FromFile, MeshUvSource::Saved)).map_err(fe)
+}
+
+fn stored_mesh_name(project: &Project, ext: &str) -> String {
+    let stem = std::path::Path::new(&project.mesh_file).file_stem().and_then(|stem| stem.to_str()).filter(|stem| !stem.is_empty()).unwrap_or("mesh");
+    format!("{stem}.{ext}")
 }
 
 impl Session {
@@ -869,15 +872,51 @@ fn save_copy(s: &mut Session, p: &Value) -> Result<Value> {
     native::save_to(s, &path, false)
 }
 
-/// `file.reimportMesh {path?, preserveStrokes?}`: reimport from `path`, or from the project's own
+#[cfg(not(target_arch = "wasm32"))]
+fn import_cameras_param(p: &Value, cmd: &str) -> Result<Option<bool>> {
+    p.get("importCameras").map(|value| value.as_bool().ok_or_else(|| bad(cmd, "`importCameras` must be true or false"))).transpose()
+}
+
+/// Update imported cameras in place so bookmarks keep their indices. Protect saved and legacy views
+#[cfg(not(target_arch = "wasm32"))]
+fn merge_cameras(project: &mut Project, views: Vec<texturecraft_core::Camera>) {
+    if views.is_empty() {
+        return;
+    }
+    let cameras = &mut project.cameras;
+    // A mesh can contain multiple camera nodes with the same name. Match their original order
+    let mut indices: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut protected = HashSet::new();
+    for (index, camera) in cameras.iter().enumerate().rev() {
+        if camera.from_mesh {
+            indices.entry(camera.name.clone()).or_default().push(index);
+        } else {
+            protected.insert(camera.name.clone());
+        }
+    }
+
+    for view in views {
+        if protected.contains(&view.name) {
+            continue;
+        }
+        if let Some(index) = indices.get_mut(&view.name).and_then(Vec::pop) {
+            cameras[index] = view;
+        } else {
+            cameras.push(view);
+        }
+    }
+}
+
+/// `file.reimportMesh {path?, preserveStrokes?, importCameras?}`: reimport from `path`, or from the project's own
 /// copy of the mesh when there is none. A path given is remembered as the project's mesh path.
 /// The remembered path is never read implicitly (a project file could point it anywhere on the
 /// host); callers that may read host files pass [`Session::remembered_mesh_path`] as `path`.
 #[cfg(not(target_arch = "wasm32"))]
 fn reimport(s: &mut Session, p: &Value) -> Result<Value> {
+    let cameras = import_cameras_param(p, "file.reimportMesh")?;
     let path = strp(p, "path");
     let file = path.map(|path| native::read_mesh("file.reimportMesh", path)).transpose()?;
-    let reply = s.reimport_mesh(file, crate::commands::boolp(p, "preserveStrokes").unwrap_or(false))?;
+    let reply = s.reimport_mesh_with_cameras(file, crate::commands::boolp(p, "preserveStrokes").unwrap_or(false), cameras)?;
     if let Some(path) = path {
         s.doc.project.mesh_path = native::absolute(path);
     }
@@ -886,9 +925,10 @@ fn reimport(s: &mut Session, p: &Value) -> Result<Value> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn change_mesh(s: &mut Session, p: &Value) -> Result<Value> {
+    let cameras = import_cameras_param(p, "file.changeMesh")?.unwrap_or(s.doc.project.mesh_import_cameras);
     let path = native::path_param(p, "path", "file.changeMesh")?;
     let file = native::read_mesh("file.changeMesh", path)?;
-    let reply = s.replace_mesh(Some(file), crate::commands::boolp(p, "preserveStrokes").unwrap_or(true), false)?;
+    let reply = s.replace_mesh(Some(file), crate::commands::boolp(p, "preserveStrokes").unwrap_or(true), false, cameras)?;
 
     // Keep following the original path if the swap fails
     s.doc.project.mesh_path = native::absolute(path);
@@ -907,19 +947,28 @@ impl Session {
     /// With `preserve_strokes`, painted pixels follow the surface. The reply includes
     /// `preserved` when preservation was requested.
     pub fn reimport_mesh(&mut self, file: Option<texturecraft_formats::MeshFile>, preserve_strokes: bool) -> Result<Value> {
-        self.replace_mesh(file, preserve_strokes, self.doc.project.mesh_rebuild_uvs)
+        self.reimport_mesh_with_cameras(file, preserve_strokes, None)
     }
 
-    fn replace_mesh(&mut self, file: Option<texturecraft_formats::MeshFile>, preserve_strokes: bool, rebuild_uvs: bool) -> Result<Value> {
-        let (mesh, replacement_source, warnings, mesh_file) = match file {
+    /// Reimport with an explicit camera choice, or reuse the project's last successful choice
+    pub fn reimport_mesh_with_cameras(&mut self, file: Option<texturecraft_formats::MeshFile>, preserve_strokes: bool, cameras: Option<bool>) -> Result<Value> {
+        self.replace_mesh(file, preserve_strokes, self.doc.project.mesh_rebuild_uvs, cameras.unwrap_or(self.doc.project.mesh_import_cameras))
+    }
+
+    fn replace_mesh(&mut self, file: Option<texturecraft_formats::MeshFile>, preserve_strokes: bool, rebuild_uvs: bool, cameras: bool) -> Result<Value> {
+        use texturecraft_formats::mesh_import::import_mesh_for_reload;
+
+        let ((mesh, views), replacement_source, warnings, mesh_file) = match file {
             Some(file) => {
-                let mesh = import_mesh_geometry(&file.name, &file.bytes, MeshUvSource::from_rebuild_setting(rebuild_uvs)).map_err(fe)?;
+                let mesh = import_mesh_for_reload(&file.name, &file.bytes, MeshUvSource::from_rebuild_setting(rebuild_uvs), cameras).map_err(fe)?;
                 (mesh, Some((ext_of(&file.name), file.bytes)), file.warnings, leaf_of(&file.name))
             }
             None => match &self.mesh_source {
                 Some((ext, bytes)) => {
                     let layout = self.saved_uv_source().map(|source| texturecraft_formats::mesh_import::corner_uvs(source));
-                    let mesh = read_stored_mesh(&self.doc.project, ext, bytes, layout.as_deref())?;
+                    let name = stored_mesh_name(&self.doc.project, ext);
+                    let source = layout.as_deref().map_or(MeshUvSource::FromFile, MeshUvSource::Saved);
+                    let mesh = import_mesh_for_reload(&name, bytes, source, cameras).map_err(fe)?;
                     (mesh, None, Vec::new(), self.doc.project.mesh_file.clone())
                 }
                 None => return Err(bad("file.reimportMesh", "built-in meshes can't be reimported; give `path`")),
@@ -928,6 +977,8 @@ impl Session {
 
         check_materials(&self.doc.project, &mesh)?;
         let mut doc = self.doc.clone();
+        doc.project.mesh_import_cameras = cameras;
+        merge_cameras(&mut doc.project, views);
         let extension = replacement_source.as_ref().map(|(extension, _)| extension).or_else(|| self.mesh_source.as_ref().map(|(extension, _)| extension));
         if let Some(ext) = extension {
             doc.project.mesh = format!("mesh.{ext}");

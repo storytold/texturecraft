@@ -604,6 +604,23 @@ The default keeps a complete authored layout and unwraps meshes that need UVs, i
 With `rebuildUvs: true`, the project file saves the generated layout. Reopening or calling
 `file.reimportMesh` without a path reuses it. Reimporting from a mesh file on disk rebuilds its UVs.
 
+On `file.changeMesh`, `file.reimportMesh` and `mesh.reimport`, set `importCameras` to true to add
+new mesh cameras and refresh imported cameras by exact name. Repeated names match in source order.
+Saved views, renamed cameras and
+cameras from older projects with no recorded origin take precedence over a matching name.
+Missing cameras remain in the project. A successful reload saves the choice for future reloads.
+Omit it to use the project setting, initially off and independent of New Project. Setting it to
+false leaves the camera list alone. If a camera pose cannot be represented, reloading with
+camera import enabled fails before replacing the mesh or changing the project. Disable camera
+import to reload only the geometry. A new project skips unusable camera poses with a warning.
+
+With an explicit camera choice, MCP sends `mesh.reimportWithCameras` to the window. An older
+window rejects that method before reloading. The control bridge reloads the embedded mesh
+when `path` is absent or null and refuses any other value. Live agent paths stay relative
+to the agent read folder. Direct RPC clients talking to an unknown version
+should use this method for either explicit choice, since older `mesh.reimport` and
+`file.reimportMesh` handlers can ignore the option.
+
 | Tool | Params | Notes |
 |---|---|---|
 | `session_inspect` | | The whole session as JSON |
@@ -614,7 +631,7 @@ With `rebuildUvs: true`, the project file saves the generated layout. Reopening 
 | `project_open` | `{path}` | `.tcraft` or a mesh file, relative to the read root |
 | `project_save` | `{path?}` | `.tcraft` (appended if missing), relative to the write root |
 | `mesh_import` | `{path, resolution?}` | New project from .glb/.gltf/.fbx/.dae/.usd/.usda/.usdc/.usdz/.abc/.obj/.ply/.stl; a .gltf's buffers and images and a loose USD layer's textures are read from its folder |
-| `mesh_reimport` | `{path?, preserveStrokes?}` | Reimport the mesh from a file, or (no path) from the project's own copy; bridge mode supports only the latter |
+| `mesh_reimport` | `{path?, preserveStrokes?, importCameras?}` | Reimport the mesh from a file, or (no path) from the project's own copy; bridge mode supports only the latter |
 | `mesh_export` | `{path, format?, recomputeNormals?}` | The mesh as obj, glb, usda, usdc or usdz below the write root; `recomputeNormals: true` writes smooth area-weighted normals on the exported copy (default false) (obj: its .mtl and textures, usda / usdc: textures next to it) → `{path, textures?}` |
 | `bake_mesh_add` | `{path, cage?}` | Add a high-definition mesh for baking, or set the cage → `{name, meshes}` |
 | `resource_import` | `{path}` | Image resource (png, jpg, tga, tif, bmp, webp, exr, hdr) → its name, for `layer.add.image` / `tool.stencil`, or as a mesh map instead of baking it: `textureSet.meshMap.set {ts?, map, image}` (`textureSet.meshMap.clear {ts?, map}` empties the slot); call it once per baked map file (the desktop app's `textureSet.meshMap.import`, which takes host paths, is refused through `command_run`) |
@@ -757,7 +774,8 @@ File access follows `--read-root` / `--write-root` as for MCP.
 | `project.open` | `{path}` |
 | `project.save` | `{path?}` |
 | `mesh.import` | `{path, resolution?, name?}` |
-| `mesh.reimport` | `{path?, preserveStrokes?}` |
+| `mesh.reimport` | `{path?, preserveStrokes?, importCameras?}` |
+| `mesh.reimportWithCameras` | `{path?, preserveStrokes?, importCameras}` |
 | `mesh.export` | `{path, format?, recomputeNormals?}` |
 | `bake.mesh.add` | `{path, cage?}` |
 | `resource.import` | `{path}` |
@@ -913,8 +931,13 @@ Saved cameras (`Project.cameras`, stored in the `.tcraft` file) are the camera b
 `camera.add {name?}` saves the current view, `camera.list` lists them (`current` is the one the view
 is at), `camera.select {index? | name?}` restores one, `camera.rename {index? | name?, to}` and
 `camera.remove {index? | name?}` edit them. `camera.bookmark1` … `camera.bookmark9`
-go to the first nine. Commands jump straight to the view; the desktop UI glides there over about a third
-of a second.
+go to the first nine. Selecting a bookmark returns its zero-based `cameraIndex` with the view,
+even when two cameras share the same name and pose. Removal returns the previous slot
+as `removedIndex` together with the removed name. Commands jump straight to the view.
+The desktop glides there over about a third of a second. If a successful mesh reload replaces
+the destination, the glide stops at the reload view. Select the bookmark again for its new pose.
+Undo or redo that changes the camera list stops a bookmark glide, including when undoing a
+rename lets the mesh update that bookmark again. Fixed views keep gliding.
 
 ## Framing the view
 

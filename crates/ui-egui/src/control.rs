@@ -271,11 +271,12 @@ fn png_reply(w: u32, h: u32, png: Vec<u8>, fit: bool) -> Result<Value, String> {
 
 /// The file tools' methods: an agent opens and saves files only below its agent folders.
 #[cfg(not(target_arch = "wasm32"))]
-const AGENT_FILE_METHODS: [&str; 10] = [
+const AGENT_FILE_METHODS: [&str; 11] = [
     "project.open",
     "project.save",
     "mesh.import",
     "mesh.reimport",
+    texturecraft_automation::rpc::REIMPORT_WITH_CAMERAS,
     "mesh.export",
     "bake.mesh.add",
     "resource.import",
@@ -397,6 +398,7 @@ fn agent_files(app: &mut TextureCraftApp, method: &str, params: &Value, scope: &
     }
 
     let path_before = app.session.path.clone();
+    let camera_before = app.session.camera;
     let closed = texturecraft_engine::Session::closed().map_err(|e| e.to_string())?;
     let session = std::mem::replace(&mut app.session, closed);
     let mut headless = texturecraft_automation::Headless::confined(session, workspace.clone());
@@ -410,9 +412,12 @@ fn agent_files(app: &mut TextureCraftApp, method: &str, params: &Value, scope: &
         let folder = if method == "project.save" { workspace.write_folder() } else { workspace.read_folder() };
         app.session.path = folder.map(|f| f.join(&rel).display().to_string());
     }
-
-    if replaces && result.is_ok() {
-        app.project_replaced();
+    if let Ok(value) = &result {
+        if replaces {
+            app.project_replaced();
+        } else if matches!(method, "mesh.reimport" | texturecraft_automation::rpc::REIMPORT_WITH_CAMERAS) {
+            app.settle_camera_glide("file.reimportMesh", camera_before, value);
+        }
     }
 
     result.map_err(|e| e.to_string())
@@ -723,6 +728,15 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
             Ok(()) => ok(Value::Null),
             Err(error) => err(error),
         },
+        #[cfg(not(target_arch = "wasm32"))]
+        texturecraft_automation::rpc::REIMPORT_WITH_CAMERAS => {
+            // The control bridge only reloads the embedded mesh. Agent paths go through agent_files
+            if !params["path"].is_null() || !params["importCameras"].is_boolean() {
+                return err("the control bridge requires `importCameras` and no path");
+            }
+
+            handle(app, ctx, "command.run", &json!({"id":"file.reimportMesh","params":params}))
+        }
         "debug.holdProgress" => hold_progress(app, params).map_or_else(err, ok),
         "debug.holdPreviews" => match params.get("on").and_then(Value::as_bool) {
             Some(on) => {
@@ -754,7 +768,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
 
             let command_params = params.get("params").unwrap_or(&Value::Null);
             let before = app.session.camera;
-            match texturecraft_engine::execute(&mut app.session, id, command_params) {
+            match app.execute_for_view(id, command_params) {
                 Ok(value) => {
                     if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
                         app.thumbs.refresh_saved_files();
@@ -770,7 +784,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                     }
 
                     // A command that moved the camera takes over from a glide in progress; a projection switch joins it
-                    app.settle_camera_glide(id, before);
+                    app.settle_camera_glide(id, before, &value);
 
                     #[cfg(not(target_arch = "wasm32"))]
                     let value = app.recover_file_open(id, value);

@@ -114,6 +114,7 @@ fn has_cameras(s: &Session) -> std::result::Result<(), String> {
 fn saved(c: &OrbitCamera, name: String) -> Camera {
     Camera {
         name,
+        from_mesh: false,
         target: c.target.to_array(),
         yaw: c.yaw,
         pitch: c.pitch,
@@ -249,7 +250,11 @@ fn select(session: &mut Session, params: &Value) -> Result<Value> {
     }
 
     session.revision = session.revision.wrapping_add(1);
-    Ok(crate::view_cmds::camera_json(session))
+
+    // Distinct bookmarks can share both the same name and the same pose
+    let mut reply = crate::view_cmds::camera_json(session);
+    reply["cameraIndex"] = json!(camera_index);
+    Ok(reply)
 }
 
 /// The fixed views: name, yaw and pitch in degrees. Yaw 0 puts the eye on +Z (the front), yaw 90
@@ -331,7 +336,7 @@ fn remove(s: &mut Session, p: &Value) -> Result<Value> {
             s.selected_camera_name = None;
         }
 
-        Ok(json!({ "removed": c.name }))
+        Ok(json!({ "removed": c.name, "removedIndex": i }))
     })
 }
 
@@ -350,6 +355,7 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
             }
 
             c.name = name.clone();
+            c.from_mesh = false;
         }
         Ok(json!({ "index": i, "name": name }))
     })

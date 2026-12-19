@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
-use super::{FilterParams, SaveParams, TexturecraftMcp};
+use super::{BatchParams, FilterParams, ReimportParams, RunParams, SaveParams, TexturecraftMcp};
 use crate::BridgeClient;
 use crate::agents::SETTINGS_FILE;
 use crate::live::LiveConfig;
@@ -27,6 +27,10 @@ fn folder(tag: &str) -> PathBuf {
 /// A stand-in for the window's agent server (`craft::automation::server`): the challenge handshake
 /// with `token`, then every request answered with `{"window": true}`. Every line is recorded.
 fn agent_server(token: &'static str) -> (u16, Arc<Mutex<Vec<Value>>>) {
+    agent_server_accepting(token, |_| true)
+}
+
+fn agent_server_accepting(token: &'static str, accepts: fn(&str) -> bool) -> (u16, Arc<Mutex<Vec<Value>>>) {
     use craft::automation::security::{AuthStep, ServerHandshake};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -45,7 +49,11 @@ fn agent_server(token: &'static str) -> (u16, Arc<Mutex<Vec<Value>>>) {
                     let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
                     log.lock().unwrap().push(request.clone());
                     let reply = if signed_in {
-                        json!({"id": request["id"], "ok": true, "result": {"window": true}})
+                        if accepts(request["method"].as_str().unwrap_or_default()) {
+                            json!({"id": request["id"], "ok": true, "result": {"window": true}})
+                        } else {
+                            json!({"id": request["id"], "ok": false, "error": "unknown method"})
+                        }
                     } else {
                         let (reply, step) = handshake.reply(&line, token);
                         signed_in = step == AuthStep::Authenticated;
@@ -120,6 +128,35 @@ async fn live_calls_go_to_the_open_window_while_the_switch_allows() {
     assert!(seen.iter().any(|line| line["method"] == "ui.inspect"), "{seen:?}");
     assert!(seen.iter().any(|line| line["method"] == "project.save"), "{seen:?}");
     assert!(!serde_json::to_string(&*seen).unwrap().contains(TOKEN), "the token crossed the wire: {seen:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reload_cameras_does_not_fall_back_to_an_old_window() {
+    let dir = folder("old-window");
+    let (port, seen) = agent_server_accepting(TOKEN, |method| matches!(method, "command.run" | "mesh.reimport" | "ping"));
+    publish(&dir, port);
+    let bridge = TexturecraftMcp::bridge(BridgeClient::signed_in(port, TOKEN.to_string()));
+    let live = live(&dir, |_| true);
+    for m in [&bridge, &live] {
+        let reply = m.mesh_reimport(Parameters(ReimportParams::default())).await.unwrap();
+        assert_ne!(reply.is_error, Some(true));
+
+        seen.lock().unwrap().clear();
+        for cameras in [false, true] {
+            let params = ReimportParams { import_cameras: Some(cameras), ..Default::default() };
+            let reply = m.mesh_reimport(Parameters(params)).await.unwrap();
+            assert_eq!(reply.is_error, Some(true));
+        }
+        let reload = || RunParams { id: "file.reimportMesh".into(), params: Some(json!({"importCameras":true})) };
+        let single = m.command_run(Parameters(reload())).await.unwrap();
+        assert_eq!(single.is_error, Some(true));
+        let batch = m.command_batch(Parameters(BatchParams { steps: vec![reload()] })).await.unwrap();
+        assert_eq!(batch.is_error, Some(true));
+        let requests = seen.lock().unwrap();
+        assert!(requests.iter().any(|r| r["method"] == "mesh.reimportWithCameras" && r["params"]["importCameras"] == false));
+        assert!(!requests.iter().any(|r| r["method"] == "command.run" || r["method"] == "mesh.reimport"));
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

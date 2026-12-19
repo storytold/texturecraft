@@ -327,9 +327,13 @@ impl Headless {
 
     /// Reimport the mesh from `path`, or from the project's own copy, keeping the project.
     pub fn reimport_mesh(&mut self, path: Option<&str>, preserve_strokes: bool) -> Result<Value, AutomationError> {
+        self.reimport_mesh_with_cameras(path, preserve_strokes, None)
+    }
+
+    pub(crate) fn reimport_mesh_with_cameras(&mut self, path: Option<&str>, preserve_strokes: bool, cameras: Option<bool>) -> Result<Value, AutomationError> {
         self.require_project()?;
         let file = path.map(|p| self.read_mesh(p)).transpose()?;
-        Ok(self.session.reimport_mesh(file, preserve_strokes)?)
+        Ok(self.session.reimport_mesh_with_cameras(file, preserve_strokes, cameras)?)
     }
 
     /// Export the working mesh to `path` (obj, glb, usda, usdc or usdz, from `format` or the

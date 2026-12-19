@@ -529,6 +529,9 @@ impl Default for DepthOfField {
 #[serde(default)]
 pub struct Camera {
     pub name: String,
+    /// Only cameras known to come from a mesh may be replaced by name on reload
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_mesh: bool,
     pub target: [f32; 3],
     /// Radians around +Y.
     pub yaw: f32,
@@ -545,7 +548,7 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { name: "Camera".into(), target: [0.0; 3], yaw: 0.0, pitch: 0.0, distance: 5.0, fov: 40.0, ortho: false, orientation: None }
+        Camera { name: "Camera".into(), from_mesh: false, target: [0.0; 3], yaw: 0.0, pitch: 0.0, distance: 5.0, fov: 40.0, ortho: false, orientation: None }
     }
 }
 
@@ -636,6 +639,9 @@ pub struct Project {
     /// reopening; reimporting the mesh from a file rebuilds them again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mesh_rebuild_uvs: bool,
+    /// Merge cameras from the mesh when replacing or reimporting it
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mesh_import_cameras: bool,
     /// Where the mesh file was imported from (the project's "3D mesh path"). Reimport mesh reads
     /// it again from there, so edits made to the file since are picked up. Empty when unknown
     /// (built-in meshes, web imports, projects saved before it was kept).
@@ -666,6 +672,7 @@ impl Project {
             mesh: mesh.into(),
             mesh_file: String::new(),
             mesh_rebuild_uvs: false,
+            mesh_import_cameras: false,
             mesh_path: String::new(),
             normal_format: NormalFormat::OpenGl,
             texture_sets: Vec::new(),

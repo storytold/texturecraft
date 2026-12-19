@@ -316,8 +316,22 @@ pub fn import_mesh_bytes_with_layout(file_name: &str, bytes: &[u8], corner_uvs: 
 /// Read validated geometry for project open and mesh replacement, which keep the project's cameras
 /// and do not need the import dialog's UV coverage report.
 pub fn import_mesh_geometry(file_name: &str, bytes: &[u8], uv_source: MeshUvSource<'_>) -> Result<Mesh> {
-    let (mesh, _, _) = complete_mesh(read(file_name, bytes)?, uv_source)?;
-    Ok(mesh)
+    Ok(import_mesh_for_reload(file_name, bytes, uv_source, false)?.0)
+}
+
+/// Read geometry and optionally its cameras in one pass, without building the import dialog's UV report
+pub fn import_mesh_for_reload(file_name: &str, bytes: &[u8], uv_source: MeshUvSource<'_>, cameras: bool) -> Result<(Mesh, Vec<texturecraft_core::Camera>)> {
+    let mut raw = read(file_name, bytes)?;
+    let raw_cameras = std::mem::take(&mut raw.cameras);
+    let (mesh, _, _) = complete_mesh(raw, uv_source)?;
+    let views = if cameras { orbit_cameras(&raw_cameras, &mesh) } else { Vec::new() };
+
+    // A skipped camera could shift which existing shot a later duplicate name updates
+    if cameras && views.len() != raw_cameras.len() {
+        return Err(FormatError::Invalid("a mesh camera has an unusable pose. Turn off Import cameras to reload the mesh alone".into()));
+    }
+
+    Ok((mesh, views))
 }
 
 /// The UV of every triangle corner, in index order: a layout that [`import_mesh_bytes_with_layout`]
@@ -530,8 +544,11 @@ fn finish_with_layout(mut raw: RawMesh, uv_source: MeshUvSource<'_>) -> Result<I
     let raw_cameras = std::mem::take(&mut raw.cameras);
     let (mesh, warnings, uvs_generated) = complete_mesh(raw, uv_source)?;
 
-    let report = report(&mesh, uvs_generated, warnings);
+    let mut report = report(&mesh, uvs_generated, warnings);
     let cameras = orbit_cameras(&raw_cameras, &mesh);
+    if cameras.len() != raw_cameras.len() {
+        report.warnings.push("mesh cameras with unusable poses were skipped".into());
+    }
 
     Ok(ImportedMesh { mesh, report, cameras })
 }
@@ -631,6 +648,10 @@ fn orbit_cameras(raw: &[RawCamera], mesh: &Mesh) -> Vec<texturecraft_core::Camer
             let f = c.forward.try_normalize()?;
             let distance = (center - c.eye).dot(f).max(radius * 0.1);
             let target = c.eye + f * distance;
+            if !distance.is_finite() || !target.is_finite() {
+                return None;
+            }
+
             let fov = match c.ortho_half_height {
                 Some(h) => 2.0 * (h.abs() / distance).atan().to_degrees(),
                 None => c.fov,
@@ -638,6 +659,7 @@ fn orbit_cameras(raw: &[RawCamera], mesh: &Mesh) -> Vec<texturecraft_core::Camer
             let fov = if fov.is_finite() { fov.clamp(5.0, 150.0) } else { 40.0 };
             Some(texturecraft_core::Camera {
                 name: c.name.clone(),
+                from_mesh: true,
                 target: target.to_array(),
                 yaw: (-f.x).atan2(-f.z),
                 pitch: (-f.y).clamp(-1.0, 1.0).asin().clamp(-89f32.to_radians(), 89f32.to_radians()),

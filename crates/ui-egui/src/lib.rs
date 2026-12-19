@@ -940,7 +940,7 @@ impl TextureCraftApp {
             self.session.camera = destination;
         }
 
-        match texturecraft_engine::execute(&mut self.session, id, &params) {
+        match self.execute_for_view(id, &params) {
             Ok(value) => {
                 if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
                     self.thumbs.refresh_saved_files();
@@ -964,13 +964,18 @@ impl TextureCraftApp {
 
                 match glide_from {
                     Some(from) if from != self.session.camera => {
-                        self.camera_glide = Some(CameraGlide { from, to: self.session.camera, start: self.last_time });
+                        // Undo can return a renamed bookmark to the mesh during the glide
+                        let bookmark = value.get("cameraIndex").and_then(Value::as_u64).and_then(|index| {
+                            let index = usize::try_from(index).ok()?;
+                            self.session.doc.project.cameras.get(index).map(|camera| (index, camera.clone()))
+                        });
+                        self.camera_glide = Some(CameraGlide { from, to: self.session.camera, start: self.last_time, bookmark });
                         self.session.camera = from;
                     }
 
                     // Already at the destination: drop a glide an earlier command in the same frame started
                     Some(_) => self.camera_glide = None,
-                    None => self.settle_camera_glide(id, before),
+                    None => self.settle_camera_glide(id, before, &value),
                 }
 
                 #[cfg(not(target_arch = "wasm32"))]
@@ -992,12 +997,23 @@ impl TextureCraftApp {
         }
     }
 
+    /// History can reorder several identical bookmarks in one command
+    fn execute_for_view(&mut self, id: &str, params: &Value) -> texturecraft_engine::Result<Value> {
+        let track = matches!(id, "edit.undo" | "edit.redo") && self.camera_glide.as_ref().is_some_and(|glide| glide.bookmark.is_some());
+        let before = track.then(|| self.session.doc.project.cameras.clone());
+        let value = texturecraft_engine::execute(&mut self.session, id, params)?;
+        if before.is_some_and(|cameras| cameras != self.session.doc.project.cameras) {
+            self.camera_glide = None;
+        }
+        Ok(value)
+    }
+
     /// After command `id` ran without starting a glide (the camera was `before`): a projection switch
     /// or a field of view edit (Display Settings) carries over into a running glide, which would
     /// otherwise put back the projection or field of view it recorded; any other command that moved
     /// the camera, or named where it should be, ends the glide, which would put the camera back or
     /// carry it on to the glide's old destination.
-    pub(crate) fn settle_camera_glide(&mut self, id: &str, before: texturecraft_engine::geom::OrbitCamera) {
+    pub(crate) fn settle_camera_glide(&mut self, id: &str, before: texturecraft_engine::geom::OrbitCamera, result: &Value) {
         let camera = self.session.camera;
         let fov_only = camera.fov != before.fov && texturecraft_engine::geom::OrbitCamera { fov: camera.fov, ..before } == camera;
         if matches!(id, "camera.perspective" | "camera.orthographic") {
@@ -1010,9 +1026,30 @@ impl TextureCraftApp {
                 glide.from.fov = camera.fov;
                 glide.to.fov = camera.fov;
             }
-        } else if self.session.camera != before || sets_camera(id) {
+        } else if self.session.camera != before || sets_camera(id) || self.replaced_glide_target(id) {
             self.camera_glide = None;
+        } else if id == "camera.remove"
+            && let Some((index, _)) = self.camera_glide.as_mut().and_then(|glide| glide.bookmark.as_mut())
+            && let Some(removed) = result.get("removedIndex").and_then(Value::as_u64).and_then(|value| usize::try_from(value).ok())
+        {
+            // Removing an earlier bookmark moves the destination one slot to the left
+            match removed.cmp(index) {
+                std::cmp::Ordering::Less => *index -= 1,
+                std::cmp::Ordering::Equal => self.camera_glide = None,
+                std::cmp::Ordering::Greater => {}
+            }
         }
+    }
+
+    // Reload can replace a bookmark before the first glide frame moves the live camera
+    fn replaced_glide_target(&self, id: &str) -> bool {
+        matches!(id, "file.reimportMesh" | "file.changeMesh")
+            && self.session.doc.project.mesh_import_cameras
+            && self
+                .camera_glide
+                .as_ref()
+                .and_then(|glide| glide.bookmark.as_ref())
+                .is_some_and(|(index, previous)| self.session.doc.project.cameras.get(*index) != Some(previous))
     }
 
     fn report_ui_storage_warning(&mut self) {
@@ -1650,6 +1687,7 @@ struct CameraGlide {
     from: texturecraft_engine::geom::OrbitCamera,
     to: texturecraft_engine::geom::OrbitCamera,
     start: f64,
+    bookmark: Option<(usize, texturecraft_engine::core::Camera)>,
 }
 
 const GLIDE_SECONDS: f64 = 0.35;
