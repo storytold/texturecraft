@@ -1038,6 +1038,7 @@ impl TextureCraftApp {
     }
 
     pub(crate) fn clear_canvas_popups(&mut self, window: egui::ViewportId) {
+        move_on_model::end_for_viewport(self, window);
         if self.properties_popup_owner == Some(window) {
             self.properties_popup.open = false;
             self.properties_popup_owner = None;
