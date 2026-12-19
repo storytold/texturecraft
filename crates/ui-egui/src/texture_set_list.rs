@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft::ui::bars::{Bar, BarKind};
@@ -182,6 +182,15 @@ enum RowMenu {
     EditDescription,
 }
 
+/// A list-wide presentation choice, independent of the selected set
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListMenu {
+    Descriptions(DescriptionMode),
+    HideSize(bool),
+    HideShader(bool),
+    FoldTiles(bool),
+}
+
 /// Shows the Texture Sets list of the open project in `mode`; with no project open it lists nothing
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode) {
     if !app.session.project_open {
@@ -316,6 +325,14 @@ fn forget_gone(view: &mut TextureSetView, rows: &[SetRow], active: usize) {
     }
 }
 
+fn any_folded_tiled_group(mut rows: impl Iterator<Item = (usize, bool)>, folded: &BTreeSet<usize>) -> bool {
+    rows.any(|(set, has_tiles)| has_tiles && folded.contains(&set))
+}
+
+fn size_column_visible(mode: SetListMode, hidden_in_painting: bool) -> bool {
+    mode == SetListMode::Baking || !hidden_in_painting
+}
+
 /// The list's bar in both modes: the visibility menu and solo, then at the far end the descriptions menu in Painting
 /// mode and the menu that checks sets for the bake in Baking mode
 fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[SetRow], active: usize) {
@@ -326,15 +343,30 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
         Entry::new("invert", tr("Invert Show/Hide")).icon(IconSpec::svg(IconId::new("swap_horizontal"))),
     ];
     let current = app.ui.texture_sets.descriptions;
-    let mut descriptions = vec![Entry::heading(tr("Descriptions"))];
-    descriptions.extend(
+    let mut list_settings = vec![Entry::heading(tr("Descriptions"))];
+    list_settings.extend(
         [
             (DescriptionMode::HideEmpty, tr("Hide Empty Descriptions")),
             (DescriptionMode::ShowAll, tr("Show All Descriptions")),
             (DescriptionMode::HideAll, tr("Hide All Descriptions")),
         ]
-        .map(|(mode, label)| Entry::new(mode, label).checked(mode == current)),
+        .map(|(mode, label)| Entry::new(ListMenu::Descriptions(mode), label).checked(mode == current)),
     );
+    let any_folded = any_folded_tiled_group(rows.iter().enumerate().map(|(set, row)| (set, !row.tiles.is_empty())), &app.ui.texture_sets.folded);
+    let all_folded = rows.iter().enumerate().filter(|(_, row)| !row.tiles.is_empty()).all(|(set, _)| app.ui.texture_sets.folded.contains(&set));
+    list_settings.extend([
+        Entry::heading(tr("Columns")),
+        Entry::new(ListMenu::HideSize(!app.ui.texture_sets.hide_size), tr(if app.ui.texture_sets.hide_size { "Show Size Column" } else { "Hide Size Column" }))
+            .checked(!app.ui.texture_sets.hide_size),
+        Entry::new(
+            ListMenu::HideShader(!app.ui.texture_sets.hide_shader),
+            tr(if app.ui.texture_sets.hide_shader { "Show Shader Column" } else { "Hide Shader Column" }),
+        )
+        .checked(!app.ui.texture_sets.hide_shader),
+        Entry::heading(tr("UV Tile Groups")),
+        Entry::new(ListMenu::FoldTiles(true), tr("Collapse All UV Tile Groups")).enabled(!all_folded),
+        Entry::new(ListMenu::FoldTiles(false), tr("Expand All UV Tile Groups")).enabled(any_folded),
+    ]);
     let checked = rows.iter().filter(|row| row.include).count();
     // Each item is one `bake.settings` call over every set, so it is one undo step and an agent can do the same
     let bake_checks = [
@@ -347,15 +379,15 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
     let can_solo = rows.len() > 1;
 
     let mut shown_mode = None;
-    let mut picked_mode = None;
+    let mut picked_list = None;
     let mut picked_check = None;
     let mut run_solo = false;
     let bar = Bar::new(tr("Texture set tools"), BarKind::Tool).trailing(|ui, _| match mode {
         // The descriptions choice is the list's own look, so it stays in the UI, at the bar's far end
         SetListMode::Painting => {
             let button = IconButton::new(IconSpec::svg(IconId::new("list"))).label(tr("Texture set list settings")).popup(PopupKind::Menu).show(ui);
-            if let Some(mode) = Menu::new(tr("Descriptions")).opened_by(&button.response, Trigger::Press).pick(ui, &descriptions).picked {
-                picked_mode = Some(mode);
+            if let Some(action) = Menu::new(tr("Texture set list settings")).opened_by(&button.response, Trigger::Press).pick(ui, &list_settings).picked {
+                picked_list = Some(action);
             }
         }
         SetListMode::Baking => {
@@ -389,8 +421,21 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
     if run_solo {
         app.run("textureSet.visibility", json!({ "mode": "solo" }));
     }
-    if let Some(mode) = picked_mode {
-        app.ui.texture_sets.descriptions = mode;
+    if let Some(action) = picked_list {
+        match action {
+            ListMenu::Descriptions(mode) => app.ui.texture_sets.descriptions = mode,
+            ListMenu::HideSize(hidden) => app.ui.texture_sets.hide_size = hidden,
+            ListMenu::HideShader(hidden) => app.ui.texture_sets.hide_shader = hidden,
+            ListMenu::FoldTiles(folded) => {
+                for (set, _) in rows.iter().enumerate().filter(|(_, row)| !row.tiles.is_empty()) {
+                    if folded {
+                        app.ui.texture_sets.folded.insert(set);
+                    } else {
+                        app.ui.texture_sets.folded.remove(&set);
+                    }
+                }
+            }
+        }
     }
     let check = match picked_check {
         Some("check") => Some(json!({"ts": "all", "enabled": true})),
@@ -443,6 +488,7 @@ fn rows_list(
     let focus_editor = view.focus_editor;
 
     let descriptions = view.descriptions;
+    let show_size = size_column_visible(mode, view.hide_size);
 
     List::<RowKey>::new(tr("Texture sets"))
         .id_salt(("texture_set_list", owner))
@@ -474,18 +520,20 @@ fn rows_list(
                     }
                     if mode == SetListMode::Baking {
                         item = item.toggle(ToggleCell::check(INCLUDE, ToggleState::of(row.include), tr("Include {row} in bake")));
-                    } else {
+                    } else if !view.hide_shader {
                         let name = trf("Shader of {name}", &[("name", &row.name)]);
                         item = item.optional_field(Select::new(name, Bind::given(0_u8), &shader).look(SelectLook::Quiet), |_| {});
                     }
                     let size_name = trf("Size of {name}", &[("name", &row.name)]);
                     // Each size shows as wide as its face, as production's size menus did, so a row's longest entry
                     // ("Remove resolution override") never pushes the field over the row's checks
-                    item = item.trailing_field(Select::new(size_name, Bind::given(row.width), sizes).look(SelectLook::Quiet), move |shown| {
-                        if let Some(width) = shown.events.committed() {
-                            actions.borrow_mut().push(Action::Resize(ts, *width));
-                        }
-                    });
+                    if show_size {
+                        item = item.trailing_field(Select::new(size_name, Bind::given(row.width), sizes).look(SelectLook::Quiet), move |shown| {
+                            if let Some(width) = shown.events.committed() {
+                                actions.borrow_mut().push(Action::Resize(ts, *width));
+                            }
+                        });
+                    }
                     if mode == SetListMode::Painting {
                         if editing == Some(ts) {
                             let name = trf("Description of {name}", &[("name", &row.name)]);
@@ -528,11 +576,15 @@ fn rows_list(
                         Select::new(name, Bind::given(FOLLOWS_SET), sizes).placeholder(size_text(mode, row.width, row.width))
                     }
                     .look(SelectLook::Quiet);
-                    item.trailing_field(select, move |shown| {
-                        if let Some(size) = shown.events.committed().filter(|size| **size != FOLLOWS_SET) {
-                            actions.borrow_mut().push(Action::TileResolution(ts, udim, *size));
-                        }
-                    })
+                    if !show_size {
+                        item
+                    } else {
+                        item.trailing_field(select, move |shown| {
+                            if let Some(size) = shown.events.committed().filter(|size| **size != FOLLOWS_SET) {
+                                actions.borrow_mut().push(Action::TileResolution(ts, udim, *size));
+                            }
+                        })
+                    }
                 }
             }
         })
@@ -650,12 +702,15 @@ fn tile_size_entries(mode: SetListMode, row: &SetRow, overridden: Option<u32>) -
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use egui::vec2;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable as _;
     use serde_json::json;
     use texturecraft_engine::core::project::{MAX_RESOLUTION, MIN_RESOLUTION};
 
+    use super::{SetListMode, any_folded_tiled_group, size_column_visible};
     use crate::TextureCraftApp;
 
     fn harness(mesh: &str) -> Harness<'static, TextureCraftApp> {
@@ -669,6 +724,23 @@ mod tests {
             .build_eframe(|context| TextureCraftApp::new(context, session));
         harness.run_steps(4);
         harness
+    }
+
+    #[test]
+    fn expand_uv_tile_groups_is_available_when_any_group_is_folded() {
+        let mixed_groups = [(0, true), (1, true)].into_iter();
+        let folded = BTreeSet::from([0]);
+        assert!(any_folded_tiled_group(mixed_groups, &folded));
+
+        let only_folded_empty_row = [(2, false)].into_iter();
+        assert!(!any_folded_tiled_group(only_folded_empty_row, &folded));
+    }
+
+    #[test]
+    fn hidden_painting_size_column_does_not_hide_baking_size_controls() {
+        assert!(!size_column_visible(SetListMode::Painting, true));
+        assert!(size_column_visible(SetListMode::Painting, false));
+        assert!(size_column_visible(SetListMode::Baking, true));
     }
 
     #[test]
