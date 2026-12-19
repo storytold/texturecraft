@@ -5,6 +5,8 @@ use craft::behavior::PointerButton;
 use craft::host::queue::Priority;
 use craft::ui::canvas::{CanvasSpace, ToolPointer};
 use craft::ui::primitives::StrokeWidth;
+use craft::ui::runtime::overlay::{OpenFilter, any_open};
+use craft::ui::runtime::windows::WindowHost;
 use egui::{Pos2, Rect, Ui, pos2};
 
 use super::paint_tool::tool_acts;
@@ -74,7 +76,12 @@ pub(crate) struct StencilDrag {
 
 /// Keep the reset button above the stencil, separate from the canvas drag
 pub(super) fn reset_button(app: &mut TextureCraftApp, ui: &mut Ui, rect: egui::Rect) {
-    let enter = ui.input_mut(|input| input.consume_key(input.modifiers, egui::Key::Enter));
+    // The canvas routes Enter before painting this overlay. Read the original press while
+    // the stencil hold is active, including the modifiers of a rebound hold or snapped drag.
+    let enter = !WindowHost::of(ui.ctx()).typing()
+        && !any_open(ui.ctx(), OpenFilter::Keys)
+        && ui.ctx().memory(|memory| memory.top_modal_layer().is_none())
+        && ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, .. })));
     egui::Area::new(ui.scope_id().with("stencil_reset"))
         .order(egui::Order::Middle)
         .pivot(egui::Align2::CENTER_BOTTOM)

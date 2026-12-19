@@ -81,7 +81,8 @@ fn clone_and_smudge_pick_channels_without_offering_material_values() {
         let mut harness = material_section(tool);
         assert!(harness.query_by_role_and_label(Role::ColorWell, "Base color").is_none(), "{tool}");
         let before = harness.state().session.tool.enabled.contains(&Channel::BaseColor);
-        let color = harness.get_by_role_and_label(Role::Button, "Color");
+        // The header repeats the channel pills above the Material section.
+        let color = harness.get_all_by_role_and_label(Role::Button, "Color").max_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y)).unwrap();
         color.focus();
         harness.run_steps(SETTLE_FRAMES);
         harness.key_press(egui::Key::Space);
