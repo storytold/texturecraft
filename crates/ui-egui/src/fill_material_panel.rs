@@ -635,7 +635,7 @@ fn whole_material_card(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base
 }
 
 /// The material picker's one tab: every plain material's preview ball, grouped under its shelf category in library order
-fn material_tabs() -> Vec<PickerTab<&'static str>> {
+pub(crate) fn material_tabs() -> Vec<PickerTab<&'static str>> {
     let mut groups: Vec<PickerGroup<&'static str>> = Vec::new();
     for material in whole_materials() {
         let item = ResourcePickerItem { id: material.id, label: tr(material.label).to_owned(), caption: None, picture: TilePicture::Material(material.id) };

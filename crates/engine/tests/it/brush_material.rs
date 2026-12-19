@@ -193,3 +193,28 @@ fn a_material_dropped_on_a_row_goes_directly_below_it_and_one_dropped_on_the_vie
     assert_eq!(s.selected_layer(), Some(top));
     s.doc.project.validate().unwrap();
 }
+
+#[test]
+fn material_slot_clear_keeps_the_plain_values_and_paints_without_the_pattern() {
+    let mut s = session();
+    let history = s.history_labels();
+    let layers = stack(&s);
+    execute(&mut s, "tool.material", &json!({"material": "cobblestone"})).unwrap();
+    let values = s.tool.values.clone();
+    let enabled = s.tool.enabled.clone();
+    let cleared = execute(&mut s, "tool.material", &json!({"material": null})).unwrap();
+    assert!(cleared["material"].is_null());
+    assert_eq!(s.tool.material, None);
+    assert_eq!(s.tool.enabled, enabled);
+    assert_eq!(s.tool.values, values);
+    assert_eq!(s.history_labels(), history);
+    assert_eq!(stack(&s), layers);
+
+    execute(&mut s, "tool.brush", &json!({"size": 40, "hardness": 100})).unwrap();
+    execute(&mut s, "tool.stroke", &json!({"points": [[150, 200], [250, 200]]})).unwrap();
+    s.update();
+    for x in [175.0, 200.0, 225.0] {
+        let color = at(&s, Channel::BaseColor, texel(&s, x, 200.0));
+        assert!((color - values[&Channel::BaseColor][0]).abs() < 0.02, "unexpected pattern at {x}");
+    }
+}
