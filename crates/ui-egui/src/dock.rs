@@ -1051,7 +1051,7 @@ fn effect_row(
     if eye_response.clicked() {
         app.run("effect.set", json!({"effect": effect_id.0, "visible": !visible}));
     } else if remove_response.clicked() {
-        app.run("effect.remove", if selected { Value::Null } else { json!({"effect": effect_id.0}) });
+        app.run("effect.remove", json!({"effect": effect_id.0}));
         return;
     } else if row.double_clicked() && !renaming && !modifiers.shift && !modifiers.command {
         app.ui.rename = Some((effect_id.0, effect.name.clone()));

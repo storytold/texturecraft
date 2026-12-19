@@ -82,6 +82,25 @@ fn only_a_plain_double_click_renames_an_effect() {
 }
 
 #[test]
+fn remove_on_a_selected_effect_row_only_removes_the_named_effect() {
+    use super::layer_multi_select::click;
+    let (mut h, layer, [a, _, c]) = effect_rows();
+    click(&mut h, "Effect A", egui::Modifiers::NONE);
+    click(&mut h, "Effect B", egui::Modifiers::COMMAND);
+    assert_eq!(h.state().session.selected_effects().len(), 2);
+
+    let depth = h.state().session.history_labels().len();
+    let at = h.get_by_label("Remove effect Effect B").rect().center();
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run_steps(3);
+
+    let s = &h.state().session;
+    assert_eq!(s.doc.project.layers[&layer].content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>(), [a, c]);
+    assert_eq!(s.history_labels().len(), depth + 1);
+}
+
+#[test]
 fn toolbar_trash_removes_only_the_selected_effect() {
     let (mut h, layer, [a, _, c]) = effect_rows();
     super::layer_multi_select::click(&mut h, "Effect B", egui::Modifiers::NONE);
