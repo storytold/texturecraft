@@ -484,6 +484,50 @@ fn settling_after_the_first_gpu_frame_keeps_its_image() {
     assert_eq!(view.held, Some(previous_texture));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn resizing_the_gpu_view_saves_the_image_the_panel_requested() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    let preview = app.render.gpu.as_ref().unwrap().size;
+
+    // First grow to full resolution, then shrink while the preview is still on screen
+    let settled = MOTION_SETTLE_S + 0.1;
+    for (time, size) in [(0.01, egui::vec2(128.0, 96.0)), (settled + 0.01, egui::vec2(96.0, 72.0))] {
+        app.render.gpu.as_ref().unwrap().status.lock().unwrap().samples = 1;
+        draw_gpu(&mut app, &context, time).drop_without_applying_deltas();
+        assert!(app.render.samples > 0);
+
+        let view = app.render.gpu.as_ref().unwrap();
+        let previous = view.size;
+        view.request_save(app.render_state.as_ref().unwrap());
+        if previous != preview {
+            assert!(view.held.is_some());
+            assert!(matches!(*view.read.lock().unwrap(), super::Read::Copied(_)), "a click after drawing the preview must copy it before the callback");
+        }
+
+        let input = egui::RawInput { time: Some(settled.max(time + 0.01)), ..Default::default() };
+        context
+            .run_ui(input, |ui| {
+                assert!(super::advance_gpu(&mut app, ui.ctx(), egui::Rect::from_min_size(egui::Pos2::ZERO, size)).is_some());
+            })
+            .drop_without_applying_deltas();
+
+        // Consume the mapped copy here so a later frame cannot open a file dialog
+        let view = app.render.gpu.as_ref().unwrap();
+        assert_ne!(view.size, previous);
+        let super::Read::Mapping(readback) = std::mem::take(&mut *view.read.lock().unwrap()) else {
+            panic!("resizing lost the requested save");
+        };
+        let device = &app.render_state.as_ref().unwrap().device;
+        device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+        let (width, height, _) = readback.take().flatten().expect("the copy maps");
+        eprintln!("GPU resize {previous:?} to {:?} saved {width} x {height}", view.size);
+        assert_eq!((width, height), preview, "both saves must copy the visible preview");
+    }
+}
+
 /// An error the GPU reports while tracing is shown and the scene stays off the CPU tracer, until it changes.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
