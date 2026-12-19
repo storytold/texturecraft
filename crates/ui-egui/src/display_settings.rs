@@ -103,6 +103,21 @@ fn slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f6
     field.show(ui).value().map(|edited| *edited as f32)
 }
 
+/// Keep typed edits local until commit so a reset can discard an unfinished value.
+/// Pointer and keyboard steps on the track still apply immediately.
+fn effect_slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f64>, enabled: bool, tip: Option<&'static str>) -> Option<f32> {
+    let mut field = SliderField::new(tr(label), Bind::given(f64::from(shown)), range)
+        .typed_decimals(2)
+        .field_decimals(FieldDecimals::Fixed(2))
+        .commit_typed(true)
+        .enabled(enabled);
+    if let Some(tip) = tip {
+        field = field.tooltip(tr(tip));
+    }
+
+    field.show(ui).value().map(|edited| *edited as f32)
+}
+
 /// A percent row over a fraction (0..1) shown as 0..100: the edited fraction
 fn percent(ui: &mut Ui, label: &'static str, fraction: f32, enabled: bool) -> Option<f32> {
     let mut value = f64::from(fraction) * 100.0;
@@ -311,15 +326,15 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
                     glow.enabled = value;
                 }
                 let enabled = on && (rendering || glow.enabled);
-                if let Some(value) = slider(ui, "Glow", bloom, 0.0..=1.0, 2, enabled, Some("Bright areas bleed light into their surroundings")) {
+                if let Some(value) = effect_slider(ui, "Glow", bloom, 0.0..=1.0, enabled, Some("Bright areas bleed light into their surroundings")) {
                     bloom = value;
                 }
                 if !rendering {
-                    if let Some(value) = slider(ui, "Glow threshold", glow.threshold, 0.0..=16.0, 2, enabled, Some("Minimum brightness after exposure")) {
+                    if let Some(value) = effect_slider(ui, "Glow threshold", glow.threshold, 0.0..=16.0, enabled, Some("Minimum brightness after exposure")) {
                         glow.threshold = value;
                     }
                     if let Some(value) =
-                        slider(ui, "Glow falloff", glow.falloff, 0.0..=1.0, 2, enabled, Some("Higher values keep the glow closer to bright areas"))
+                        effect_slider(ui, "Glow falloff", glow.falloff, 0.0..=1.0, enabled, Some("Higher values keep the glow closer to bright areas"))
                     {
                         glow.falloff = value;
                     }
@@ -346,7 +361,7 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
                     ("Tint", &mut color.tint, -1.0..=1.0),
                     ("Gamma", &mut color.gamma, 0.1..=4.0),
                 ] {
-                    if let Some(value) = slider(ui, name, *field, range, 2, on && color.enabled, None) {
+                    if let Some(value) = effect_slider(ui, name, *field, range, on && color.enabled, None) {
                         *field = value;
                     }
                 }
