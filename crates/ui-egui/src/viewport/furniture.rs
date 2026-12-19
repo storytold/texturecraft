@@ -427,7 +427,7 @@ fn camera_select<'c>(app: &'c TextureCraftApp, entries: &'c [Entry<CameraPick>],
         return None;
     }
     let current = camera_cmds::current(&app.session).map_or(CameraPick::Default, CameraPick::Camera);
-    let select = Select::new(tr("View camera").to_owned(), Bind::given(current), entries).look(SelectLook::Quiet);
+    let select = Select::new(tr("View camera").to_owned(), Bind::given(current), entries).look(SelectLook::Button).menu_rows();
     Some(Placed::with_output("camera", select, out))
 }
 

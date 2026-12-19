@@ -4,7 +4,7 @@ use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Remember as _, Show a
 use craft::ui::layout::Placed;
 use craft::ui::layout_components::Stack;
 use craft::ui::patterns::presets::PresetPicker;
-use craft::ui::pickers::Select;
+use craft::ui::pickers::{Select, SelectLook};
 use egui::{Pos2, Ui};
 use serde_json::json;
 use texturecraft_engine::ViewMode;
@@ -174,7 +174,8 @@ fn image_picker(app: &TextureCraftApp, ui: &mut Ui, at: Pos2, open: &mut bool) -
 /// The member's body: the `Select` and, under it, the image list "Other..." opens. The pick, if any, is for `apply`.
 fn member(app: &TextureCraftApp, ui: &mut Ui, cx: &mut BodyCx<'_>) -> Option<ViewChoice> {
     let entries = entries(app);
-    let mut select = Select::new(tr("View mode").to_owned(), Bind::given(current(app)), &entries).enabled(app.session.project_open);
+    let mut select =
+        Select::new(tr("View mode").to_owned(), Bind::given(current(app)), &entries).enabled(app.session.project_open).look(SelectLook::Button).menu_rows();
     if app.session.view == ViewMode::Image {
         select = select.unlisted_label(app.session.view_image.clone().unwrap_or_else(|| tr(OTHER).to_owned()));
     }

@@ -146,6 +146,8 @@ impl TextureCraftApp {
         // Enter commits a typed number and returns subsequent keys to the shortcuts
         root.values.set(NumberKeys::Bar);
 
+        crate::menu_look::set_root(&mut root);
+
         // As the shortcuts always did, a held key runs its command again on each repeat
         root.shortcuts_repeat = true;
 

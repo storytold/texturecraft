@@ -189,14 +189,14 @@ fn header(app: &TextureCraftApp, ui: &mut Ui, editable: bool) {
     });
 }
 
-/// The "Output maps" title, then "Create:" and a button per layout; the pressed one's new map
+/// The "Output maps" title, then "Create:" and a button per layout; the pressed one's new map. A built-in template's buttons are disabled in their full look: its lock says it is read-only
 fn create_buttons(ui: &mut Ui, editable: bool) -> Option<MapAction> {
     let mut action = None;
     let _ = Row::new().show(ui, |ui, _| {
         let _ = Text::new(tr("Output maps")).role(TypeRole::BodyStrong).show(ui);
         let _ = Text::new(tr("Create:")).show(ui);
         for (label, layout, split, file) in CREATE {
-            if Button::new(tr(label)).enabled(editable).show(ui).clicked() {
+            if Button::new(tr(label)).enabled(editable).read_only_look().show(ui).clicked() {
                 action = Some(MapAction::Add(layout, split, file));
             }
         }

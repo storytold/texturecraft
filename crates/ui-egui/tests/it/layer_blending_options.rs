@@ -6,10 +6,13 @@ use serde_json::json;
 use texturecraft_engine::core::{BlendMode, Channel, ChannelBlend, LayerId};
 use texturecraft_ui_egui::TextureCraftApp;
 
+/// Tall enough for the whole layer menu: in a lower window it scrolls, and a click lands only on a row in view
+const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 1200.0);
+
 fn harness() -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1600.0, 960.0))
+        .with_size(WINDOW_SIZE)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.run_steps(4);

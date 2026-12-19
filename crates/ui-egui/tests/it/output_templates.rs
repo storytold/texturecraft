@@ -479,3 +479,37 @@ fn escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window() {
         assert!(!h.state().ui.windows.export, "a second Escape is Cancel ({typing:?} typed)");
     }
 }
+
+/// The colour of the text of the Create button "R+G+B" with `template` selected, and whether the button is disabled
+fn create_button(template: &str) -> (Option<egui::Color32>, bool) {
+    fn ink(shape: &egui::Shape, button: egui::Rect) -> Option<egui::Color32> {
+        match shape {
+            egui::Shape::Text(text) if button.contains(text.visual_bounding_rect().center()) => {
+                let color = text.override_text_color.or_else(|| text.galley.job.sections.first().map(|section| section.format.color));
+                Some(color.filter(|color| *color != egui::Color32::PLACEHOLDER).unwrap_or(text.fallback_color))
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| ink(shape, button)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().find_map(|clipped| ink(&clipped.shape, button)),
+            _ => None,
+        }
+    }
+
+    let library = TemplateLibrary::new("create-look");
+    let mut h = harness(&library);
+    h.state_mut().ui.export.preset = template.into();
+    h.run_steps(8);
+    let button = h.get_by_role_and_label(egui::Role::Button, "R+G+B");
+    let (rect, disabled) = (button.rect(), button.accesskit_node().is_disabled());
+    (h.output().shapes.iter().find_map(|clipped| ink(&clipped.shape, rect)), disabled)
+}
+
+/// A built-in template's Create buttons are disabled and painted as a user template's
+#[test]
+fn create_buttons_on_a_built_in_template_keep_their_ink() {
+    let (own, editable) = create_button("Mine");
+    let (built_in, read_only) = create_button("Unreal Engine (Packed)");
+
+    assert!(own.is_some() && !editable, "a template of the user's own has live buttons");
+    assert!(read_only, "a built-in template's are disabled");
+    assert_eq!(built_in, own, "and keep the ink of live ones");
+}

@@ -276,12 +276,8 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
         let name = tr(channel.label());
         let entries: Vec<Entry<ChannelFormat>> =
             ChannelFormat::ALL.into_iter().map(|option| Entry::new(option, option.label()).checked(option == format)).collect();
-        let picked = Menu::new(trf("{channel} formats", &[("channel", &name)]))
-            .values()
-            .opened_by(&gear, Trigger::Click)
-            .pick(ui, &entries)
-            .picked
-            .filter(|picked| *picked != format);
+        let menu = Menu::new(trf("{channel} formats", &[("channel", &name)])).values().opened_by(&gear, Trigger::Click);
+        let picked = crate::menu_look::small_menus(ui, |ui| menu.pick(ui, &entries).picked).filter(|picked| *picked != format);
         if let Some(picked) = picked {
             edits.push(Edit::Run("textureSet.channel.format", json!({"ts": ts, "channel": channel.id(), "format": picked.label()})));
         }

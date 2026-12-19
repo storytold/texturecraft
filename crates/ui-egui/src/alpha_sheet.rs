@@ -10,7 +10,7 @@ use craft::ui::display::PictureSize;
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::ThumbSize;
-use craft::ui::patterns::presets::PickerField;
+use craft::ui::patterns::presets::{GroupHeads, PickerField};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::UnitKind;
 use craft::ui::sections::{DropAction, HeaderStrength, Section};
@@ -44,6 +44,9 @@ const ALPHA_SIZE_PERCENT_RANGE: RangeInclusive<f64> = 5.0..=100.0;
 /// Turn of the alpha inside the stamp, in degrees
 const ALPHA_ROTATION_RANGE: RangeInclusive<f64> = -360.0..=360.0;
 
+/// Height of the alpha picker's list in grid rows, which leave out the tiles' names: three named rows of the long library fit
+const ALPHA_PICKER_HEIGHT: u16 = 6;
+
 /// Rows the text box shows before it scrolls
 const TEXT_ROWS: usize = 2;
 
@@ -74,7 +77,7 @@ fn alpha_slot(app: &mut TextureCraftApp, ui: &mut Ui) {
     let shown = DropAction::<ShelfDrag>::new(move |drag| brush_zone(drag) || image_zone(drag)).show(ui, |ui, _| {
         // PLAN: assumed as.A15 `show(ui, id, Bind<Option<K>>, &tabs, &thumbs, configure)` (assets-w8)
         let output = resource_picker::show(ui, tr("Alpha source").to_owned(), Bind::given(Some(current.clone())), &tabs, &app.thumbs, |picker| {
-            let picker = picker.field(PickerField::Card).detail(detail.clone());
+            let picker = picker.field(PickerField::Card).max_rows(ALPHA_PICKER_HEIGHT).group_heads(GroupHeads::Plain).opens_up(true).detail(detail.clone());
             if clearable { picker.clear_part(tr("Clear").to_owned()) } else { picker }
         });
         picked = output.picked;

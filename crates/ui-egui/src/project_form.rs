@@ -133,7 +133,7 @@ pub(crate) fn color_management_section(ui: &mut Ui, id: &str, value: &mut ColorM
                 .help(Help::Text(tr("Legacy works in linear sRGB. OpenColorIO manages color through a configuration").into()))
                 .show(ui, |ui, _| {
                     let open_color_io = *value == ColorManagement::OpenColorIo;
-                    let select = Select::new(tr("Color management"), Bind::bound(&mut *value), &modes);
+                    let select = Select::new(tr("Color management"), Bind::bound(&mut *value), &modes).menu_rows();
                     let select = if open_color_io { select.tooltip(tr(OCIO_NOT_AVAILABLE)) } else { select };
                     select.show(ui);
                 });
