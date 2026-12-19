@@ -244,6 +244,27 @@ fn geometry_mask_undo_follows_accessibility_clicks_in_one_frame() {
 }
 
 #[test]
+fn geometry_mask_undo_follows_invert_then_checkbox_in_one_frame() {
+    let (mut h, layer) = geometry_mask_harness();
+    for (role, label) in [(egui::Role::Button, "Invert geometry mask"), (egui::Role::CheckBox, "Lid")] {
+        let (target_node, target_tree) = h.get_by_role_and_label(role, label).accesskit_node().locate();
+        h.input_mut().events.push(egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target_node,
+            target_tree,
+            data: None,
+        }));
+    }
+    h.run_steps(1);
+    let mask = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.layers[&layer].geometry_mask.clone();
+    assert_eq!(mask(&h), Some(vec!["Lid".to_string()]));
+    execute(&mut h.state_mut().session, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(mask(&h), Some(Vec::new()));
+    execute(&mut h.state_mut().session, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(mask(&h), None);
+}
+
+#[test]
 fn geometry_mask_properties_toggle_and_invert_parts_on_a_fill() {
     let (mut h, layer) = geometry_mask_harness();
     let history = h.state().session.history_labels();

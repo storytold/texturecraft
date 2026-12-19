@@ -129,48 +129,67 @@ fn geometry_tool_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     let selected = layer.id;
     let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
     let shown = |layer: &texturecraft_engine::core::Layer, part: &String| layer.geometry_mask.as_ref().is_none_or(|names| names.contains(part));
-    let mut toggles = Vec::new();
-    for part in &parts {
-        let mut on = shown(layer, part);
-        let response = ui.checkbox(&mut on, part.as_str());
-        if !response.changed() {
-            continue;
-        }
+    #[derive(Clone, Copy)]
+    enum MaskAction {
+        Toggle(usize),
+        Invert,
+        ShowAll,
+    }
 
-        // egui reports a single change per widget, even for several queued clicks
-        let before = toggles.len();
-        ui.input(|input| {
+    let mut actions = Vec::new();
+    let mut record = |response: &egui::Response, action: MaskAction| {
+        // Each queued accessibility request is a separate edit and undo step, even when egui
+        // reports a single widget change. Pointer and keyboard actions have no event index.
+        let before = actions.len();
+        response.ctx.input(|input| {
             for (index, event) in input.events.iter().enumerate() {
                 if let egui::Event::AccessKitActionRequest(request) = event
                     && request.action == egui::accesskit::Action::Click
                     && request.target_tree == egui::accesskit::TreeId::ROOT
                     && request.target_node == response.id.accesskit_id()
                 {
-                    toggles.push((index, part));
+                    actions.push((index, action));
                 }
             }
         });
-
-        // Pointer and keyboard activations have no AccessKit event index
-        if toggles.len() == before {
-            toggles.push((usize::MAX, part));
+        if actions.len() == before {
+            actions.push((usize::MAX, action));
+        }
+    };
+    for (index, part) in parts.iter().enumerate() {
+        let mut on = shown(layer, part);
+        let response = ui.checkbox(&mut on, part.as_str());
+        if response.changed() {
+            record(&response, MaskAction::Toggle(index));
         }
     }
 
-    // Undo follows input order, which can differ from the order of the checkboxes
-    toggles.sort_by_key(|&(index, _)| index);
-    for (_, part) in toggles {
+    let invert = Button::new(tr("Invert geometry mask")).enabled(!parts.is_empty()).show(ui);
+    if invert.clicked() {
+        record(&invert.response, MaskAction::Invert);
+    }
+    let show_all = Button::new(tr("Show on all parts")).enabled(masked).show(ui);
+    if show_all.clicked() {
+        record(&show_all.response, MaskAction::ShowAll);
+    }
+
+    actions.sort_by_key(|&(index, _)| index);
+    for (_, action) in actions {
+        let part = match action {
+            MaskAction::Toggle(index) => &parts[index],
+            MaskAction::Invert => {
+                app.run("layer.invertGeometryMask", json!({"layer": layer_id}));
+                continue;
+            }
+            MaskAction::ShowAll => {
+                app.run("layer.set", json!({"layer": layer_id, "geometryMask": null}));
+                continue;
+            }
+        };
         let Some(current) = app.session.doc.project.layers.get(&selected) else { break };
         let on = !shown(current, part);
         let next: Vec<_> = parts.iter().filter(|name| if *name == part { on } else { shown(current, name) }).collect();
         let value = if next.len() == parts.len() { serde_json::Value::Null } else { json!(next) };
         app.run("layer.set", json!({"layer": layer_id, "geometryMask": value}));
-    }
-
-    if Button::new(tr("Invert geometry mask")).enabled(!parts.is_empty()).show(ui).clicked() {
-        app.run("layer.invertGeometryMask", json!({"layer": layer_id}));
-    }
-    if Button::new(tr("Show on all parts")).enabled(masked).show(ui).clicked() {
-        app.run("layer.set", json!({"layer": layer_id, "geometryMask": null}));
     }
 }
