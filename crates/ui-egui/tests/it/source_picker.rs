@@ -21,6 +21,7 @@ fn app_with_fill(prepare: impl FnOnce(&mut texturecraft_engine::Session, LayerId
     let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
     let added = texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({})).unwrap();
     let layer = LayerId(added["layer"].as_u64().unwrap());
+    texturecraft_engine::execute(&mut session, "layer.blend", &json!({"channel":"all", "enabled":true})).unwrap();
     prepare(&mut session, layer);
     let mut harness = Harness::builder()
         .with_size(WINDOW_SIZE)
@@ -110,7 +111,7 @@ fn the_anchor_points_tab_lists_the_stacks_anchors() {
     // An anchor on the first fill, then a second fill above it reads the anchor
     let (mut harness, _) = app_with_fill(|session, layer| {
         texturecraft_engine::execute(session, "effect.add.anchor", &json!({"layer": layer.0, "name": "Edge wear"})).unwrap();
-        texturecraft_engine::execute(session, "layer.add.fill", &json!({})).unwrap();
+        texturecraft_engine::execute(session, "layer.add.fill", &json!({"roughness": 0.5})).unwrap();
     });
     let reader = harness.state().session.selected_layer().unwrap();
     click_slot(&mut harness, "Roughness");
@@ -128,7 +129,7 @@ fn the_anchor_points_tab_lists_the_stacks_anchors() {
 fn the_anchor_points_tab_lists_mask_anchor_points_by_name() {
     let (mut harness, _) = app_with_fill(|session, layer| {
         texturecraft_engine::execute(session, "effect.add.anchor", &json!({"layer": layer.0, "target": "mask", "name": "Dirt mask"})).unwrap();
-        texturecraft_engine::execute(session, "layer.add.fill", &json!({})).unwrap();
+        texturecraft_engine::execute(session, "layer.add.fill", &json!({"roughness": 0.5})).unwrap();
     });
     let reader = harness.state().session.selected_layer().unwrap();
     click_slot(&mut harness, "Roughness");

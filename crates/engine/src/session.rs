@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use texturecraft_compose::tile_length::MeshSize;
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
-use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, TileGrid, UvPaddingMode};
+use texturecraft_core::{Channel, ChannelFormat, LayerId, LayerKind, Project, TextureSet, TileGrid, UvPaddingMode};
 use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
@@ -499,6 +499,8 @@ pub enum StackTarget {
 pub(crate) struct ActiveStroke {
     /// A native mouse release owns the readback while the compositor still sees the stroke.
     pub releasing: bool,
+    /// A frozen composite source depends on the layer stack even without an inverse
+    pub composite_clone: bool,
     pub display_id: u64,
     pub display_tiles: BTreeSet<(u32, u32)>,
     pub ts: usize,
@@ -915,7 +917,7 @@ impl Session {
             ts.uv_tiles = detect_uv_tiles(&mesh, i, uv_tiles, &mut log).map_err(|e| EngineError::Other(format!("texture set \"{m}\": {e}")))?;
             check_size(&ts)?;
             let id = project.alloc_id();
-            let layer = Layer::new(id, "Layer 1", LayerKind::Paint, &ts.channel_list());
+            let layer = crate::layer_cmds::new_layer(id, "Layer 1", LayerKind::Paint, &ts.channel_list());
             project.layers.insert(id, layer);
             ts.stack.push(id);
             project.texture_sets.push(ts);
@@ -1027,6 +1029,9 @@ impl Session {
 
         let before = self.doc.clone();
 
+        // A rejected mask or layer command must not leave the stroke aimed at a provisional effect
+        let clone_selection = self.composite_clone_set().map(|ts| (ts, self.active_set, self.selected.clone(), self.multi.clone(), self.target));
+
         // Native edits can unwind and restore the document before automation resumes
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| change(self)));
         let result = match ran {
@@ -1039,6 +1044,18 @@ impl Session {
         let result = result.and_then(|(value, changed)| {
             if changed && let Some(id) = self.doc.project.instance_cycle() {
                 return Err(EngineError::Other(format!("instance layer {} would draw itself", id.0)));
+            }
+
+            if changed
+                && let Some((ts, active, selected, multi, target)) = clone_selection
+                && (stack_key(&before, ts) != stack_key(&self.doc, ts) || stack_resource_changed(&before, &self.doc, ts))
+            {
+                self.active_set = active;
+                self.selected = selected;
+                self.multi = multi;
+                self.target = target;
+
+                return Err(EngineError::Other("Finish the composite Clone stroke before changing its layer stack.".into()));
             }
 
             Ok((value, changed))
@@ -1192,37 +1209,6 @@ impl Session {
         let added_resource_names: BTreeSet<&str> =
             self.doc.resources.keys().filter(|name| !previous_document.resources.contains_key(*name)).map(String::as_str).collect();
         let is_added = |name: &str| added_resource_names.contains(name);
-        let added_environment = self.doc.project.display.environment_resource().is_some_and(is_added);
-        let uses_added_resource = |texture_set_index: usize| {
-            use texturecraft_core::{EffectKind, Fill, Filter};
-
-            let uses_link = |fill: &Fill| fill.link.as_ref().is_some_and(|link| is_added(&link.package));
-            let uses_fill = |fill: &Fill| fill.sources.values().any(|source| source.images().into_iter().any(is_added)) || uses_link(fill);
-            let project = &self.doc.project;
-            !added_resource_names.is_empty()
-                && project.texture_sets.get(texture_set_index).is_some_and(|set| {
-                    project.render_tree(&set.stack).iter().filter_map(|id| project.layers.get(id)).any(|layer| {
-                        matches!(&layer.kind, LayerKind::Fill(fill) if uses_fill(fill))
-                            || layer.mask.iter().flat_map(|mask| &mask.effects).chain(&layer.content_effects).any(|effect| {
-                                effect.images_read().any(is_added)
-                                    || matches!(&effect.kind, EffectKind::Material(fill) if uses_link(fill))
-                                    || (added_environment && matches!(effect.kind, EffectKind::Filter(Filter::EnvironmentLighting { .. })))
-                            })
-                    })
-                })
-        };
-        let (empty_baked_maps, empty_images) = (BakedMaps::default(), Default::default());
-        let stack_key = |document: &Document, texture_set_index: usize| {
-            let stack = document.project.texture_sets.get(texture_set_index).map(|set| set.stack.as_slice()).unwrap_or_default();
-            StackKey::new(
-                &document.project,
-                &document.pixels,
-                document.baked.get(&texture_set_index).unwrap_or(&empty_baked_maps),
-                &empty_images,
-                texture_set_index,
-                stack,
-            )
-        };
         for (texture_set_index, cache) in self.caches.iter_mut().enumerate() {
             // AO mixing changes the packed display tiles and the GPU program
             let ao_mixing = |document: &Document| document.project.texture_sets.get(texture_set_index).map(|set| set.ao_mixing);
@@ -1231,7 +1217,7 @@ impl Session {
                 cache.upload.extend(texturecraft_compose::all_tiles(cache.size.0, cache.size.1));
             }
 
-            if uses_added_resource(texture_set_index) {
+            if !added_resource_names.is_empty() && stack_uses_resource(&self.doc.project, texture_set_index, is_added) {
                 cache.invalidate_all();
                 continue;
             }
@@ -2163,6 +2149,42 @@ pub(crate) fn detect_uv_tiles(mesh: &Mesh, m: usize, mode: Option<bool>, log: &m
         }
         (Some(false), _) => Ok(Vec::new()),
     }
+}
+
+/// The same render inputs drive cache invalidation and edits during compensated Clone
+fn stack_key(document: &Document, ts: usize) -> Option<StackKey> {
+    let roots = &document.project.texture_sets.get(ts)?.stack;
+    StackKey::new(&document.project, &document.pixels, document.baked.get(&ts).unwrap_or(&BakedMaps::default()), &Default::default(), ts, roots)
+}
+
+// A resource command updates the decoded image cache only after the edit succeeds
+fn stack_resource_changed(before: &Document, after: &Document, ts: usize) -> bool {
+    let changed = |name: &str| match (before.resources.get(name), after.resources.get(name)) {
+        (Some(previous), Some(current)) => !Arc::ptr_eq(previous, current),
+        (previous, current) => previous.is_some() != current.is_some(),
+    };
+
+    let resources_changed = before.resources.len() != after.resources.len() || before.resources.keys().any(|name| changed(name));
+    resources_changed && stack_uses_resource(&before.project, ts, changed)
+}
+
+fn stack_uses_resource(project: &Project, ts: usize, matches: impl Fn(&str) -> bool + Copy) -> bool {
+    use texturecraft_core::{EffectKind, Fill, Filter};
+
+    let uses_link = |fill: &Fill| fill.link.as_ref().is_some_and(|link| matches(&link.package));
+    let uses_fill = |fill: &Fill| fill.sources.values().any(|source| source.images().into_iter().any(matches)) || uses_link(fill);
+    let environment = project.display.environment_resource().is_some_and(matches);
+
+    project.texture_sets.get(ts).is_some_and(|set| {
+        project.render_tree(&set.stack).iter().filter_map(|id| project.layers.get(id)).any(|layer| {
+            matches!(&layer.kind, LayerKind::Fill(fill) if uses_fill(fill))
+                || layer.mask.iter().flat_map(|mask| &mask.effects).chain(&layer.content_effects).any(|effect| {
+                    effect.images_read().any(matches)
+                        || matches!(&effect.kind, EffectKind::Material(fill) if uses_link(fill))
+                        || (environment && matches!(effect.kind, EffectKind::Filter(Filter::EnvironmentLighting { .. })))
+                })
+        })
+    })
 }
 
 /// Whether the mesh can keep its packed UV coordinates after a texture set edit.

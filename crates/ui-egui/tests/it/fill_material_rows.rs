@@ -94,7 +94,7 @@ fn armed(harness: &Harness<'_, TextureCraftApp>) -> bool {
 
 #[test]
 fn a_slot_lists_its_sources_restores_a_procedural_and_clears_back_to_uniform() {
-    let (mut harness, layer) = app_with_fill(json!({}));
+    let (mut harness, layer) = app_with_fill(json!({"metallic": 0.0}));
     let changed =
         json!({"layer": layer.0, "channel": "metallic", "procedural": "Clouds", "scale": 9.0, "contrast": 1.5, "seed": 7, "balance": 0.25, "invert": true});
     texturecraft_engine::execute(&mut harness.state_mut().session, "layer.fill.set", &changed).unwrap();
@@ -125,7 +125,7 @@ fn closing_the_project_stops_its_eyedropper() {
 /// Dragging the pattern's Contrast changes only the contrast: the pattern keeps its balance, invert, seed, scale and values
 #[test]
 fn dragging_a_pattern_slider_changes_only_its_own_parameter() {
-    let (mut harness, layer) = app_with_fill(json!({}));
+    let (mut harness, layer) = app_with_fill(json!({"metallic": 0.0}));
     let pattern = json!({
         "layer": layer.0, "channel": "metallic", "procedural": "Clouds", "scale": 9.0, "contrast": 1.0, "seed": 7,
         "balance": 0.25, "invert": true, "low": [0.2, 0.2, 0.2], "high": [0.8, 0.8, 0.8],
@@ -389,7 +389,7 @@ fn whole_material(harness: &Harness<'_, TextureCraftApp>, layer: LayerId) -> Opt
 
 #[test]
 fn a_plain_fill_switches_to_one_whole_material_picks_it_from_its_card_and_clears_it() {
-    let (mut harness, layer) = app_with_fill(json!({}));
+    let (mut harness, layer) = app_with_fill(json!({"metallic": 0.0}));
     assert!(harness.query_by_role_and_label(Role::ComboBox, "Metallic").is_some(), "a plain fill opens on Channels: a card per channel");
 
     click(&mut harness, Role::RadioButton, "Material");

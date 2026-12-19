@@ -83,7 +83,19 @@ fn page_section(ui: &mut Ui, key: Part, title: &'static str, jumped: Option<&Par
 /// Sets one display field (or a few) through `display.set`, which relights the layers the environment lights and
 /// marks the view for a redraw
 fn set(app: &mut TextureCraftApp, params: Value) {
+    if (params.get("environment").is_some() || params.get("rotation").is_some()) && environment_locked(app) {
+        return;
+    }
     app.run("display.set", params);
+}
+
+/// A panel slider or viewport drag can try to relight the stack on every frame
+pub(super) fn environment_locked(app: &mut TextureCraftApp) -> bool {
+    if !app.session.clone_locks_environment() {
+        return false;
+    }
+    app.post_once(tr("Finish the composite Clone stroke before relighting its layer stack."), true);
+    true
 }
 
 /// The tooltip of a row that cannot work yet, shown while it is disabled
