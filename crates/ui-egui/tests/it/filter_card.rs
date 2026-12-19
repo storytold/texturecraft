@@ -30,12 +30,12 @@ fn a_pill_click_switches_its_channel_and_alt_keeps_only_it() {
     let (mut harness, effect) = app_with("warp", "content", WINDOW_HEIGHT);
     assert!(off_channels(&harness, effect).is_empty(), "a new filter works on every channel");
 
-    let rough = harness.get_by_role_and_label(Role::Button, "Rough").rect();
+    let rough = harness.get_by_role_and_label(Role::Button, "Roughness").rect();
     click_at(&mut harness, rough.center());
 
     assert_eq!(off_channels(&harness, effect), vec![Channel::Roughness], "a click switches only its own channel off");
 
-    let rough = harness.get_by_role_and_label(Role::Button, "Rough").rect();
+    let rough = harness.get_by_role_and_label(Role::Button, "Roughness").rect();
     alt_click_at(&mut harness, rough.center());
 
     let channels = harness.state().session.doc.project.texture_set(harness.state().session.ts()).unwrap().channel_list();
