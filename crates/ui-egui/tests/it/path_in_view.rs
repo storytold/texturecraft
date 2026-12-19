@@ -111,11 +111,14 @@ fn erase_path_from_the_curve_menu_and_switch_back_in_properties() {
     assert!(!erased(&h));
     assert_eq!(h.state().session.tool.path.points, points);
     key(&mut h, Key::Escape);
-    let row = h.get_by_label("Path 1").rect().center();
+    assert!(h.state().session.tool.path.editing.is_none());
     h.get_by_label("Path 1").click_secondary();
     h.run_steps(3);
-    h.query_all_by_label("Erase path").find(|n| n.rect().center().distance(row) < 150.0).expect("row menu").click();
+    // The properties toggle just below the row has the same label. Only the
+    // context menu targets the stored path after Escape ends editing.
+    h.get_by_role_and_label(egui::Role::MenuItem, "Erase path").click();
     h.run_steps(3);
+    assert_eq!(h.state().session.tool.path.editing, Some((eid, 0)));
     assert!(erased(&h));
 }
 
