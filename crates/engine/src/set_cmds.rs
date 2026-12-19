@@ -1,7 +1,7 @@
 //! Texture set commands (Texture Set List / Texture Set Settings).
 
 use serde_json::{Value, json};
-use texturecraft_core::{AoMixing, Channel, ChannelBlend, ChannelFormat, HeightToNormalMethod, NormalMixing, UvPaddingMode};
+use texturecraft_core::{AoMixing, Channel, ChannelBlend, ChannelFormat, HeightToNormalMethod, MAX_PARALLAX_STRENGTH, NormalMixing, UvPaddingMode};
 
 use std::sync::Arc;
 
@@ -516,7 +516,7 @@ fn visibility(s: &mut Session, p: &Value) -> Result<Value> {
 const MAX_NAME_CHARS: usize = 128;
 const MAX_DESCRIPTION_CHARS: usize = 4096;
 /// Highest height strength a set takes
-const MAX_HEIGHT_STRENGTH: f32 = 100.0;
+const MAX_HEIGHT_STRENGTH: f32 = MAX_PARALLAX_STRENGTH;
 
 fn rename(s: &mut Session, p: &Value) -> Result<Value> {
     let ts = ts_param(s, p, "textureSet.rename")?;
