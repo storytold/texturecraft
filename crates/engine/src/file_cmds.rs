@@ -813,7 +813,8 @@ mod native {
     }
 
     pub fn save_to(s: &mut Session, path: &str, adopt: bool) -> Result<Value> {
-        let output = s.save_task(path, adopt).run(None)?;
+        let task = if adopt { s.save_task(path, true) } else { s.save_copy_task(path) };
+        let output = task.run(None)?;
         output.apply(s);
         Ok(json!({ "path": output.path }))
     }

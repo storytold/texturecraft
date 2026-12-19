@@ -7273,6 +7273,7 @@ dependencies = [
  "processkit",
  "rayon",
  "rustix 1.1.6",
+ "same-file",
  "serde",
  "serde_json",
  "sysinfo 0.40.1",

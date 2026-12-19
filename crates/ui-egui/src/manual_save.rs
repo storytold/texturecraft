@@ -46,7 +46,7 @@ impl TextureCraftApp {
             return false;
         }
 
-        let task = self.session.save_task(path, adopt);
+        let task = if adopt { self.session.save_task(path, true) } else { self.session.save_copy_task(path) };
         let progress = Arc::new(SaveProgress::default());
         let worker_progress = progress.clone();
         let project_id = self.session.project_id;
@@ -405,6 +405,25 @@ mod tests {
         assert!(h.state().session.modified);
         assert_eq!(h.state().ui.windows.unsaved, Some(Unsaved::Quit));
         assert!(prompt_is_usable(&h));
+    }
+
+    #[test]
+    fn saving_a_copy_to_the_open_archive_reports_failure() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("original.tcraft");
+        let mut h = harness();
+        let app = h.state_mut();
+        texturecraft_engine::execute(&mut app.session, "file.saveAs", &serde_json::json!({"path": path})).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        texturecraft_engine::execute(&mut app.session, "project.rename", &serde_json::json!({"name": "Edited project"})).unwrap();
+
+        assert!(app.start_save(path.to_str().unwrap(), false, false, false));
+        let error = app.finish_save_before_restart().unwrap();
+
+        assert!(error.contains("Choose a different file"), "{error}");
+        assert!(std::fs::read(&path).unwrap() == original, "the rejected copy changed the original archive");
+        assert!(app.session.modified);
     }
 
     #[test]
