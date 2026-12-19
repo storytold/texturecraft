@@ -4,11 +4,14 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
 use craft::theme::Srgba;
+use craft::theme::variant::Tone;
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::{Checkbox, Segmented, Swatch};
+use craft::ui::contract::Politeness;
 use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec};
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
+use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::UnitKind;
 use craft::ui::sections::{JumpSection, JumpTabs, Section};
@@ -101,6 +104,19 @@ fn slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f6
         field = field.tooltip(tr(tip));
     }
     field.show(ui).value().map(|edited| *edited as f32)
+}
+
+/// Keep typed edits local until commit so a reset can discard an unfinished value.
+/// Pointer and keyboard steps on the track still apply immediately.
+fn lens_slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f64>, enabled: bool) -> Option<f32> {
+    SliderField::new(tr(label), Bind::given(f64::from(shown)), range)
+        .typed_decimals(2)
+        .field_decimals(FieldDecimals::Fixed(2))
+        .commit_typed(true)
+        .enabled(enabled)
+        .show(ui)
+        .value()
+        .map(|edited| *edited as f32)
 }
 
 /// A percent row over a fraction (0..1) shown as 0..100: the edited fraction
@@ -213,21 +229,21 @@ fn camera_rows(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     }
     if changed {
-        craft::ui::display::Text::new(tr("View changed")).show(ui);
+        Notice::new(Tone::Neutral, tr("View changed")).layout(NoticeLayout::Inline).announce(Politeness::Polite).show(ui);
     }
     let owner = selected.map(|i| std::sync::Arc::as_ptr(&app.session.doc.project.cameras[i].history_key));
     ui.push_id(("camera_lens", app.session.project_id, owner), |ui| {
-        if let Some(fov) = slider(ui, "Field of view (deg)", app.session.camera.fov, 5.0..=150.0, 2, !locked, None) {
+        if let Some(fov) = lens_slider(ui, "Field of view (deg)", app.session.camera.fov, 5.0..=150.0, !locked) {
             app.run("camera.options", json!({"fov": fov}));
         }
         let height = camera_cmds::film_height(&app.session);
         let focal = camera_cmds::focal_length(app.session.camera.fov, height);
         let range = f64::from(camera_cmds::focal_length(150.0, height))..=f64::from(camera_cmds::focal_length(5.0, height));
-        if let Some(value) = slider(ui, "Focal length (mm)", focal, range, 2, !locked, None) {
+        if let Some(value) = lens_slider(ui, "Focal length (mm)", focal, range, !locked) {
             app.run("camera.options", json!({"focalLength": value}));
         }
         if let Some(camera) = selected.and_then(|i| app.session.doc.project.cameras.get(i)).filter(|c| c.aspect().is_some())
-            && let Some(value) = slider(ui, "Outside frame opacity", camera.frame_opacity, 0.0..=1.0, 2, true, None)
+            && let Some(value) = lens_slider(ui, "Outside frame opacity", camera.frame_opacity, 0.0..=1.0, true)
         {
             app.run("camera.options", json!({"frameOpacity": value}));
         }
@@ -380,7 +396,7 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
     use super::*;
 
@@ -425,6 +441,36 @@ mod tests {
             });
             output.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn a_narrow_preset_picker_keeps_the_full_name_and_selects_the_camera() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut harness = display_harness();
+        let app = harness.state_mut();
+        let name = "Exterior camera facing the north entrance from the far side of the courtyard";
+        app.run("camera.add", json!({"name": name})).unwrap();
+        app.run("camera.select", json!({})).unwrap();
+        assert_eq!(camera_cmds::selected(&app.session), None);
+
+        const PANEL_WIDTH: f32 = 240.0;
+        let mut panel = Harness::builder().with_size(egui::vec2(800.0, 900.0)).with_context_setup(crate::framework::install_headless).build_ui_state(
+            |ui, app: &mut &mut TextureCraftApp| {
+                ui.set_max_width(PANEL_WIDTH);
+                camera(app, ui);
+            },
+            app,
+        );
+        panel.run_steps(4);
+        panel.get_by_role_and_label(egui::Role::ComboBox, "Preset").click();
+        panel.run_steps(4);
+        panel.get_by_role_and_label(egui::Role::ListBoxOption, name).click();
+        panel.run_steps(4);
+
+        let preset = panel.get_by_role_and_label(egui::Role::ComboBox, "Preset");
+        assert!(preset.rect().width() <= PANEL_WIDTH);
+        assert_eq!(preset.accesskit_node().value().as_deref(), Some(name));
+        assert_eq!(camera_cmds::selected(&panel.state().session), Some(0));
     }
 
     #[test]

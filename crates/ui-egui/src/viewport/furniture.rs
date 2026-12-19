@@ -293,8 +293,12 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, view: NavView, canvas
             CameraPick::SaveNew => app.run("camera.add", json!({})),
         };
     }
-    if restore.is_some_and(|button| button.clicked()) {
-        app.run("camera.restore", json!({}));
+    if let Some(button) = restore {
+        // The view can change by orbiting or through a keyboard shortcut
+        ui.ctx().accesskit_node_builder(button.response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        if button.clicked() {
+            app.run("camera.restore", json!({}));
+        }
     }
     if let Some(on) = tile_info.and_then(|out| out.events.committed().copied()) {
         app.ui.uv_tile_info = on;

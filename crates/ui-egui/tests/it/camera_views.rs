@@ -349,10 +349,9 @@ fn restoring_the_same_preset_clears_the_previous_fov_draft() {
     let mut h = preset_panel();
     h.state_mut().run("camera.options", json!({"fov": 35})).unwrap();
     h.run_steps(3);
-    let row = h.get_by_role_and_label(egui::Role::Slider, "Field of view (deg)").rect().center().y;
-    h.get_all_by_role(egui::Role::TextInput).find(|node| (node.rect().center().y - row).abs() < 5.0).unwrap().focus();
+    h.get_by_role_and_label(egui::Role::SpinButton, "Field of view (deg)").focus();
     h.run_steps(2);
-    assert!(h.get_all_by_role(egui::Role::TextInput).any(|field| field.is_focused()));
+    assert!(h.get_by_role_and_label(egui::Role::SpinButton, "Field of view (deg)").is_focused());
 
     let context = h.ctx.clone();
     let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &json!({"id": "camera.restore", "params": {}}));
@@ -365,8 +364,7 @@ fn restoring_the_same_preset_clears_the_previous_fov_draft() {
     assert_eq!(h.state().session.doc.project.cameras[0].edited_fov, None);
 
     // Re-reading an unchanged lens must leave an unfinished draft alone
-    let row = h.get_by_role_and_label(egui::Role::Slider, "Field of view (deg)").rect().center().y;
-    h.get_all_by_role(egui::Role::TextInput).find(|node| (node.rect().center().y - row).abs() < 5.0).unwrap().focus();
+    h.get_by_role_and_label(egui::Role::SpinButton, "Field of view (deg)").focus();
     h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.event(Event::Text("42".into()));
@@ -392,10 +390,9 @@ fn changing_presets_while_a_field_is_focused_does_not_edit_the_next_camera() {
         app.session.camera.frame_aspect = cameras[0].frame_aspect;
         h.run_steps(3);
 
-        let row = h.get_by_label(label).rect().center().y;
-        h.get_all_by_role(egui::Role::TextInput).find(|node| (node.rect().center().y - row).abs() < 5.0).unwrap().focus();
+        h.get_by_role_and_label(egui::Role::SpinButton, label).focus();
         h.run_steps(2);
-        assert!(h.get_all_by_role(egui::Role::TextInput).any(|field| field.is_focused()), "{label}");
+        assert!(h.get_by_role_and_label(egui::Role::SpinButton, label).is_focused(), "{label}");
         let context = h.ctx.clone();
         let request = json!({"id": "camera.select", "params": {"index": 1}});
         let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
@@ -643,10 +640,10 @@ fn preset_lens_matches_the_view_and_restore_stays_inside_the_panel() {
     let restore = h.get_by_role_and_label(egui::Role::Button, "Restore").rect();
     let label = h.get_by_role_and_label(egui::Role::Slider, "Field of view (deg)").rect();
     assert!(restore.right() <= h.ctx.content_rect().right() && restore.left() >= label.left() - 1.0, "{restore:?} {label:?}");
-    let field = h.get_all_by_role(egui::Role::TextInput).find(|input| (input.rect().center().y - label.center().y).abs() < 5.0).unwrap();
+    let field = h.get_by_role_and_label(egui::Role::SpinButton, "Field of view (deg)");
     assert_eq!(field.accesskit_node().value().unwrap().parse::<f32>().unwrap(), 20.0);
     assert_eq!(h.state().session.doc.project.display.fov, 60.0);
-    assert!(h.query_by_label("Focal length (mm)").is_some());
+    assert!(h.query_by_role_and_label(egui::Role::SpinButton, "Focal length (mm)").is_some());
 }
 
 #[test]
