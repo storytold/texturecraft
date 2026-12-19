@@ -79,7 +79,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     let output = shown.output;
     let response = &output.response;
 
-    crate::properties_popup::open_on_right_click(app, context, rect, gesture_key_held);
+    crate::properties_popup::open_on_right_click(app, context, rect, gesture_key_held, Some(&PathView::view_3d(rect)));
     crate::decal_drop::show(app, ui, response);
 
     // Route shelf drops by asset type to a layer, decal, or brush

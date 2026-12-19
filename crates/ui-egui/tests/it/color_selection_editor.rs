@@ -204,7 +204,7 @@ fn picking_from_the_popup_closes_it_before_the_viewport_click() {
     let (mut harness, effect) = app_with_color_selection(true);
     let bounds = harness.state().viewport_rect;
     let at = bounds.center() - egui::vec2(100.0, 100.0);
-    harness.state_mut().properties_popup = PropertiesPopup { open: true, at, bounds };
+    harness.state_mut().properties_popup = PropertiesPopup { open: true, at, bounds, path: None };
     harness.run_steps(REDRAW_FRAMES);
 
     // The popup's Pick color is the one nearest where the popup opened; the popup is the container that holds it. A

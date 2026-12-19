@@ -16,6 +16,13 @@ use crate::state::Mode;
 /// Share of the view's height the popup fills before its contents scroll
 const PROPERTIES_POPUP_MAX_HEIGHT_SHARE: f32 = 0.7;
 
+/// The curve to keep targeted as the pointer moves into the popup.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PathTarget {
+    Current,
+    Stored(texturecraft_engine::core::LayerId, usize),
+}
+
 /// The Properties popup over a view
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PropertiesPopup {
@@ -25,12 +32,19 @@ pub struct PropertiesPopup {
     pub at: Pos2,
     /// The view it opened over, which it stays inside
     pub bounds: Rect,
+    pub path: Option<PathTarget>,
 }
 
 /// Opens the popup on a right click in a view that the context binding names: `context` is the view's canvas menu
 /// request of this pass, which the tool host raises for a secondary press its tool did not take. Right drags the tool
 /// takes keep their gestures.
-pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, context: Option<ContextRequest>, view: Rect, gesture_key_held: bool) {
+pub(crate) fn open_on_right_click(
+    app: &mut TextureCraftApp,
+    context: Option<ContextRequest>,
+    view: Rect,
+    gesture_key_held: bool,
+    path_view: Option<&crate::viewport::path_overlay::PathView>,
+) {
     let free = app.ui.mode == Mode::Painting
         && !app.properties_popup.open
         && !app.session.stroke_active()
@@ -42,7 +56,8 @@ pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, context: Option<Con
     // The binding decides which right click opens it: a rebound context chord arrives as a secondary press with its own modifiers
     let held = request.mods.to_egui(app.bindings.platform());
     if free && app.bindings.mouse(crate::keymap::Mouse::Context, held) {
-        app.properties_popup = PropertiesPopup { open: true, at: request.at, bounds: view };
+        let path = path_view.and_then(|view| crate::viewport::path_overlay::context_path(app, view, request.at));
+        app.properties_popup = PropertiesPopup { open: true, at: request.at, bounds: view, path };
     }
 }
 
@@ -53,7 +68,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.properties_popup.open = false;
     }
 
-    let PropertiesPopup { open, at, bounds } = app.properties_popup;
+    let PropertiesPopup { open, at, bounds, path } = app.properties_popup;
     if !open {
         app.pick_press_held = false;
         return;
@@ -67,6 +82,22 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.pick_press_held = false;
     }
     let outside = if app.screen_pick.armed().is_some() || app.pick_press_held { Outside::Keep } else { Outside::Absorb };
+    if let Some(path) = path {
+        let target = match path {
+            PathTarget::Current => app.session.tool.path.editing,
+            PathTarget::Stored(effect, index) => Some((effect, index)),
+        };
+        let mut chosen = false;
+        let _ = Popover::new(tr("Path"), Bind::bound(&mut open))
+            .at_point(at)
+            .overlay(|overlay| overlay.bounds(bounds))
+            .dismiss(Dismiss::new().outside(Outside::Absorb))
+            .show(ui, |ui, _| {
+                chosen = crate::toolbar::path_strokes(app, ui, target, false);
+            });
+        app.properties_popup.open = open && !chosen;
+        return;
+    }
     let tokens = Env::of(ui).tokens.clone();
     let column = tokens.size.dock.column;
     let _ = Popover::new(tr("Properties"), Bind::bound(&mut open))

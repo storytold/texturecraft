@@ -112,9 +112,12 @@ fn smudge_section(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// The path's controls and how to draw it
 fn path_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     Row::new().show(ui, |ui, _| crate::toolbar::path_controls(app, ui));
+    Row::new().show(ui, |ui, _| {
+        crate::toolbar::path_strokes(app, ui, None, false);
+    });
     let points = app.session.tool.path.points.len();
     let hint = trf(
-        "{n} control points. Click the mesh (or the 2D view) to add points and drag them to adjust; click the first point to close the path. Enter paints it with the brush (a closed, filled path fills its inside), Esc cancels.",
+        "{n} control points. Click the mesh (or the 2D view) to add points and drag them to adjust; click the first point to close the path. Erase path removes earlier strokes in this path sublayer. Enter applies the path. Esc cancels.",
         &[("n", &points)],
     );
     Text::new(hint).role(TypeRole::Caption).shade(Shade::Muted).show(ui);

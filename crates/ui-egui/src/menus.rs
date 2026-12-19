@@ -210,6 +210,9 @@ fn tool_of(id: &str) -> Option<Tool> {
     if matches!(id, "tool.clone.relative" | "tool.clone.absolute") {
         return Some(Tool::Clone);
     }
+    if matches!(id, "tool.path.brush" | "tool.path.erase") {
+        return Some(Tool::Path);
+    }
     id.strip_prefix("tool.").and_then(|tool_id| Tool::ALL.into_iter().find(|tool| tool.id() == tool_id))
 }
 
@@ -457,6 +460,11 @@ pub fn checked(app: &TextureCraftApp, id: &str) -> Option<bool> {
         "ui.toolbar.tools" => Some(app.ui.toolbar_tools),
         "camera.perspective" => Some(!app.session.camera.ortho),
         "camera.orthographic" => Some(app.session.camera.ortho),
+
+        "tool.path.brush" | "tool.path.erase" => {
+            let path = &app.session.tool.path;
+            Some(app.session.tool.tool == Tool::Path && !path.fill && path.erase == (id == "tool.path.erase") && enabled(app, id))
+        }
 
         // A greyed tool never shows as selected, even while it stays equipped
         id if id.starts_with("tool.") => {

@@ -7,7 +7,7 @@ use std::ops::{Add, Mul, Sub};
 use texturecraft_geom::glam::{Vec2, Vec3};
 
 /// Most samples per curve segment.
-const MAX_SEGMENT_SAMPLES: f32 = 1024.0;
+pub const MAX_SEGMENT_SAMPLES: f32 = 1024.0;
 
 /// A Catmull-Rom spline through `points`, sampled about every `step` units, starting on the first point (closed curves end there too)
 pub fn spline(points: &[Vec2], closed: bool, step: f32) -> Vec<Vec2> {

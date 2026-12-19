@@ -2269,6 +2269,13 @@ pub struct PathShape {
     pub paint: serde_json::Value,
 }
 
+impl PathShape {
+    /// Older projects have no erase setting and paint the path normally.
+    pub fn erases(&self) -> bool {
+        self.paint["erase"] == true
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompareOp {
     LesserThan,

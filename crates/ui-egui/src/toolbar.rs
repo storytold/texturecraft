@@ -297,6 +297,36 @@ pub(crate) fn fill_modes(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
+/// The same stroke choices in Properties and the path menus. Return whether one was chosen.
+pub(crate) fn path_strokes(app: &mut TextureCraftApp, ui: &mut Ui, target: Option<(texturecraft_engine::core::LayerId, usize)>, menu: bool) -> bool {
+    let path = &app.session.tool.path;
+    let selected = match target {
+        Some((eid, index)) if target != path.editing => {
+            let Some(shape) = app.session.paths(eid).and_then(|paths| paths.get(index)) else { return false };
+            (!shape.fill).then_some(shape.erases())
+        }
+        _ => (!path.fill).then_some(path.erase),
+    };
+    for (erase, label) in [(false, tr("Brush path")), (true, tr("Erase path"))] {
+        let chosen = if menu {
+            MenuItem::new(label).show(ui).ran
+        } else {
+            ToggleButton::new(label, Bind::given(selected == Some(erase))).show(ui).edit.value().is_some()
+        };
+        if chosen {
+            if let Some((eid, index)) = target
+                && target != app.session.tool.path.editing
+                && app.run("path.edit", json!({"effect": eid.0, "index": index})).is_none()
+            {
+                return false;
+            }
+            app.run("tool.path", json!({"erase": erase, "fill": false}));
+            return true;
+        }
+    }
+    false
+}
+
 /// Path tool options and actions (top bar and properties)
 pub(crate) fn path_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     let path = &app.session.tool.path;
@@ -346,18 +376,19 @@ pub(crate) fn shelf_cells() -> usize {
 
 /// A shelf tool as the rail names it
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PlainData)]
-pub(crate) struct RailTool(#[plain_data(assume = "a fieldless engine enum owns no data")] pub Tool);
+pub(crate) struct RailTool(#[plain_data(assume = "a fieldless engine enum owns no data")] pub Tool, Option<bool>);
 
 // The engine's `Tool` has no `Hash`; its stable id names it
 impl std::hash::Hash for RailTool {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.0.id().hash(state);
+        self.1.hash(state);
     }
 }
 
 impl MemoProps for RailTool {
     fn key(&self, key: &mut craft::ui::contract::MemoKey) {
-        key.feed_hash(self.0.id());
+        key.feed_hash(self);
     }
 }
 
@@ -414,7 +445,12 @@ fn shelf_slots(tools: &[Tool], clone_aligned: bool) -> Vec<ToolSlot<RailTool>> {
                 Tool::Clone => "tool.clone.absolute".to_owned(),
                 _ => format!("tool.{}", tool.id()),
             };
-            let entry = vec![RailEntry::new(RailTool(tool), CommandRef::new(command)).icon(IconSpec::svg(tool_icon(tool)))];
+            let mut entry = vec![RailEntry::new(RailTool(tool, None), CommandRef::new(command)).icon(IconSpec::svg(tool_icon(tool)))];
+            if tool == Tool::Path {
+                for (erase, id, icon) in [(false, "tool.path.brush", Tool::Paint), (true, "tool.path.erase", Tool::Eraser)] {
+                    entry.push(RailEntry::new(RailTool(tool, Some(erase)), CommandRef::new(id)).icon(IconSpec::svg(tool_icon(icon))));
+                }
+            }
             if at + 1 == tools.len() { ToolSlot::ending_group(id, entry) } else { ToolSlot::new(id, entry) }
         })
         .collect()
@@ -431,7 +467,7 @@ fn shelf_current(app: &TextureCraftApp) -> Tool {
 pub(crate) fn tool_shelf(app: &mut TextureCraftApp, ui: &mut Ui) {
     app.shelf_rail.follow(app.ui.mode, app.ui.toolbar_tools, app.session.tool.clone_aligned);
 
-    let current = RailTool(shelf_current(app));
+    let current = RailTool(shelf_current(app), None);
     let project_open = app.session.project_open;
     let updater_open = app.ui.windows.resources_updater.is_some();
     let mut updater_clicked = false;

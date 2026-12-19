@@ -1,9 +1,10 @@
 //! A path effect's paths: a row per path that picks it for editing, and a button on the row that removes it
 
 use craft::behavior::{IconId, Selection, keyed};
-use craft::ui::contract::{Bind, CollectionEvent, Props as _, SelectMode, Show as _, ShowCollection as _, Sizing};
+use craft::ui::contract::{Bind, CollectionEvent, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
 use craft::ui::display::{Shade, Text};
 use craft::ui::list::{List, ListRow, RowEvent, TrailingFace, TrailingPart};
+use craft::ui::menu::Menu;
 use craft::ui::primitives::IconSpec;
 use egui::Ui;
 use serde_json::json;
@@ -48,10 +49,12 @@ pub(super) fn path_list(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId,
             ListRow::new(name.clone()).tooltip(tr("Edit")).trailing_part(REMOVE, remove_face.clone(), format!("{} ({name})", tr("Remove")))
         });
 
+    let mut target = out.menu.as_ref().map(|request| request.key);
     let mut pick = None;
     let mut removed = None;
     for event in &out.events {
         match event {
+            CollectionEvent::ContextMenu(request) => target = Some(request.key),
             // Only a click or an activation picks a path, as production's rows did
             CollectionEvent::Picked { key, .. } if editing == Some(*key) => pick = Some(PathPick::Stop),
             CollectionEvent::Picked { key, .. } => pick = Some(PathPick::Edit(*key)),
@@ -60,6 +63,11 @@ pub(super) fn path_list(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId,
         }
     }
 
+    if let Some(index) = target {
+        Menu::context(tr("Path"), &out.response).show(ui, |ui, _| {
+            crate::toolbar::path_strokes(app, ui, Some((effect, index)), true);
+        });
+    }
     match pick {
         Some(PathPick::Edit(index)) => {
             app.run("path.edit", json!({"effect": effect.0, "index": index}));

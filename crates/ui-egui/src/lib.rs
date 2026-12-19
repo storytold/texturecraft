@@ -762,7 +762,7 @@ impl TextureCraftApp {
             last_paint_point: None,
             last_paint_uv: None,
             moving_on_model: None,
-            properties_popup: properties_popup::PropertiesPopup { open: false, at: egui::Pos2::ZERO, bounds: egui::Rect::NOTHING },
+            properties_popup: properties_popup::PropertiesPopup { open: false, path: None, at: egui::Pos2::ZERO, bounds: egui::Rect::NOTHING },
             pick_press_held: false,
             generator_point_pick: None,
             layer_pick_list: None,

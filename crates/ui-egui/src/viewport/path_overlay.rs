@@ -331,6 +331,23 @@ impl Scene {
     }
 }
 
+/// Which path is under a context request, using the overlay's projected curves and grab radius.
+pub(crate) fn context_path(app: &TextureCraftApp, view: &PathView, at: Pos2) -> Option<crate::properties_popup::PathTarget> {
+    use crate::properties_popup::PathTarget;
+    if !path_tool_on(app) {
+        return None;
+    }
+    let scene = Scene::of(app, view);
+    let hits = |line: &[Pos2]| line.len() >= 2 && nearest_on(line, at).distance(at) <= HANDLE_GRAB;
+    if scene.points.iter().flatten().any(|point| point.distance(at) <= HANDLE_GRAB) || scene.segment_runs().iter().any(|(_, _, line)| hits(line)) {
+        return Some(PathTarget::Current);
+    }
+    scene.stored_runs().iter().find(|(_, _, line)| hits(line)).map(|(index, _, _)| {
+        let stored = &scene.stored[*index];
+        PathTarget::Stored(stored.effect, stored.index)
+    })
+}
+
 /// What a press on the overlay's parts asks of the path
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PathPress {

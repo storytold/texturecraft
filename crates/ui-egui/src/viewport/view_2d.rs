@@ -69,6 +69,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     let mut tool_view = None;
     let mut v_held = false;
     let mut context = None;
+    let mut path_view = None;
     let shown = with_env(
         ui,
         |overrides| {
@@ -106,7 +107,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
                     // PLAN: the fill box is drawn by `ViewportTool::paint` from its held `Gesture::FillBox` (viewport-w7); the pane has no box of its own to show.
                     show_marks(app, ui, body.rect, (width, height));
                     if tool_acts(app) && app.session.tool.tool == Tool::Path {
-                        crate::viewport::path_overlay::show(app, ui, &crate::viewport::path_overlay::PathView::view_2d(space, layout.clone()));
+                        let path = crate::viewport::path_overlay::PathView::view_2d(space, layout.clone());
+                        crate::viewport::path_overlay::show(app, ui, &path);
+                        path_view = Some(path);
                     }
                     crate::viewport::brush_cursor::clone_marker(app, ui, ToolTarget::Uv, &space);
                     crate::viewport::brush_adjust::preview(app, ui, &space);
@@ -142,7 +145,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         view = uv_view::reset_view(&view, atlas, pixels_per_point);
     }
 
-    crate::properties_popup::open_on_right_click(app, context, rect, v_held);
+    crate::properties_popup::open_on_right_click(app, context, rect, v_held, path_view.as_ref());
     if let Some(drop) = crate::shelf_drop::view_target(app, ui, ui.layer_id(), rect, crate::shelf_drop::AssetZone::View2d) {
         crate::shelf_drop::drop(app, drop, crate::shelf_drop::AssetZone::View2d);
     }
