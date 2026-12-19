@@ -77,6 +77,42 @@ fn drag(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
 }
 
 #[test]
+fn rendering_edits_the_shared_amounts_without_resetting_viewport_effects() {
+    let mut h = app();
+    h.state_mut()
+        .run("display.set", json!({"postEffects":true, "glow":{"enabled":false,"threshold":2}, "colorCorrection":{"enabled":true,"tint":0.25}}))
+        .unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    let before = display(&h);
+    assert!(h.query_by_label("Enable glow").is_some());
+    assert!(h.query_by_label("Reset color correction").is_some());
+
+    h.state_mut().ui.render.max_samples = 1;
+    h.state_mut().ui.mode = texturecraft_ui_egui::state::Mode::Rendering;
+    h.run_steps(SETTLE_FRAMES);
+    for label in ["Enable glow", "Reset glow", "Glow threshold", "Glow falloff", "Color correction", "Reset color correction"] {
+        assert!(h.query_by_label(label).is_none(), "{label} is viewport only");
+    }
+    assert!(h.query_by_label("The glow switch, threshold, falloff and color correction apply only to the 3D material view.").is_some());
+    set_switch(&mut h, false);
+    set_switch(&mut h, true);
+    drag(&mut h, "Glow");
+    assert!(display(&h).bloom > before.bloom, "traced glow is independent of the viewport switch");
+
+    reset_icon(&h).scroll_to_me();
+    h.run_steps(SETTLE_FRAMES);
+    reset_icon(&h).focus();
+    h.run_steps(SETTLE_FRAMES);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(SETTLE_FRAMES);
+    let after = display(&h);
+    assert_eq!(amounts(&after), amounts(&DisplaySettings::default()));
+    assert!(!after.post_effects);
+    assert_eq!((after.glow, after.color_correction), (before.glow, before.color_correction));
+    assert!(reset_icon(&h).accesskit_node().is_disabled());
+}
+
+#[test]
 fn each_slider_sets_only_its_own_amount() {
     for (i, label) in SLIDERS.into_iter().enumerate() {
         let mut harness = app();
@@ -160,4 +196,96 @@ fn reset_puts_back_only_the_post_effects() {
     let d = display(&harness);
     assert_eq!(DisplaySettings { env_opacity: 0.5, ..DisplaySettings::default() }, d, "post effects are back to the defaults, the rest is untouched");
     assert!(reset_icon(&harness).accesskit_node().is_disabled());
+}
+
+fn begin_effect_edit(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
+    let column = h.get_by_role_and_label(Role::SpinButton, "Glow threshold").rect().center().x;
+    h.get_all_by_role_and_label(Role::SpinButton, label).find(|node| node.rect().x_range().contains(column)).unwrap().focus();
+    h.run_steps(SETTLE_FRAMES);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("0.75".into()));
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.get_all_by_role(Role::SpinButton).any(|field| field.is_focused() && field.accesskit_node().value().as_deref() == Some("0.75")), "{label}");
+}
+
+#[test]
+fn effect_reset_discards_pending_numeric_edits() {
+    let mut h = app();
+    set_switch(&mut h, true);
+    for label in ["Glow", "Glow threshold", "Glow falloff", "Contrast", "Brightness", "Saturation", "Temperature", "Tint", "Gamma"] {
+        h.state_mut().run("display.set", json!({"bloom":0.5, "glow":{"threshold":2}, "colorCorrection":{"enabled":true,"tint":0.25}})).unwrap();
+        h.run_steps(SETTLE_FRAMES);
+        let before = display(&h);
+        let glow = label.starts_with("Glow");
+        let reset = if glow { "Reset glow" } else { "Reset color correction" };
+        h.get_by_label(reset).scroll_to_me();
+        h.run_steps(SETTLE_FRAMES);
+        begin_effect_edit(&mut h, label);
+        assert_eq!(display(&h), before, "{label} is still a draft");
+
+        // Press and release in the same frame so the reset and field blur coincide
+        let pos = h.get_by_label(reset).rect().center();
+        h.hover_at(pos);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        h.run_steps(SETTLE_FRAMES);
+        let mut expected = before;
+        if glow {
+            expected.glow = Default::default();
+            expected.bloom = DisplaySettings::default().bloom;
+        } else {
+            expected.color_correction = Default::default();
+        }
+        assert_eq!(display(&h), expected, "{label}");
+    }
+}
+
+#[test]
+fn pending_effect_text_cannot_edit_the_next_project() {
+    let mut h = app();
+    set_switch(&mut h, true);
+    begin_effect_edit(&mut h, "Glow threshold");
+    h.state_mut().run("project.sample", json!({})).unwrap();
+    h.state_mut().run("display.set", json!({"postEffects":true,"glow":{"threshold":4}})).unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    h.get_by_label("Enable glow").focus();
+    h.run_steps(SETTLE_FRAMES);
+    assert_eq!(display(&h).glow.threshold, 4.0);
+}
+
+#[test]
+fn post_controls_switch_and_reset_independently() {
+    let mut h = app();
+    set_switch(&mut h, true);
+    h.state_mut().run("display.set", json!({"bloom":0.5, "glow":{"threshold":2}, "colorCorrection":{"enabled":true,"tint":0.25}})).unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    for label in ["Glow threshold", "Glow falloff", "Contrast", "Brightness", "Saturation", "Temperature", "Tint", "Gamma"] {
+        // The brush settings can have a Contrast slider open alongside the display panel
+        for role in [Role::Slider, Role::SpinButton] {
+            let column = h.get_by_role_and_label(role, "Glow threshold").rect().center().x;
+            assert!(h.get_all_by_role_and_label(role, label).any(|node| node.rect().x_range().contains(column)), "{label} {role:?}");
+        }
+    }
+    let activate = |h: &mut Harness<'_, TextureCraftApp>, label: &str| {
+        h.get_by_label(label).scroll_to_me();
+        h.run_steps(SETTLE_FRAMES);
+        h.get_by_label(label).focus();
+        h.run_steps(SETTLE_FRAMES);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(SETTLE_FRAMES);
+    };
+    activate(&mut h, "Enable glow");
+    assert!(!display(&h).glow.enabled);
+    assert_eq!(display(&h).bloom, 0.5);
+    activate(&mut h, "Color correction");
+    assert!(!display(&h).color_correction.enabled);
+    assert_eq!(display(&h).color_correction.tint, 0.25);
+    activate(&mut h, "Reset glow");
+    assert_eq!(display(&h).glow, Default::default());
+    assert_eq!(display(&h).bloom, 0.0);
+    assert_eq!(display(&h).color_correction.tint, 0.25);
+    activate(&mut h, "Reset color correction");
+    assert_eq!(display(&h).color_correction, Default::default());
+    assert!(display(&h).post_effects);
 }
