@@ -30,7 +30,7 @@ pub struct PropertiesPopup {
 /// Opens the popup on a right click in a view that the context binding names: `context` is the view's canvas menu
 /// request of this pass, which the tool host raises for a secondary press its tool did not take. Right drags the tool
 /// takes keep their gestures.
-pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, context: Option<ContextRequest>, view: Rect, gesture_key_held: bool) {
+pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, owner: egui::ViewportId, context: Option<ContextRequest>, view: Rect, gesture_key_held: bool) {
     let free = app.ui.mode == Mode::Painting
         && !app.properties_popup.open
         && !app.session.stroke_active()
@@ -43,19 +43,25 @@ pub(crate) fn open_on_right_click(app: &mut TextureCraftApp, context: Option<Con
     let held = request.mods.to_egui(app.bindings.platform());
     if free && app.bindings.mouse(crate::keymap::Mouse::Context, held) {
         app.properties_popup = PropertiesPopup { open: true, at: request.at, bounds: view };
+        app.properties_popup_owner = Some(owner);
     }
 }
 
 /// Draws the open popup over its view and closes it when the app leaves Painting. A press outside closes it without
 /// reaching the view, except while an eyedropper pick it started waits for its press on the model.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
+    if app.properties_popup_owner.unwrap_or(egui::ViewportId::ROOT) != ui.ctx().viewport_id() {
+        return;
+    }
     if app.ui.mode != Mode::Painting {
         app.properties_popup.open = false;
+        app.properties_popup_owner = None;
     }
 
     let PropertiesPopup { open, at, bounds } = app.properties_popup;
     if !open {
         app.pick_press_held = false;
+        app.properties_popup_owner = None;
         return;
     }
 
@@ -85,4 +91,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         .show(ui, |ui, _| crate::properties_panel::properties(app, ui, PastEnd::WhenScrolling));
     // The popover's close joins one its body made this pass (an ID colour pick it started closes it), never undoing it
     app.properties_popup.open &= open;
+    if !app.properties_popup.open {
+        app.properties_popup_owner = None;
+    }
 }

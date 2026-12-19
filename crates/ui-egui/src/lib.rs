@@ -46,6 +46,7 @@ mod compare_properties;
 mod compare_settings;
 pub mod control;
 mod decal_drop;
+mod detached_canvases;
 mod display_settings;
 pub mod dock;
 pub mod docking;
@@ -498,6 +499,12 @@ pub struct TextureCraftApp {
     pub moving_on_model: Option<move_hold::MoveHold>,
     /// The Properties popup a right click in a view opens.
     pub properties_popup: properties_popup::PropertiesPopup,
+    /// The native viewport whose canvas owns the Properties popup.
+    pub(crate) properties_popup_owner: Option<egui::ViewportId>,
+    /// The native viewport whose canvas owns the layer picker.
+    pub(crate) layer_popup_owner: Option<egui::ViewportId>,
+    /// The viewport whose view input is being dispatched to the canvas tool.
+    pub(crate) active_viewport: egui::ViewportId,
     /// A view press answered or ended a waiting pick: the Properties popup stays open until that press's button is up.
     pub(crate) pick_press_held: bool,
     /// The generator whose point the next click on the model places.
@@ -763,6 +770,9 @@ impl TextureCraftApp {
             last_paint_uv: None,
             moving_on_model: None,
             properties_popup: properties_popup::PropertiesPopup { open: false, at: egui::Pos2::ZERO, bounds: egui::Rect::NOTHING },
+            properties_popup_owner: None,
+            layer_popup_owner: None,
+            active_viewport: egui::ViewportId::ROOT,
             pick_press_held: false,
             generator_point_pick: None,
             layer_pick_list: None,
@@ -1025,6 +1035,18 @@ impl TextureCraftApp {
     /// Whether a generator's point waits for the next click on the model.
     pub fn generator_point_pick_armed(&self) -> bool {
         self.generator_point_pick.is_some()
+    }
+
+    pub(crate) fn clear_canvas_popups(&mut self, window: egui::ViewportId) {
+        move_on_model::end_for_viewport(self, window);
+        if self.properties_popup_owner == Some(window) {
+            self.properties_popup.open = false;
+            self.properties_popup_owner = None;
+        }
+        if self.layer_popup_owner == Some(window) {
+            self.layer_pick_list = None;
+            self.layer_popup_owner = None;
+        }
     }
 
     /// The texture sets a bake covers: the one filter the Bake button, `ui.bake.start` and the warnings share.
@@ -1910,6 +1932,10 @@ impl eframe::App for TextureCraftApp {
         }
 
         let ctx = ui.ctx().clone();
+        let viewport = ctx.viewport_id();
+        if !craft::ui::runtime::measure::active(&ctx) {
+            move_on_model::begin_viewport_pass(self, viewport);
+        }
         self.histograms.shown = false;
         let ui_start_ms = now_ms();
 
@@ -1996,6 +2022,10 @@ impl eframe::App for TextureCraftApp {
             self.histograms.hide();
         }
         self.profiler.end_frame(end_ms, ui_frame_ms);
+
+        if !craft::ui::runtime::measure::active(&ctx) && !ctx.will_discard() {
+            move_on_model::end_viewport_pass(self, viewport);
+        }
 
         // Once widgets have consumed this input, a busy replay queue can yield to project requests
         if self.paint_release.replay_has_more_input() && !ctx.will_discard() {

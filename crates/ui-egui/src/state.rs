@@ -698,6 +698,8 @@ pub struct UiState {
     pub blend_clipboard: Option<Vec<(Channel, ChannelBlend)>>,
     pub mode: Mode,
     pub layout: ViewLayout,
+    #[serde(default)]
+    pub detached_canvases: crate::detached_canvases::DetachedCanvases,
     /// The split layout shows the 2D view on the left and the 3D view on the right
     #[serde(default)]
     pub swap_views: bool,
@@ -1014,6 +1016,7 @@ impl Default for UiState {
         UiState {
             mode: Mode::Painting,
             layout: ViewLayout::Split,
+            detached_canvases: Default::default(),
             swap_views: false,
             split_ratio: default_split_ratio(),
             dock: Dock::default(),
