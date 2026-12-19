@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use craft::ui::runtime::focus::{self, FocusTarget};
 use egui::{Button, Context, Id, Sense, Ui};
 use serde_json::json;
 use texturecraft_engine::Session;
@@ -46,10 +47,10 @@ impl MaterialAssignments {
         let id = Self::id();
         let Some(mut dialog) = ctx.data_mut(|data| data.remove_temp::<Option<Self>>(id).flatten()) else {
             if ctx.memory(|memory| memory.top_modal_layer().is_none())
-                && let Some(opener) = ctx.data_mut(|data| data.remove_temp::<Option<Id>>(id.with("opener")).flatten())
-                && ctx.read_response(opener).is_some()
+                && let Some(opener) = ctx.data(|data| data.get_temp::<Id>(id.with("opener")))
+                && focus::request(ctx, FocusTarget::Id(opener))
             {
-                ctx.memory_mut(|memory| memory.request_focus(opener));
+                ctx.data_mut(|data| data.remove::<Id>(id.with("opener")));
             }
             return;
         };
@@ -121,7 +122,7 @@ impl MaterialAssignments {
     }
 
     fn close(ctx: &Context, opener: Id) {
-        ctx.data_mut(|data| data.insert_temp(Self::id().with("opener"), Some(opener)));
+        ctx.data_mut(|data| data.insert_temp(Self::id().with("opener"), opener));
         ctx.request_repaint();
     }
 

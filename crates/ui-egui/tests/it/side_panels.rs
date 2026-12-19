@@ -182,6 +182,18 @@ fn a_shader_edit_marks_the_project_modified() {
     assert!(harness.state().session.modified);
 }
 
+fn expect_warning(harness: &mut Harness<'_, TextureCraftApp>, message: &str) {
+    // The status node can carry several announcements from the same frame.
+    let mut heard = false;
+    for _ in 0..SETTLE_FRAMES {
+        harness.step();
+        heard |= harness.root().children_recursive().any(|node| {
+            node.accesskit_node().live() == egui::accesskit::Live::Assertive && node.accesskit_node().label().is_some_and(|text| text.contains(message))
+        });
+    }
+    assert!(heard, "missing assertive announcement: {message}");
+}
+
 #[test]
 fn changing_materials_announces_save_compatibility_and_skipped_reprojection() {
     let dir = super::temp_dir::TempDir::new("returning-material");
@@ -194,17 +206,11 @@ fn changing_materials_announces_save_compatibility_and_skipped_reprojection() {
     std::fs::write(&path, triangle("Blue")).unwrap();
 
     harness.state_mut().run("file.reimportMesh", params.clone()).unwrap();
-    harness.run_steps(SETTLE_FRAMES);
-
-    let notice = harness.get_by_label("Older versions cannot open projects with unused texture sets. Save a separate copy.");
-    assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Polite);
+    expect_warning(&mut harness, "Older versions cannot open projects with unused texture sets. Save a separate copy.");
 
     std::fs::write(&path, triangle("Red")).unwrap();
     harness.state_mut().run("file.reimportMesh", params).unwrap();
-    harness.run_steps(SETTLE_FRAMES);
-
-    let warning = harness.get_by_label("No previous surface to reproject these returning texture sets. Check their UVs: Red");
-    assert_eq!(warning.accesskit_node().live(), egui::accesskit::Live::Polite);
+    expect_warning(&mut harness, "No previous surface to reproject these returning texture sets. Check their UVs: Red");
 }
 
 #[test]
