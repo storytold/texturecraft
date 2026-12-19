@@ -337,6 +337,34 @@ fn polygons_keep_their_edges_for_the_wireframe() {
     assert_eq!(tris.wire_edges()[0].len(), 5);
 }
 
+/// One flat round face of `corners` corners, like a CAD cylinder cap, with or without a UV per corner
+fn round_face(corners: u32, with_uvs: bool) -> String {
+    let mut obj: String = (0..corners)
+        .map(|k| {
+            let angle = std::f32::consts::TAU * k as f32 / corners as f32;
+            format!("v {} {} 0\n", angle.cos(), angle.sin())
+        })
+        .collect();
+    obj += if with_uvs { "vt 0 0\nf" } else { "f" };
+    for k in 1..=corners {
+        obj += &if with_uvs { format!(" {k}/1") } else { format!(" {k}") };
+    }
+    obj + "\n"
+}
+
+#[test]
+fn a_polygon_with_thousands_of_corners_keeps_its_fan() {
+    // Saved UV layouts and stroke replay identify a mesh by its triangles, so a large polygon is
+    // split as it always was; only tangent generation sees it differently
+    let corners = 4096;
+    let m = import_mesh_bytes("cap.obj", round_face(corners, true).as_bytes()).unwrap().mesh;
+    let fan: Vec<u32> = (1..corners - 1).flat_map(|i| [0, i, i + 1]).collect();
+
+    assert_eq!(m.indices, fan);
+    assert_eq!(m.wire_edges()[0].len(), corners as usize, "the wireframe shows the outline only");
+    assert!(m.tangents.iter().all(|t| t.is_finite()));
+}
+
 #[test]
 fn imported_quads_get_quad_tangents() {
     // A non-planar OBJ quad with sheared UVs: the importer keeps the quad for MikkTSpace, so its

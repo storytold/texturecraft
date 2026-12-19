@@ -73,6 +73,12 @@ pub struct Mesh {
 /// its edge 2 (last corner back to the first), the second as its edge 0.
 const QUAD_FIRST_MARK: u8 = 0b100;
 const QUAD_SECOND_MARK: u8 = 0b001;
+/// Importer fans of more triangles than this reach MikkTSpace as a strip
+/// ([`Mesh::tangent_faces`]). MikkTSpace compares every face around a vertex with every other,
+/// so a fan's first corner, which every one of its triangles shares, makes its time grow with
+/// the square of the polygon's corners (a 32,000-corner cap took 19 s). The mesh keeps its fan:
+/// saved UV layouts and stroke replay identify a mesh by its triangles.
+const MAX_TANGENT_FAN: usize = 254;
 
 /// Largest UV coordinate a mesh may carry (UDIM tiles stop at 10 columns; this is far beyond any
 /// real layout). Texel lookups turn UVs into integers, which a UV like 1e30 would overflow.
@@ -326,20 +332,29 @@ impl Mesh {
     }
 
     /// The faces MikkTSpace sees: each importer quad (a fan pair marked in [`Mesh::diagonals`])
-    /// as one four-corner face, like Blender hands it over, and every other triangle as a
-    /// triangle. Polygons with more than four corners stay fan triangles. The vertex and index
-    /// buffers are untouched; only tangent generation looks at the quads.
+    /// as one four-corner face, like Blender hands it over, each importer fan of more than
+    /// [`MAX_TANGENT_FAN`] triangles as a strip (unless its faces without area would cost more
+    /// than the fan, [`Mesh::push_strip`]), and every other triangle as a triangle. Smaller
+    /// polygons stay fan triangles. The vertex and index buffers are untouched; only tangent
+    /// generation looks at the quads and strips.
     fn tangent_faces(&self) -> Vec<TangentFace> {
         let triangles = self.indices.len() / 3;
         // An empty face table keeps the original constant-space triangle adapter.
-        // Do not allocate a per-triangle table unless a valid quad needs one.
-        if !self.diagonals.contains(&QUAD_FIRST_MARK) || !(0..triangles).any(|t| self.quad_at(t).is_some()) {
+        // Do not allocate a per-triangle table unless a valid quad or a long fan needs one.
+        if !self.diagonals.iter().any(|&mark| mark != 0) || !(0..triangles).any(|t| self.quad_at(t).is_some() || self.fan_at(t) > MAX_TANGENT_FAN) {
             return Vec::new();
         }
 
         let mut faces = Vec::with_capacity(triangles);
         let mut t = 0;
         while t < triangles {
+            let fan = self.fan_at(t);
+            if fan > MAX_TANGENT_FAN {
+                self.push_strip(&mut faces, t, fan);
+                t += fan;
+                continue;
+            }
+
             if let Some(corners) = self.quad_at(t) {
                 faces.push(TangentFace { corners: [corners[0], corners[1], corners[2], corners[3]], count: 4 });
                 t += 2;
@@ -351,6 +366,71 @@ impl Mesh {
             t += 1;
         }
         faces
+    }
+
+    /// The number of triangles from `t` that fan out from one corner across importer diagonals
+    /// ([`Mesh::diagonals`]): each shares the first corner and the edge before it, an edge both
+    /// triangles mark as a diagonal. That is a whole importer fan, or the piece of one that an
+    /// unwrap left in one chart. 0 when `t` continues the fan of the triangle before it.
+    fn fan_at(&self, t: usize) -> usize {
+        let triangle = |t: usize| self.indices.get(t * 3..t * 3 + 3);
+        let mark = |t: usize| self.diagonals.get(t).copied().unwrap_or(0);
+        let joined = |t: usize| match (triangle(t), triangle(t + 1)) {
+            (Some(a), Some(b)) => b[0] == a[0] && b[1] == a[2] && mark(t) & QUAD_FIRST_MARK != 0 && mark(t + 1) & QUAD_SECOND_MARK != 0,
+            _ => false,
+        };
+        if t.checked_sub(1).is_some_and(joined) {
+            return 0;
+        }
+
+        let mut end = t;
+        while joined(end) {
+            end += 1;
+        }
+        end - t + 1
+    }
+
+    /// The polygon of the `count`-triangle fan from `t` as a strip that zigzags from its first and
+    /// last corners towards the middle, so no corner joins more than four of its faces. Like a fan
+    /// triangle, each joins two neighbouring corners to one across the polygon, in polygon order.
+    fn push_strip(&self, faces: &mut Vec<TangentFace>, t: usize, count: usize) {
+        let Some(first) = self.indices.get(t * 3..t * 3 + 3) else { return };
+        let corners: Vec<u32> = first.iter().copied().chain((t + 1..t + count).filter_map(|t| self.indices.get(t * 3 + 2).copied())).collect();
+        let Some(last) = corners.len().checked_sub(1) else { return };
+        let corner = |position: usize| corners.get(position).copied().unwrap_or(0);
+        let (mut low, mut high) = (0, last);
+        let mut from_low = true;
+        let mut strip = Vec::with_capacity(count);
+        while high - low >= 2 {
+            let [a, b, c] = if from_low { [low, low + 1, high] } else { [low, high - 1, high] };
+            if from_low {
+                low += 1;
+            } else {
+                high -= 1;
+            }
+            from_low = !from_low;
+            strip.push(TangentFace { corners: [corner(a), corner(b), corner(c), 0], count: 3 });
+        }
+
+        // Faces whose corners share a position, which MikkTSpace sets aside
+        // - Each costs a search of the whole mesh, weighed against the fan's triangles squared
+        // - A strip needs one face with area, or MikkTSpace fails (corners repeating two positions)
+        let fan_corners = |triangle: usize| [0, 1, 2].map(|k| self.indices.get(triangle * 3 + k).copied().unwrap_or(0));
+        let flat = |corners: [u32; 3]| {
+            let [a, b, c] = corners.map(|corner| self.positions.get(corner as usize));
+            a == b || a == c || b == c
+        };
+        let flat_in_strip = strip.iter().filter(|face| flat([face.corners[0], face.corners[1], face.corners[2]])).count();
+        let searches = (flat_in_strip as u64).saturating_mul((self.indices.len() / 3) as u64);
+        let use_strip = flat_in_strip == 0 || (flat_in_strip < strip.len() && searches <= (count as u64).saturating_mul(count as u64));
+        if use_strip {
+            faces.extend(strip);
+        } else {
+            faces.extend((t..t + count).map(|triangle| {
+                let [a, b, c] = fan_corners(triangle);
+                TangentFace { corners: [a, b, c, 0], count: 3 }
+            }));
+        }
     }
 
     /// The four corners of the quad whose fan triangles are `t` and `t + 1`, or `None` when they
@@ -711,6 +791,77 @@ mod tests {
         .unwrap()
     }
 
+    /// A flat polygon of `corners` corners round the unit circle, fan-split and marked as the
+    /// importer leaves it, with UVs that follow its positions
+    fn fan_polygon(corners: u32) -> Mesh {
+        let positions: Vec<Vec3> = (0..corners)
+            .map(|i| {
+                let angle = i as f32 * std::f32::consts::TAU / corners as f32;
+                Vec3::new(angle.cos(), angle.sin(), 0.0)
+            })
+            .collect();
+        let uvs = positions.iter().map(|p| Vec2::new(p.x, -p.y)).collect();
+        let indices = (1..corners - 1).flat_map(|i| [0, i, i + 1]).collect();
+        let mut mesh = Mesh::from_parts(positions, None, uvs, indices, "Default").unwrap();
+        let triangles = mesh.triangle_count();
+        mesh.diagonals = (0..triangles)
+            .map(|t| match t {
+                0 => QUAD_FIRST_MARK,
+                t if t + 1 == triangles => QUAD_SECOND_MARK,
+                // Both edges through the first corner are diagonals
+                _ => QUAD_FIRST_MARK | QUAD_SECOND_MARK,
+            })
+            .collect();
+        mesh
+    }
+
+    /// The most faces MikkTSpace would see at one vertex
+    fn most_tangent_faces_at_a_corner(mesh: &Mesh) -> usize {
+        let mut faces = vec![0; mesh.positions.len()];
+        for face in mesh.tangent_faces() {
+            for &corner in &face.corners[..face.count] {
+                faces[corner as usize] += 1;
+            }
+        }
+        faces.into_iter().max().unwrap_or(0)
+    }
+
+    #[test]
+    fn a_long_fan_reaches_mikktspace_as_a_strip_and_keeps_its_triangles() {
+        let small = fan_polygon(256);
+        assert!(small.tangent_faces().is_empty());
+
+        let (wide, wider) = (fan_polygon(2048), fan_polygon(4096));
+        let faces = wider.tangent_faces();
+        assert_eq!(faces.len(), wider.triangle_count());
+        assert!(most_tangent_faces_at_a_corner(&wider) <= most_tangent_faces_at_a_corner(&wide));
+        assert!(faces.iter().all(|face| {
+            let [a, b, c] = [0, 1, 2].map(|k| wider.positions[face.corners[k] as usize]);
+            (b - a).cross(c - a).z > 0.0
+        }));
+
+        // Only the tangent pass sees the strip: the triangles stay the fan
+        let mut tangents = wider.clone();
+        tangents.compute_tangents();
+        assert_eq!(tangents.indices, wider.indices);
+        for t in &tangents.tangents {
+            assert!(t.truncate().dot(Vec3::X) > 0.99, "{t:?}");
+        }
+
+        // An automatic unwrap gives each chart its own copy of the vertices: here the fan's second
+        // half, whose first triangle then continues no run and is marked as a middle one
+        let mut split = fan_polygon(4096);
+        let copies = u32::try_from(split.positions.len()).unwrap();
+        split.positions.extend_from_within(..);
+        split.normals.extend_from_within(..);
+        split.uvs.extend_from_within(..);
+        let second_half = split.triangle_count() / 2 * 3;
+        for index in &mut split.indices[second_half..] {
+            *index += copies;
+        }
+        assert!(most_tangent_faces_at_a_corner(&split) <= most_tangent_faces_at_a_corner(&wide));
+    }
+
     #[test]
     fn normals_and_tangents_of_a_quad() {
         let m = quad();
@@ -975,6 +1126,66 @@ mod tests {
         plain.diagonals.clear();
         plain.compute_tangents();
         assert_eq!(m.tangents, plain.tangents);
+
+        // Long fans whose corners after the first alternate between two positions
+        // - Every fan triangle has area
+        // - No strip face has area for an even corner count, one does for an odd count
+        let alternating = |corners: u32| {
+            let mut m = fan_polygon(corners);
+            let (a, b) = (m.positions[1], m.positions[2]);
+            for (i, p) in m.positions.iter_mut().enumerate().skip(1) {
+                *p = if i % 2 == 1 { a } else { b };
+            }
+            m
+        };
+        // An all-flat strip would crash MikkTSpace
+        let mut m = alternating(258);
+        assert_eq!(faces_without_area(&m), 0);
+        m.compute_tangents();
+        assert!(m.tangents.iter().all(|t| t.is_finite()), "{:?}", m.tangents);
+
+        // Beside many other triangles, each flat strip face costs a search of all of them
+        let mut m = alternating(259);
+        let grid = m.positions.len() as u32;
+        for y in 0..60u16 {
+            for x in 0..60u16 {
+                m.positions.push(Vec3::new(f32::from(x) + 10.0, f32::from(y), 0.0));
+                m.normals.push(Vec3::Z);
+                m.uvs.push(Vec2::new(f32::from(x), f32::from(y)));
+            }
+        }
+        for k in 0..59 * 59u32 {
+            let c = grid + k / 59 * 60 + k % 59;
+            m.indices.extend([c, c + 1, c + 61, c, c + 61, c + 60]);
+            m.diagonals.extend([0, 0]);
+        }
+        assert_eq!(faces_without_area(&m), 0);
+        m.compute_tangents();
+        assert!(m.tangents.iter().all(|t| t.is_finite()));
+    }
+
+    #[test]
+    fn a_few_coincident_corners_keep_a_long_fan_a_strip() {
+        // The last corner on the second: the strip's first faces have no area, the fan's all do
+        let round = fan_polygon(2048);
+        let mut pinched = fan_polygon(4096);
+        let last = pinched.positions.len() - 1;
+        pinched.positions[last] = pinched.positions[1];
+        assert!(faces_without_area(&pinched) > 0);
+        assert!(most_tangent_faces_at_a_corner(&pinched) <= most_tangent_faces_at_a_corner(&round));
+    }
+
+    /// Faces MikkTSpace would get whose corners share a position
+    fn faces_without_area(mesh: &Mesh) -> usize {
+        let flat = |corners: &[u32]| {
+            let p = |k: usize| mesh.positions[corners[k] as usize];
+            p(0) == p(1) || p(0) == p(2) || p(1) == p(2)
+        };
+        let faces = mesh.tangent_faces();
+        if faces.is_empty() {
+            return mesh.indices.as_chunks::<3>().0.iter().filter(|corners| flat(corners.as_slice())).count();
+        }
+        faces.iter().filter(|face| face.count == 3 && flat(&face.corners[..3])).count()
     }
 
     #[test]
