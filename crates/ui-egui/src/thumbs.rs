@@ -15,7 +15,8 @@ use craft::ui::contract::{MemoKey, MemoProps};
 use craft::ui::display::Picture;
 use craft::ui::list::ThumbAspect;
 use craft::ui::primitives::{
-    ContentPainterCx, LoadFailure, LoadedPicture, Priority, Revision, TextureStoreOptions, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails,
+    ContentPainterCx, LoadFailure, LoadedPicture, Priority, Revision, TextureStoreOptions, ThumbPaint, ThumbRender, ThumbRequest, ThumbSource,
+    ThumbnailOptions, Thumbnails,
 };
 use craft::ui::runtime::env::Label;
 use egui::{Color32, ColorImage, Context, Painter, Pos2, Rect, TextureId, TextureOptions};
@@ -665,6 +666,14 @@ impl Thumbs {
     /// Paints `key`'s picture fitted into `rect`; false when there is nothing to paint, and the caller paints its own tile.
     pub(crate) fn paint(&self, cx: &ContentPainterCx, rect: Rect, key: &AppThumbKey) -> bool {
         self.store(key).paint_cell(cx, rect, &*self.source, key, None)
+    }
+
+    /// Paints a shelf grid picture without the generic thumbnail checkered background.
+    pub(crate) fn paint_shelf_grid(&self, cx: &ContentPainterCx, rect: Rect, key: &AppThumbKey) -> bool {
+        let request = ThumbRequest::for_cell(rect.width().max(rect.height()), cx.painter.ctx().pixels_per_point());
+        let store = self.store(key);
+        let state = store.state(cx.painter.ctx(), &*self.source, key, &request, Priority::VISIBLE);
+        store.paint(cx, rect, &state, &ThumbPaint::default().checker(false))
     }
 
     /// The texture of `key`'s picture for a cell `points` wide, asked at `priority`; None until one is ready.

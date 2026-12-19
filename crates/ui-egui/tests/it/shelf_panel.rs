@@ -61,6 +61,27 @@ fn the_search_narrows_the_picked_type_and_greys_types_without_matches() {
 }
 
 #[test]
+fn escape_clears_the_shelf_search_and_the_clear_button_remains_available() {
+    let mut harness = shelf(REFERENCE_WINDOW);
+    harness.state_mut().ui.shelf_filter = "rust".into();
+    harness.run_steps(3);
+
+    assert!(harness.query_by_role_and_label(egui::Role::Button, "Clear search").is_some(), "the explicit clear button remains available");
+    harness.get_by_role_and_label(egui::Role::TextInput, "Search").click();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+
+    assert!(harness.state().ui.shelf_filter.is_empty(), "Escape clears the typed search");
+
+    harness.state_mut().ui.shelf_filter = "rust".into();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::Role::Button, "Clear search").click();
+    harness.run_steps(3);
+    assert!(harness.state().ui.shelf_filter.is_empty(), "the external clear button still clears the search");
+}
+
+#[test]
 fn unavailable_project_images_do_not_make_textures_match() {
     let mut harness = shelf(REFERENCE_WINDOW);
     harness.state_mut().session.doc.resources.insert("unavailable-preview.png".into(), vec![0].into());
@@ -110,6 +131,36 @@ fn the_thumbnail_size_menu_switches_to_the_list() {
     assert_eq!(harness.state().ui.shelf_view, texturecraft_ui_egui::shelf_view::ShelfView::List);
     let row = harness.get_by_label(material).rect();
     assert!(row.width() > tile.width(), "a list row spans the grid, wider than the tile it replaces");
+}
+
+#[test]
+fn asset_grid_elides_long_names_on_one_visible_line() {
+    const TITLE: &str = "Aluminium Brushed";
+    let harness = shelf(REFERENCE_WINDOW);
+    let tile = crate::shelf_tile(&harness, TITLE).rect();
+
+    let mut shapes: Vec<_> = harness.output().shapes.iter().map(|clipped| (clipped.clip_rect, &clipped.shape)).collect();
+    let galley = loop {
+        let (clip, shape) = shapes.pop().expect("the full accessible title has visible caption paint inside its tile");
+        match shape {
+            egui::Shape::Vec(children) => shapes.extend(children.iter().map(|shape| (clip, shape))),
+            egui::Shape::Text(text) => {
+                // Craft can shorten the layout job before handing it to egui.
+                let painted = text.galley.text();
+                let is_title = painted == TITLE || painted.strip_suffix('\u{2026}').is_some_and(|prefix| !prefix.is_empty() && TITLE.starts_with(prefix));
+                let bounds = text.visual_bounding_rect();
+                if is_title && bounds.is_positive() && tile.expand(1.0).contains_rect(bounds) && clip.contains_rect(bounds) {
+                    break &text.galley;
+                }
+            }
+            _ => {}
+        }
+    };
+
+    assert_eq!(galley.rows.len(), 1, "the grid caption paints on one row");
+    let visible = galley.rows[0].row.text();
+    let prefix = visible.strip_suffix('\u{2026}').expect("the visible row ends with an ellipsis");
+    assert!(!prefix.is_empty() && prefix != TITLE && TITLE.starts_with(prefix), "the ellipsis follows a shortened part of the accessible title");
 }
 
 #[test]
