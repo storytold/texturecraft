@@ -198,7 +198,10 @@ fn bake_and_render_modes_never_open_it() {
 #[test]
 fn an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour() {
     let mut harness = harness();
-    texturecraft_engine::execute(&mut harness.state_mut().session, "layer.add.fill", &json!({"color": [0.2, 0.2, 0.2]})).unwrap();
+    // Keep the full set of material rows so the jump and scroll exercise a long popup.
+    let session = &mut harness.state_mut().session;
+    let layer = texturecraft_engine::execute(session, "layer.add.fill", &json!({"color": [0.2, 0.2, 0.2]})).unwrap()["layer"].as_u64().unwrap();
+    texturecraft_engine::execute(session, "layer.blend", &json!({"layer": layer, "channel": "all", "enabled": true})).unwrap();
     harness.run_steps(SETTLE_FRAMES);
     let center = view_center(&harness);
     click(&mut harness, PointerButton::Secondary, center);
@@ -212,7 +215,7 @@ fn an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour() {
     harness.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| in_popup(node.rect())).unwrap().scroll_to_me();
 
     harness.run_steps(SCROLL_FRAMES);
-    let button = harness.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| in_popup(node.rect())).unwrap().rect();
+    let button = harness.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| popup.contains(node.rect().center())).unwrap().rect();
     click(&mut harness, PointerButton::Primary, button.center());
 
     assert!(harness.state().screen_pick.armed().is_some(), "the eyedropper waits for a click on the model");
