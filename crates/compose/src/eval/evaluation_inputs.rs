@@ -28,6 +28,8 @@ pub(super) struct EvaluationInputs<'a> {
     pub(super) anchor_maps: HashMap<(LayerId, usize), GeneratorMaps>,
     gradients: Mutex<HashMap<usize, Arc<PreparedGradient>>>,
     field_geometry: OnceLock<u64>,
+    /// Whether whole-set filters (such as 3D Blur) should output the entire atlas for reuse across blocks
+    pub(super) whole_set_output: bool,
     /// The project is the session's own stack as the viewport composites it, not one cut down (a histogram's, a thumbnail's, a solo layer's)
     session_stack: bool,
 }
@@ -47,6 +49,7 @@ impl<'a> EvaluationInputs<'a> {
             anchor_maps: HashMap::new(),
             gradients: Mutex::default(),
             field_geometry: OnceLock::new(),
+            whole_set_output: true,
             session_stack: false,
         }
     }
