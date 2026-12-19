@@ -3197,7 +3197,7 @@ pub(crate) mod tests {
     fn seam_padding_composites_on_the_gpu_once_its_map_is_ready() {
         let mut session = Session::new_project("seams", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
         let mut state = SetCompositor::default();
-        execute(&mut session, "layer.add.fill", &json!({"ts":1,"color":[1.0,0.0,0.0]})).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({"color":[1.0,0.0,0.0]})).unwrap();
         execute(&mut session, "textureSet.settings", &json!({"ts":1,"uvPadding":"3d"})).unwrap();
         assert!(session.caches[1].dilation.needs_seam_padding() && session.caches[1].dilation.seam_crossings().is_none(), "the test needs the map unbuilt");
 
@@ -3234,7 +3234,7 @@ pub(crate) mod tests {
     fn seam_padded_sets_and_one_worker(paddings: [&str; 2]) -> (Session, GpuLink, rayon::ThreadPool) {
         let mut session = Session::new_project("seams", primitives::crate_scene(), "builtin:crate", None, 256).unwrap();
         for (ts, padding) in paddings.into_iter().enumerate() {
-            execute(&mut session, "layer.add.fill", &json!({"ts":ts,"color":[1.0,0.0,0.0]})).unwrap();
+            execute(&mut session, "layer.add.fill", &json!({"color":[1.0,0.0,0.0]})).unwrap();
             execute(&mut session, "textureSet.settings", &json!({"ts":ts,"uvPadding":padding})).unwrap();
             assert!(!session.caches[ts].dilation.is_ready(), "the test needs the padding map of set {ts} unbuilt");
             assert_eq!(session.caches[ts].dilation.needs_seam_padding(), padding == "3d", "the test needs set {ts} padded as {padding}");
