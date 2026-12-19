@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
@@ -27,7 +27,7 @@ use crate::autosave_name::project_stem;
 use crate::i18n::{tr, trf};
 use crate::recovery_opening::RecoveryOpening;
 use crate::recovery_request::RecoveryRequest;
-use crate::{TextureCraftApp, user_dir};
+use crate::{TextureCraftApp, user_dir, user_dirs};
 
 /// The dialog's width, as production's was
 const DIALOG_WIDTH_POINTS: f32 = 420.0;
@@ -65,12 +65,13 @@ impl TextureCraftApp {
 
         self.session_recovery_enabled = true;
         let folder = user_dir(crate::autosave_name::AUTOSAVE_DIR);
+        let folders = user_dirs(crate::autosave_name::AUTOSAVE_DIR);
         if let Err(error) = self.ensure_session_marker(&folder) {
             log::warn!("could not mark this session for recovery: {error}");
             self.toast(trf("Automatic recovery may be unavailable for this session: {error}", &[("error", &error)]), true);
         }
 
-        match AutosaveRecovery::of(&folder) {
+        match AutosaveRecovery::of(&folders) {
             Ok(recovery) => self.autosave_recovery = recovery,
             Err(error) => {
                 log::warn!("could not look for interrupted sessions and their autosaves: {error}");
@@ -126,10 +127,10 @@ impl TextureCraftApp {
     pub(crate) fn offer_newer_copies(&mut self) {
         let Some(project) = self.session.path.as_deref().filter(|_| self.session_recovery_enabled) else { return };
 
-        let folder = user_dir(crate::autosave_name::AUTOSAVE_DIR);
+        let folders = user_dirs(crate::autosave_name::AUTOSAVE_DIR);
         let own_run = self.session_marker.as_ref().map(SessionMarker::id);
         let recovery = self.autosave_recovery.get_or_insert_with(|| AutosaveRecovery::new(Vec::new(), Vec::new()));
-        if let Err(error) = recovery.offer_project(&folder, Path::new(project), &self.session.doc.project.name, own_run) {
+        if let Err(error) = recovery.offer_project(&folders, Path::new(project), &self.session.doc.project.name, own_run) {
             log::warn!("could not look for autosave copies of {project}: {error}");
             self.toast(trf("Could not look for unsaved work: {error}", &[("error", &error)]), true);
         }
@@ -163,16 +164,21 @@ fn retire_answered(markers: &mut Vec<SessionMarker>, copies: &[AutosaveCopy]) {
 impl AutosaveRecovery {
     /// Offer newer copies left by interrupted runs. A marker with nothing to offer is retired.
     /// A listing error releases the locks and leaves the markers for a later start.
-    fn of(folder: &Path) -> std::io::Result<Option<Self>> {
-        let mut markers = SessionMarker::claim_interrupted(folder)?;
+    fn of(folders: &[PathBuf]) -> std::io::Result<Option<Self>> {
+        let mut markers = Vec::new();
+        let mut offered = Vec::new();
+        for folder in folders {
+            let mut claimed = SessionMarker::claim_interrupted(folder)?;
+            let interrupted: HashSet<&str> = claimed.iter().map(SessionMarker::id).collect();
+            let copies = recovery_copies(folder, &interrupted)?;
+            retire_answered(&mut claimed, &copies);
+            markers.extend(claimed);
+            offered.extend(copies);
+        }
         if markers.is_empty() {
             return Ok(None);
         }
-
-        let interrupted: HashSet<&str> = markers.iter().map(SessionMarker::id).collect();
-        let mut offered = recovery_copies(folder, &interrupted)?;
         offered.shrink_to_fit();
-        retire_answered(&mut markers, &offered);
 
         Ok((!offered.is_empty()).then(|| Self::new(markers, offered)))
     }
@@ -182,7 +188,7 @@ impl AutosaveRecovery {
         Self { markers, copies, shared_names, closed: false, deleting: None, page: 0, focus_row: Some(0), opening: None, opened_project: None }
     }
 
-    fn offer_project(&mut self, folder: &Path, project: &Path, name: &str, own_run: Option<&str>) -> std::io::Result<()> {
+    fn offer_project(&mut self, folders: &[PathBuf], project: &Path, name: &str, own_run: Option<&str>) -> std::io::Result<()> {
         let claimed: HashSet<&str> = self.markers.iter().map(SessionMarker::id).collect();
         let listed: HashSet<&str> = self.copies.iter().filter(|copy| run_is_claimed(copy, &claimed)).map(|copy| copy.path.as_str()).collect();
         let mut checked_runs = HashSet::new();
@@ -190,28 +196,31 @@ impl AutosaveRecovery {
         let mut project_copies = Vec::new();
         let mut focus_path = None;
 
-        for copy in newer_copies_of(folder, project)? {
-            if own_run.is_some() && copy.session.as_deref() == own_run {
-                continue;
-            }
+        for root in folders {
+            for copy in newer_copies_of(root, project)? {
+                let folder = root.as_path();
+                if own_run.is_some() && copy.session.as_deref() == own_run {
+                    continue;
+                }
 
-            if run_is_claimed(&copy, &claimed) {
-                // Only offer the rows still unanswered from an already claimed run
-                if listed.contains(copy.path.as_str()) {
-                    focus_path.get_or_insert_with(|| copy.path.clone());
-                }
-            } else if let Some(run) = copy.session.as_deref()
-                && SessionMarker::remains(folder, run)
-            {
-                if checked_runs.insert(run.to_owned())
-                    && let Some(marker) = SessionMarker::claim_run(folder, run)?
+                if run_is_claimed(&copy, &claimed) {
+                    // Only offer the rows still unanswered from an already claimed run
+                    if listed.contains(copy.path.as_str()) {
+                        focus_path.get_or_insert_with(|| copy.path.clone());
+                    }
+                } else if let Some(run) = copy.session.as_deref()
+                    && SessionMarker::remains(folder, run)
                 {
+                    if checked_runs.insert(run.to_owned())
+                        && let Some(marker) = SessionMarker::claim_run(folder, run)?
+                    {
+                        focus_path.get_or_insert_with(|| copy.path.clone());
+                        new_markers.push(marker);
+                    }
+                } else if CopyClaim::is_available(Path::new(&copy.path))? {
                     focus_path.get_or_insert_with(|| copy.path.clone());
-                    new_markers.push(marker);
+                    project_copies.push(copy);
                 }
-            } else if CopyClaim::is_available(Path::new(&copy.path))? {
-                focus_path.get_or_insert_with(|| copy.path.clone());
-                project_copies.push(copy);
             }
         }
 
@@ -219,7 +228,10 @@ impl AutosaveRecovery {
         if !new_markers.is_empty() {
             // Retirement needs every unanswered copy from the newly claimed runs
             let new_runs = new_markers.iter().map(SessionMarker::id).collect();
-            let interrupted_copies = recovery_copies(folder, &new_runs)?;
+            let mut interrupted_copies = Vec::new();
+            for folder in folders {
+                interrupted_copies.extend(recovery_copies(folder, &new_runs)?);
+            }
             retire_answered(&mut new_markers, &interrupted_copies);
             project_copies.extend(interrupted_copies);
         }
