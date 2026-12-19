@@ -6,7 +6,7 @@ use egui::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable};
 use serde_json::json;
-use texturecraft_engine::core::{Channel, CookResolution, LayerId, LayerKind, LinkParam, MaterialLink, Procedural, ProceduralKind, Source};
+use texturecraft_engine::core::{Channel, CookResolution, LayerId, LayerKind, LinkParam, MaterialLink, Procedural, ProceduralKind, ResolutionMode, Source};
 use texturecraft_ui_egui::TextureCraftApp;
 
 use crate::fill_support::{click_label, click_node, fill_app, fill_app_in, fill_of};
@@ -106,6 +106,47 @@ fn a_slot_lists_its_sources_restores_a_procedural_and_clears_back_to_uniform() {
 
     let Source::Procedural { pattern, .. } = source(&harness, layer, Channel::Metallic) else { panic!("still a procedural") };
     assert_eq!(pattern, Procedural::new(ProceduralKind::Clouds), "the card's reset keeps the pattern's kind and restores its settings");
+}
+
+#[test]
+fn dropping_a_shelf_pattern_changes_only_the_destination_fill_slot() {
+    let (mut harness, layer) = app_with_fill(json!({}));
+    texturecraft_engine::execute(
+        &mut harness.state_mut().session,
+        "layer.fill.set",
+        &json!({"layer": layer.0, "channel": "metallic", "value": [0.35, 0.35, 0.35]}),
+    )
+    .unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    let before = fill_of(&harness, layer);
+    let history = undo_depth(&harness);
+    let target = harness.get_by_role_and_label(Role::ComboBox, "Metallic").rect().center();
+
+    // Exercise the real tile-to-payload path. A synthetic ShelfDrag would skip ShelfKey::dragged,
+    // which resolves the tile's identity when the pointer first grabs it.
+    harness.state_mut().ui.shelf_tab = 6;
+    harness.state_mut().ui.shelf_filter = "Checker".into();
+    harness.run_steps(3);
+    let tile = crate::shelf_tile(&harness, "Checker").rect().center();
+    harness.hover_at(tile);
+    harness.run_steps(1);
+    harness.event(egui::Event::PointerButton { pos: tile, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.run_steps(1);
+    harness.hover_at(tile + egui::vec2(24.0, 0.0));
+    harness.run_steps(1);
+    harness.hover_at(target);
+    harness.run_steps(2);
+    assert_eq!(fill_of(&harness, layer), before, "hover leaves the fill untouched");
+
+    harness.event(egui::Event::PointerButton { pos: target, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.run_steps(SETTLE_FRAMES);
+
+    let after = fill_of(&harness, layer);
+    assert!(matches!(after.sources.get(&Channel::Metallic), Some(Source::Procedural { pattern, .. }) if pattern.kind == ProceduralKind::Checker));
+    assert_eq!(after.source(Channel::BaseColor), before.source(Channel::BaseColor));
+    assert_eq!(undo_depth(&harness), history + 1);
+    undo(&mut harness);
+    assert_eq!(fill_of(&harness, layer), before);
 }
 
 #[test]
@@ -229,6 +270,51 @@ fn a_linked_material_maps_its_channels_and_picks_its_resolution() {
     click_below(&mut harness, Role::RadioButton, "Relative");
 
     assert_eq!(link(&harness).resolution, Some(CookResolution::Relative(2)), "Relative returns the nearest factor: 1024 is the texture set's ×4");
+}
+
+#[test]
+fn a_procedural_source_can_follow_each_uv_tiles_resolution() {
+    let (mut harness, layer) = app_with_fill(json!({}));
+    texturecraft_engine::execute(
+        &mut harness.state_mut().session,
+        "layer.fill.set",
+        &json!({"layer": layer.0, "channel": "metallic", "procedural": "Checker", "resolution": "textureSet", "resolutionFactor": -1, "seed": 17}),
+    )
+    .unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+
+    click_below(&mut harness, Role::ComboBox, "Resolution");
+    click(&mut harness, Role::ListBoxOption, "UV tile");
+
+    let Source::Procedural { pattern, .. } = source(&harness, layer, Channel::Metallic) else { panic!("a procedural") };
+    assert_eq!(pattern.resolution.mode, ResolutionMode::UvTile);
+    assert_eq!(pattern.resolution.factor, -1);
+    assert_eq!(pattern.seed, 17, "changing resolution leaves other pattern settings intact");
+    assert_eq!(pattern.resolution.output_size(512, 1024), 256, "UV tile mode scales the tile's own size");
+}
+
+#[test]
+fn a_custom_procedural_resolution_keeps_its_factor_visible_and_applied() {
+    let (mut harness, layer) = app_with_fill(json!({}));
+    texturecraft_engine::execute(
+        &mut harness.state_mut().session,
+        "layer.fill.set",
+        &json!({"layer": layer.0, "channel": "metallic", "procedural": "Checker", "resolution": "textureSet", "resolutionFactor": -1}),
+    )
+    .unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+
+    click(&mut harness, Role::ComboBox, "Resolution");
+    click(&mut harness, Role::ListBoxOption, "Custom");
+    click(&mut harness, Role::ComboBox, "Size");
+    click(&mut harness, Role::ListBoxOption, "512 × 512");
+    assert!(harness.query_by_role_and_label(Role::ComboBox, "Factor").is_some(), "Custom keeps its factor control available");
+
+    let Source::Procedural { pattern, .. } = source(&harness, layer, Channel::Metallic) else { panic!("a procedural") };
+    assert_eq!(pattern.resolution.mode, ResolutionMode::Custom);
+    assert_eq!(pattern.resolution.custom, 512);
+    assert_eq!(pattern.resolution.factor, -1, "switching modes preserves the existing factor");
+    assert_eq!(pattern.resolution.output_size(1024, 2048), 256, "Custom size is scaled by its factor");
 }
 
 /// Links the fill `layer` to a material with `params` and image `outputs` (output, image), as a cooked link leaves it

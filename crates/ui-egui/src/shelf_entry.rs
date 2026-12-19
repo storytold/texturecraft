@@ -63,6 +63,7 @@ impl ShelfKey {
             "mask" => SMART_MASKS.iter().find(|mask| mask.id == self.id).map(ShelfEntry::SmartMask),
             "filter" => FILTERS.iter().find(|filter| filter.id == self.id).map(ShelfEntry::Filter),
             "alpha" => alphas::library().iter().find(|alpha| alpha.id == self.id).map(ShelfEntry::Alpha),
+            "procedural" => ProceduralKind::ALL.into_iter().find(|kind| kind.label() == self.id.as_str()).map(ShelfEntry::Procedural),
             "image" => Some(ShelfEntry::Image(self.id.clone())),
             _ => None,
         }
@@ -257,7 +258,7 @@ impl ShelfEntry {
         })
     }
 
-    /// The drag payload's asset; brushes and procedurals don't drag
+    /// The drag payload's asset; brushes and environments do not drag
     pub(crate) fn asset(&self) -> Option<Asset> {
         match self {
             ShelfEntry::Material(material) => Some(Asset::Material(material.id)),
@@ -265,7 +266,8 @@ impl ShelfEntry {
             ShelfEntry::Filter(filter) => Some(Asset::Filter(filter.id)),
             ShelfEntry::Alpha(alpha) => Some(Asset::Alpha(&alpha.id)),
             ShelfEntry::Image(name) => Some(Asset::Texture(name.clone())),
-            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } | ShelfEntry::Procedural(_) | ShelfEntry::Environment(_) => None,
+            ShelfEntry::Procedural(kind) => Some(Asset::Procedural(*kind)),
+            ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } | ShelfEntry::Environment(_) => None,
         }
     }
 
