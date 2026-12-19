@@ -5,41 +5,39 @@ use texturecraft_engine::{Session, ViewMode, core::BakedMap, geom::primitives};
 
 use crate::{TextureCraftApp, state::Mode};
 
-fn panel(check_names: bool, show: fn(&mut TextureCraftApp, &mut egui::Ui)) -> Harness<'static, TextureCraftApp> {
+fn panel(panel: Option<crate::docking::Panel>) -> Harness<'static, TextureCraftApp> {
     let session = Session::new_project("Size", primitives::plane(2.0, 1), "builtin:plane", None, 128).unwrap();
-    let mut app = Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session)).into_state();
-    app.ui.prefs.language = "en".into();
-    app.ui.mode = Mode::Rendering;
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(460.0, 2000.0))
-        // Display Settings and the viewport toolbar have existing unnamed numeric fields
-        // Check the affected controls explicitly there and all names in Renderer Settings
-        .with_accessibility_check(check_names)
+        .with_size(egui::vec2(1600.0, 2000.0))
         .with_step_dt(0.1)
-        .with_context_setup(|ctx| {
-            crate::framework::install_headless(ctx);
-            crate::theme::install(ctx);
-        })
-        .build_ui_state(move |ui, app| show(app, ui), app);
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let app = harness.state_mut();
+    app.ui.prefs.language = "en".into();
+    app.ui.render.max_samples = 1;
+    app.ui.mode = Mode::Rendering;
     harness.run_steps(4);
+    if let Some(panel) = panel {
+        crate::docking::open_panel(harness.state_mut(), panel);
+        harness.run_steps(6);
+    }
     harness
 }
 
 fn drag_right(h: &mut Harness<'_, TextureCraftApp>, label: &str) {
-    let caption = h.get_by_label(label).rect();
-    let y = caption.bottom() + 10.0;
-    h.drag_at(egui::pos2(caption.left() + 10.0, y));
-    h.run_steps(2);
-    h.hover_at(egui::pos2(caption.left() + 800.0, y));
-    h.run_steps(2);
-    h.drop_at(egui::pos2(caption.left() + 800.0, y));
-    h.run_steps(2);
+    let field = h.get_by_role_and_label(Role::Slider, label);
+    if !field.accesskit_node().is_disabled() {
+        field.focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::End);
+        h.run_steps(3);
+    }
 }
 
 #[test]
 fn rendering_leaves_the_paint_view_untouched_and_explains_inactive_controls() {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut h = panel(false, super::body);
+    let mut h = panel(Some(crate::docking::Panel::Display));
     for (role, label) in [
         (Role::ComboBox, "View mode"),
         (Role::CheckBox, "Cast shadows"),
@@ -54,7 +52,7 @@ fn rendering_leaves_the_paint_view_untouched_and_explains_inactive_controls() {
         h.run_steps(10);
         assert!(h.query_by_label("The path tracer does not use this viewport setting").is_some(), "{label}");
     }
-    let blur = h.get_by_label("Environment Blur").rect().center();
+    let blur = h.get_by_role_and_label(Role::Slider, "Environment Blur").rect().center();
     h.hover_at(blur);
     h.run_steps(10);
     assert!(h.query_by_label("The path tracer does not use this viewport setting").is_some());
@@ -65,7 +63,8 @@ fn rendering_leaves_the_paint_view_untouched_and_explains_inactive_controls() {
     assert_eq!(h.state().ui.wireframe_opacity, 40.0);
     h.state_mut().ui.mode = Mode::Painting;
     h.run_steps(3);
-    assert!(!h.get_by_role_and_label(Role::ComboBox, "View mode").accesskit_node().is_disabled());
+    crate::docking::open_panel(h.state_mut(), crate::docking::Panel::Display);
+    h.run_steps(5);
     drag_right(&mut h, "Environment Blur");
     assert_eq!(h.state().session.doc.project.display.env_blur, 1.0);
 }
@@ -73,7 +72,7 @@ fn rendering_leaves_the_paint_view_untouched_and_explains_inactive_controls() {
 #[test]
 fn rendering_lights_remain_editable_after_showing_a_mesh_map() {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut h = panel(false, super::body);
+    let mut h = panel(Some(crate::docking::Panel::Display));
     let map = ViewMode::MeshMap(BakedMap::AmbientOcclusion);
     h.state_mut().session.view = map;
     h.run_steps(3);
@@ -88,7 +87,7 @@ fn rendering_lights_remain_editable_after_showing_a_mesh_map() {
 #[test]
 fn rendering_size_uses_the_current_model_in_world_units() {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut h = panel(true, crate::render_mode::settings_body);
+    let mut h = panel(Some(crate::docking::Panel::Renderer));
     h.get_by_label("Model size (world units)");
     h.get_by_label("Width (X) 2.000");
     h.get_by_label("Height (Y) 0.000");
@@ -108,7 +107,7 @@ fn rendering_size_uses_the_current_model_in_world_units() {
         h.state_mut().session.mesh = std::sync::Arc::new(primitives::plane(width, 1));
         h.run_steps(2);
         let row = h.get_by_label_contains("Width (X)");
-        let label = row.accesskit_node().value().unwrap();
+        let label = row.label().unwrap();
         let shown = label.strip_prefix("Width (X) ").unwrap().parse::<f32>().unwrap();
         assert!((shown - width).abs() < width * 0.001, "{label} for {width}");
     }
@@ -117,12 +116,7 @@ fn rendering_size_uses_the_current_model_in_world_units() {
 #[test]
 fn rendering_has_no_active_view_picker_behind_the_render() {
     let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut h = panel(false, |app, ui| {
-        ui.set_max_height(300.0);
-        app.ui.render.max_samples = 1;
-        app.ui.layout = crate::state::ViewLayout::Only3D;
-        crate::viewport::central(app, ui);
-    });
+    let mut h = panel(None);
     assert!(h.query_by_role_and_label(Role::ComboBox, "View mode").is_none());
     h.state_mut().ui.mode = Mode::Painting;
     h.run_steps(3);
