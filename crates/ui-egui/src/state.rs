@@ -494,7 +494,14 @@ pub const SIZE_OF_LARGEST_SET: u32 = u32::MAX;
 /// The export dialog's settings (remembered between sessions).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportUi {
+    #[serde(default = "default_export_dir")]
     pub dir: String,
+    /// Local settings to return to when the next project supplies no setup
+    #[serde(skip)]
+    pub app_defaults: Option<Box<ExportUi>>,
+    /// A project path awaiting desktop consent, never the active output folder
+    #[serde(skip)]
+    pub proposed_dir: Option<String>,
     pub preset: String,
     /// File extension override ("" = the preset's formats).
     pub format: String,
@@ -536,6 +543,12 @@ pub struct ExportUi {
     /// The session's project id `owner` was taken in (None after a restart: the name decides).
     #[serde(skip)]
     pub owner_id: Option<u64>,
+    /// Read-only project copies, independent of changes to the local library
+    #[serde(skip)]
+    pub project_templates: std::collections::BTreeMap<String, texturecraft_engine::formats::ExportPreset>,
+    /// Last setup applied to this window, so reopening keeps changes made in this session
+    #[serde(skip)]
+    pub loaded_settings: Option<serde_json::Value>,
     pub tab: u8,
     /// SETTINGS tab: the texture set whose page shows (None: Global settings).
     #[serde(skip)]
@@ -587,10 +600,39 @@ pub struct ExportUi {
     pub console_hidden: bool,
 }
 
+/// Project options and embedded templates belong only to their project
+fn serialize_app_export<S: serde::Serializer>(export: &ExportUi, serializer: S) -> Result<S::Ok, S::Error> {
+    export.app_defaults.as_deref().unwrap_or(export).serialize(serializer)
+}
+
+impl ExportUi {
+    /// Retain the last local choices without copying jobs, window snapshots or texture set overrides
+    pub(crate) fn global_settings(&self) -> Self {
+        Self {
+            dir: self.dir.clone(),
+            preset: self.preset.clone(),
+            format: self.format.clone(),
+            bit_depth: self.bit_depth,
+            dithering: self.dithering,
+            padding: self.padding.clone(),
+            dilation: self.dilation,
+            size: self.size,
+            normal_format: self.normal_format.clone(),
+            color_space: self.color_space.clone(),
+            usd_asset: self.usd_asset,
+            materialx: self.materialx,
+            shader_parameters: self.shader_parameters,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for ExportUi {
     fn default() -> Self {
         ExportUi {
             dir: default_export_dir(),
+            app_defaults: None,
+            proposed_dir: None,
             preset: texturecraft_engine::formats::DEFAULT_PRESET.into(),
             format: String::new(),
             bit_depth: 0,
@@ -607,6 +649,8 @@ impl Default for ExportUi {
             sets: Default::default(),
             owner: Vec::new(),
             owner_id: None,
+            project_templates: Default::default(),
+            loaded_settings: None,
             tab: 0,
             page: None,
             draft: None,
@@ -830,8 +874,11 @@ pub struct UiState {
     pub render: RenderUi,
     #[serde(default)]
     pub prefs: Prefs,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_app_export")]
     pub export: ExportUi,
+    /// Desktop-confirmed output folder for each local project file, outside project settings
+    #[serde(default)]
+    pub export_folders: std::collections::BTreeMap<String, String>,
     /// Recently opened or saved projects (desktop).
     #[serde(default)]
     pub recent: Vec<String>,
@@ -983,6 +1030,7 @@ impl UiState {
         // A failed import stays queued for the next New Project form
         self.new_project_maps = keep.new_project_maps;
         self.export = keep.export;
+        self.export_folders = keep.export_folders;
         self.mesh_recompute_normals = keep.mesh_recompute_normals;
         self.recent = keep.recent;
         self.last_template = keep.last_template;
@@ -1063,6 +1111,7 @@ impl Default for UiState {
             render: RenderUi::default(),
             prefs: Prefs::default(),
             export: ExportUi::default(),
+            export_folders: Default::default(),
             recent: Vec::new(),
             keymap: Keymap::new(),
             bake_paint_brush: crate::bake_mode::BakePaintBrush::default(),

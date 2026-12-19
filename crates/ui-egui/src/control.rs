@@ -335,6 +335,9 @@ fn handle_agent_request(app: &mut TextureCraftApp, ctx: &egui::Context, method: 
                 return err(e);
             }
 
+            if id == "export.settings" {
+                return agent_export_settings(app, ctx, params);
+            }
             if WRITES_LIBRARY.contains(&id) {
                 return library_refusal(id);
             }
@@ -353,7 +356,10 @@ fn handle_agent_request(app: &mut TextureCraftApp, ctx: &egui::Context, method: 
         "ui.menu.invoke" if WRITES_OWN_FILE.contains(&id) => {
             err(format!("`{id}` writes the project's own file, which may be outside the agent folders: use project_save (agent_folders names the folders)"))
         }
-        "ui.set" if params.get("prefs").is_some() => err("agents can't change preferences: they name folders on this computer (data folder, libraries, cache)"),
+        "ui.set" if ["prefs", "export", "export_folders"].iter().any(|key| params.get(*key).is_some()) => {
+            err("agents can't change local preferences or export folders: use export.settings for project options")
+        }
+        "ui.inspect" => inspect_ui(app, ctx, params, true),
         "viewport.screenshot" => {
             let view = if params.get("view").and_then(Value::as_str) == Some("2d") { crate::viewport::VIEW_2D } else { crate::viewport::VIEW_3D };
             match screenshot(app, view) {
@@ -363,6 +369,73 @@ fn handle_agent_request(app: &mut TextureCraftApp, ctx: &egui::Context, method: 
         }
         _ => handle(app, ctx, method, params),
     }
+}
+
+/// Window agents can edit project options without receiving the desktop path or template copies
+#[cfg(not(target_arch = "wasm32"))]
+fn agent_export_settings(app: &mut TextureCraftApp, ctx: &egui::Context, request: &Value) -> Value {
+    use serde::Deserialize as _;
+
+    const LOCAL_FIELDS: [&str; 2] = ["dir", "templates"];
+    let Some(settings) = request["params"].get("settings") else {
+        let mut reply = handle(app, ctx, "command.run", request);
+        if let Some(fields) = reply["result"].as_object_mut() {
+            for field in LOCAL_FIELDS {
+                fields.remove(field);
+            }
+        }
+        return reply;
+    };
+
+    let Some(patch) = settings.as_object() else { return err("export.settings requires a settings object") };
+    if LOCAL_FIELDS.iter().any(|key| patch.contains_key(*key)) {
+        return err("agents can't set the desktop export folder or embedded templates");
+    }
+
+    if patch.is_empty() {
+        return handle(app, ctx, "command.run", request);
+    }
+
+    // Start with a complete setup, without copying a desktop path into the project
+    let mut settings = json!(crate::state::ExportUi::default());
+    let Some(fields) = settings.as_object_mut() else { return err("cannot initialize export settings") };
+    fields.remove("dir");
+    let previous = app.session.doc.project.export_settings.as_ref().and_then(Value::as_object);
+    if let Some(previous) = previous {
+        fields.extend(previous.clone());
+    }
+    fields.extend(patch.clone());
+
+    let Ok(options) = crate::state::ExportUi::deserialize(&settings) else {
+        return err("the desktop cannot read these export settings");
+    };
+
+    // A new selection uses current indices. Never move an omitted selection onto a different set
+    let has_selection = !options.sets.is_empty() || !options.skip.is_empty();
+    let edits_selection = ["sets", "skip", "owner"].iter().any(|key| patch.contains_key(*key));
+    if has_selection && (options.owner.is_empty() || edits_selection) {
+        let project = &app.session.doc.project;
+        let names = std::iter::once(&project.name).chain(project.texture_sets.iter().map(|set| &set.name));
+        let current = json!(names.collect::<Vec<_>>());
+        let saved_owner = previous.and_then(|fields| fields.get("owner"));
+        let stale = saved_owner.is_some_and(|owner| owner.as_array().is_some_and(|names| !names.is_empty()) && owner != &current);
+        let retains_sets = !patch.contains_key("sets") && !options.sets.is_empty();
+        let retains_skip = !patch.contains_key("skip") && !options.skip.is_empty();
+        if stale && (retains_sets || retains_skip) {
+            return err("the texture sets changed: supply both sets and skip using the current indices");
+        }
+        if patch.get("owner").is_some_and(|owner| owner != &current) {
+            return err("owner does not match the current project and texture set names");
+        }
+        if options.sets.keys().chain(&options.skip).any(|&index| index >= project.texture_sets.len()) {
+            return err("export selection refers to a missing texture set");
+        }
+        settings["owner"] = current;
+    }
+
+    let mut updated = request.clone();
+    updated["params"]["settings"] = settings;
+    handle(app, ctx, "command.run", &updated)
 }
 
 /// A file tool's method on the window's project, files only below the agent folders: [`texturecraft_automation::Headless`] runs on the window's session for this request
@@ -492,7 +565,7 @@ fn keep_unnamed_session_fields(ui: &mut crate::UiState, current: &mut crate::UiS
         };
     }
 
-    keep!(filter_picker, property_views, layer_stack, texture_sets, log_selection, log_id, history_follow, uv_view);
+    keep!(export, filter_picker, property_views, layer_stack, texture_sets, log_selection, log_id, history_follow, uv_view);
 }
 
 /// The banners `ui.banner` sets, found by their `key`.
@@ -690,6 +763,48 @@ fn library_method(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, 
     None
 }
 
+fn inspect_ui(app: &TextureCraftApp, ctx: &egui::Context, params: &Value, agent: bool) -> Value {
+    // Preferences save the app defaults. Inspection shows the current project and any edits
+    let mut state = json!(app.ui);
+    state["export"] = json!(app.ui.export);
+    if agent && let Some(fields) = state.as_object_mut() {
+        fields.remove("export_folders");
+        if let Some(export) = fields.get_mut("export").and_then(Value::as_object_mut) {
+            export.remove("dir");
+        }
+    }
+
+    let mut pick = pending_pick(app);
+    if agent && let Some(pick) = pick.as_object_mut() {
+        pick.remove("directory");
+    }
+    let notices = app.notices.shown();
+    // An open export dialog and its error notices can contain the desktop destination.
+    let private = agent && (app.ui.windows.export || notices.iter().any(|entry| entry.desktop_only));
+    let viewport = app.viewport_rect;
+    let widgets = if private { None } else { craft::automation::access::inspect(&WindowHost::of(ctx), ViewportId::ROOT, params).ok() };
+    ok(json!({
+        "state": state,
+        "viewport": [viewport.min.x, viewport.min.y, viewport.width(), viewport.height()],
+        "fps": app.fps,
+        "uiMs": app.ui_ms,
+        "titleBar": app.title_bar.name(),
+        "baking": app.bake_progress(),
+        "bakeStatus": app.bake_status(),
+        "bakePreview": texturecraft_engine::bake_preview::preview_json(&app.session),
+        "toasts": notices.into_iter().filter(|notice| !agent || !notice.desktop_only).map(|notice| json!({"text": notice.text, "error": notice.error})).collect::<Vec<_>>(),
+        "banner": app.banner.map(crate::Banner::key),
+        "screenPick": app.screen_pick.armed(),
+        "pick": pick,
+        "dialogs": craft::automation::dialogs::inspect(&app.framework_dialogs),
+        "dock": dock_state(app),
+        "widgets": widgets,
+        "render": {"samples": app.render.samples(), "maxSamples": app.ui.render.max_samples, "gpu": app.render.on_gpu()},
+        "agents": agents_state(app),
+        "shaderCompile": crate::shader_compile_notice::current(app),
+    }))
+}
+
 /// The person's own request (`--control`, the page's command API, and the methods an agent may
 /// send as they are): the app's method table, then the library's methods that answer at once.
 pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, params: &Value) -> Value {
@@ -782,30 +897,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
         }
         "command.list" => ok(texturecraft_engine::commands::list(&app.session, params.get("filter").and_then(Value::as_str))),
         "session.inspect" => ok(texturecraft_engine::inspect::session(&app.session)),
-        "ui.inspect" => {
-            let viewport = app.viewport_rect;
-            let widgets = craft::automation::access::inspect(&WindowHost::of(ctx), ViewportId::ROOT, params).ok();
-            ok(json!({
-                "state": app.ui,
-                "viewport": [viewport.min.x, viewport.min.y, viewport.width(), viewport.height()],
-                "fps": app.fps,
-                "uiMs": app.ui_ms,
-                "titleBar": app.title_bar.name(),
-                "baking": app.bake_progress(),
-                "bakeStatus": app.bake_status(),
-                "bakePreview": texturecraft_engine::bake_preview::preview_json(&app.session),
-                "toasts": app.notices.shown().into_iter().map(|notice| json!({"text": notice.text, "error": notice.error})).collect::<Vec<_>>(),
-                "banner": app.banner.map(crate::Banner::key),
-                "screenPick": app.screen_pick.armed(),
-                "pick": pending_pick(app),
-                "dialogs": craft::automation::dialogs::inspect(&app.framework_dialogs),
-                "dock": dock_state(app),
-                "widgets": widgets,
-                "render": {"samples": app.render.samples(), "maxSamples": app.ui.render.max_samples, "gpu": app.render.on_gpu()},
-                "agents": agents_state(app),
-                "shaderCompile": crate::shader_compile_notice::current(app),
-            }))
-        }
+        "ui.inspect" => inspect_ui(app, ctx, params, false),
         "ui.banner" => set_banner(app, params).map_or_else(err, ok),
         "ui.pbr.open" => {
             crate::pbr_import::begin(app, params.clone());

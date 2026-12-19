@@ -73,7 +73,42 @@ file runs it; Copy mask to clipboard puts the same mask on the system clipboard 
 grayscale image (the whole tile atlas for a UV-tiled set).
 
 `file.exportTextures`, `export.plan`, the automation `textures.export` method and the MCP
-`textures_export` tool accept `maps: [{map, enabled?, format?, bitDepth?, dithering?, size?}]`.
+`textures_export` tool accept `{"ts":{"sets":0,"tiles":[1001,1003]}}` to select UV tiles
+by UDIM number. Use a set index or `"all"` for `sets`. The engine also accepts a list of set
+indices. An empty tile list skips all tiled outputs. Untiled sets are unaffected. For all
+tiles, omit `ts` or use the ordinary set selector. The plan includes each file's `colorSpace`
+and the names of its PSD layers.
+
+Keep the selection inside `ts`. Older versions reject the object before writing files.
+They can silently ignore a separate `tiles` field and export every tile. If an older server
+rejects the request, use a newer server before retrying.
+
+For a partial UV tile selection, the selected images are still written. A USD asset leaves
+that set untextured and MaterialX skips the set and its dedicated maps. Both report a warning.
+Select every tile of a set to publish a material that uses its UDIM patterns.
+
+Save settings in the Export textures window records the setup in the project. This includes
+the output folder path and copies of the custom templates in use. Anyone receiving the
+project, including a copy made with `project_save`, can read that data. Save the
+project to keep it on disk. `export.settings {}` reads the saved setup, or null when absent.
+Passing the returned object as `settings` replaces the setup in one undo step. These settings
+initialize the window. An explicit export command continues to use its own parameters.
+The desktop shows a new project folder separately and keeps the default output directory
+active until you select **Use project folder** or choose a folder yourself. It checks a
+project path only after approval. It remembers the approved folder locally for that project
+file and also recognizes the current app folder. On Windows this includes approved UNC
+shares. Missing folders fall back to the default.
+Saving other settings preserves a pending folder in the project. Project settings, including
+extra output files, do not replace the local defaults for projects without a setup.
+If another client replaces the setup while the window is open, cancel and reopen the
+window to load its changes.
+
+Older versions discard the setup when saving. Keep a separate project copy or save the JSON
+object returned by `export.settings {}` before using an older writer. After reopening the
+project in a current version, pass that object back as `settings`, check the output folder
+and selected maps and tiles, and save the project.
+
+The same export commands accept `maps: [{map, enabled?, format?, bitDepth?, dithering?, size?}]`.
 Each entry overrides that map's export settings. The `map` field is its index in the selected
 template. A map's `size` in pixels overrides the export size. `enabled: false` leaves out a PSD layer
 or suppresses a raster file while reserving its name. When several texture sets produce the same
@@ -678,10 +713,21 @@ empty one; `agent_folders` names them. In the window:
   forward-slash paths relative to those folders, as without a window. `project_save` without a path
   saves the project's own file only when it is in the save folder.
 - The window itself refuses host paths in `command_run` (the same rules as above), File › Save and
-  Save and Reduce File Size through `ui_menu_invoke`, `ui.set` of `prefs` (they name folders), and
+  Save and Reduce File Size through `ui_menu_invoke`, `ui.set` of `prefs`, `export` and `export_folders`
+  (they include local folder choices), and
   the commands that change files in the person's libraries (`brush.preset.store`, `.rename`,
   `.delete`, `export.preset.save`, `.remove`, `project.template.save`). Nothing in the settings
   folder is opened or written, even when an agent folder holds it.
+- On the window agent link, `ui.inspect` shows live export options, including unsaved edits.
+  It omits export folder approvals, the local directory and export errors that may name it.
+  `export.settings` omits `dir` and `templates` and refuses edits to those fields.
+  A nonempty `settings` object updates only the supplied fields. Missing fields start from
+  built-in defaults without copying the desktop path. If the texture sets changed, send
+  both `sets` and `skip` with current indices when editing the selection. Omit `owner`
+  to use current names. The window rejects ambiguous or unreadable changes before saving.
+  An empty object clears the
+  setup, including the saved folder and templates. This restriction applies to these replies
+  and edits. It does not remove metadata from a saved project.
 - An agent doesn't replace or close a project with unsaved changes (`project_open`, `mesh_import`,
   `file.close`, `project.new`, `project.sample`): it saves first, or asks the person. While a bake
   runs these are refused too, as is `command.run` of `file.open`, `file.new`, `file.close`,

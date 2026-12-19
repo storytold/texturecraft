@@ -87,6 +87,32 @@ async fn inspect(c: &Conn) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn textures_export_keeps_the_tile_selection_inside_the_set_selector() {
+    let root = tempfile::tempdir().unwrap();
+    let (client, server) = connect(workspace(root.path())).await;
+    tool(&client, "project_new", json!({"mesh": "udim_plane", "resolution": 128})).await;
+
+    let result = tool(&client, "textures_export", json!({"dir": "selected", "ts": {"sets": 0, "tiles": [1002]}})).await;
+
+    let files = result["files"].as_array().unwrap();
+    assert!(!files.is_empty());
+    assert!(files.iter().all(|file| file.as_str().unwrap().contains(".1002.")), "{result}");
+    assert_eq!(std::fs::read_dir(root.path().join("selected")).unwrap().count(), files.len());
+    shutdown(client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn textures_export_rejects_an_unscoped_tile_list_before_writing() {
+    let root = tempfile::tempdir().unwrap();
+    let (client, server) = connect(workspace(root.path())).await;
+
+    tool_err(&client, "textures_export", json!({"dir": "unscoped", "tiles": [1001]})).await;
+
+    assert!(!root.path().join("unscoped").exists());
+    shutdown(client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn textures_export_accepts_per_map_settings() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

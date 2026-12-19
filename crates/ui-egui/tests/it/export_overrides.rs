@@ -12,11 +12,19 @@ fn harness() -> Harness<'static, TextureCraftApp> {
 }
 
 fn harness_with_session(session: texturecraft_engine::Session) -> Harness<'static, TextureCraftApp> {
+    harness_with_library(session, None)
+}
+
+fn harness_with_library(
+    session: texturecraft_engine::Session,
+    template: Option<texturecraft_engine::formats::ExportPreset>,
+) -> Harness<'static, TextureCraftApp> {
     let mut h = Harness::builder()
         .with_size(egui::vec2(1600.0, 960.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.prefs.language = "en".into();
+    h.state_mut().session.export_presets.list.extend(template);
     h.run_steps(4);
     h.state_mut().ui.windows.export = true;
     h.run_steps(4);
@@ -366,4 +374,533 @@ fn an_empty_file_type_override_keeps_the_template_types_under_a_global_one() {
             .expect("the row's bits cell")
     };
     assert_ne!(bits_of(&h, map_of(true)), bits_of(&h, map_of(false)), "the set still writes the template's depth on the deep map");
+}
+
+fn tiled_session() -> texturecraft_engine::Session {
+    texturecraft_engine::Session::new_project("Tiles", texturecraft_engine::geom::primitives::udim_plane(), "builtin:udim_plane", None, 256).unwrap()
+}
+
+#[test]
+fn malformed_tile_selections_never_write_a_full_export() {
+    let mut session = tiled_session();
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("unscoped");
+    for mut params in [serde_json::json!({"tiles": [1001]}), serde_json::json!({"ts": {"sets": 0}}), serde_json::json!({"ts": {"tiles": [1001]}})] {
+        params["dir"] = serde_json::json!(dir);
+        assert!(texturecraft_engine::execute(&mut session, "file.exportTextures", &params).is_err());
+        assert!(!dir.exists());
+    }
+}
+
+#[test]
+fn export_tile_numbers_filter_both_the_plan_and_written_files() {
+    use serde_json::json;
+    use texturecraft_engine::execute;
+
+    let mut session = tiled_session();
+    let dir = folder("tiles");
+    let params = json!({"dir": dir, "ts": {"sets": 0, "tiles": [1002]}, "size": 128});
+    let plan = execute(&mut session, "export.plan", &params).unwrap();
+    let files = plan.as_array().unwrap();
+    assert!(!files.is_empty());
+    assert!(files.iter().all(|file| file["tile"] == 1002));
+    execute(&mut session, "file.exportTextures", &params).unwrap();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), files.len());
+    for file in files {
+        assert!(dir.join(file["file"].as_str().unwrap()).is_file());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(execute(&mut session, "export.plan", &json!({"ts": {"sets": "all", "tiles": []}})).unwrap(), json!([]));
+    assert!(execute(&mut session, "export.plan", &json!({"ts": {"sets": 0, "tiles": [1001, -1]}})).is_err());
+    let psd = execute(&mut session, "export.plan", &json!({"format": "psd", "ts": {"sets": [0], "tiles": [1001]}})).unwrap();
+    assert_eq!(psd.as_array().unwrap().len(), 1);
+    assert_eq!(psd[0]["tile"], 1001);
+}
+
+#[test]
+fn tile_checks_drive_the_export_count_list_and_saved_selection() {
+    use texturecraft_engine::{Session, execute};
+
+    let mut session = tiled_session();
+    execute(&mut session, "textureSet.tile.resolution", &serde_json::json!({"tile": 1002, "resolution": 512})).unwrap();
+    let plan = execute(&mut session, "export.plan", &serde_json::json!({"ts": {"sets": 0, "tiles": [1001]}})).unwrap();
+    let files = plan.as_array().unwrap();
+    let mut h = harness_with_session(session);
+    click(&mut h, "UV tiles menu");
+    click(&mut h, "Uncheck all");
+    assert!(h.query_by_label("0 textures selected for export").is_some());
+    click(&mut h, "UV tiles menu");
+    click(&mut h, "Invert all");
+    let label = "UV tile 1002 (512x512)";
+    h.get_by_role_and_label(egui::Role::CheckBox, label).click();
+    h.run_steps(4);
+    let count = format!("{} textures selected for export", files.len());
+    assert!(h.query_by_label(&count).is_some());
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    assert!(h.query_by_label(&count).is_some());
+    for file in files {
+        assert!(h.query_by_role_and_label(egui::Role::TreeItem, file["file"].as_str().unwrap()).is_some());
+    }
+    click(&mut h, "Save settings");
+    let bytes = h.state().session.to_project_bytes().unwrap();
+    let mut reopened = harness_with_session(Session::from_project_bytes(&bytes).unwrap());
+    assert!(reopened.query_by_label(&count).is_some());
+    click(&mut reopened, "Include all");
+    assert!(reopened.query_by_label(&format!("{} textures selected for export", files.len() * 2)).is_some());
+}
+
+#[test]
+fn a_project_supplied_folder_never_becomes_an_app_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness();
+    let preferred = dir.path().join("chosen").display().to_string();
+    h.state_mut().ui.export.dir = preferred.clone();
+    let mut project = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut settings = serde_json::to_value(&h.state().ui.export).unwrap();
+    settings["dir"] = serde_json::json!(dir.path());
+    project.doc.project.export_settings = Some(settings);
+    h.state_mut().session = project;
+    h.run_steps(4);
+    assert_ne!(h.state().ui.export.dir, dir.path().display().to_string());
+    click(&mut h, "Use project folder");
+    assert_eq!(h.state().ui.export.dir, dir.path().display().to_string());
+    let preferences = serde_json::to_value(&h.state().ui).unwrap();
+
+    h.state_mut().session = texturecraft_engine::sample_session(256, 64).unwrap();
+    h.run_steps(4);
+
+    assert_eq!(h.state().ui.export.dir, preferred);
+    assert_eq!(preferences["export"]["dir"], preferred);
+}
+
+#[test]
+fn a_project_folder_is_preserved_without_becoming_the_export_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("not-mounted-yet");
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut settings = serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap();
+    settings["dir"] = serde_json::json!(&folder);
+    texturecraft_engine::execute(&mut session, "export.settings", &serde_json::json!({"settings": settings})).unwrap();
+    let mut h = harness_with_session(session);
+    click(&mut h, "Global settings");
+    assert_eq!(h.state().ui.export.dir, texturecraft_ui_egui::state::ExportUi::default().dir);
+    h.state_mut().ui.export.size = 512;
+    click(&mut h, "Save settings");
+    let saved = h.state().session.doc.project.export_settings.as_ref().unwrap();
+    assert_eq!(saved["dir"], serde_json::json!(&folder));
+
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    click(&mut h, "Use project folder");
+    assert!(craft::ui::runtime::toast::snapshot(&h.ctx).into_iter().any(|(_, card)| card.toast.title.as_ref().unwrap_or(&card.toast.message).as_str()
+        == "The project folder is unavailable. Choose an output folder or use the default."
+        && card.toast.politeness == craft::ui::contract::Politeness::Assertive));
+
+    std::fs::create_dir(&folder).unwrap();
+    assert_ne!(h.state().ui.export.dir, folder.display().to_string());
+    h.get_by_role_and_label(egui::Role::Button, "Use project folder").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Space);
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.dir, folder.display().to_string());
+    assert!(
+        craft::ui::runtime::toast::snapshot(&h.ctx)
+            .into_iter()
+            .any(|(_, card)| card.toast.title.as_ref().unwrap_or(&card.toast.message).as_str() == "The project folder is now the output directory."
+                && card.toast.politeness == craft::ui::contract::Politeness::Polite)
+    );
+    assert!(serde_json::to_value(&h.state().ui).unwrap()["export_folders"].as_object().is_none_or(|entries| entries.is_empty()));
+}
+
+#[test]
+fn approval_of_a_project_folder_is_local_to_the_project_file_and_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("first.tcraft").display().to_string();
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    session.path = Some(file.clone());
+    let mut settings = serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap();
+    settings["dir"] = serde_json::json!(dir.path());
+    session.doc.project.export_settings = Some(settings.clone());
+    let mut h = harness_with_session(session);
+    click(&mut h, "Global settings");
+    assert_ne!(h.state().ui.export.dir, dir.path().display().to_string());
+    click(&mut h, "Use project folder");
+    let preferences = serde_json::to_value(&h.state().ui).unwrap();
+    let mut restarted = harness();
+    restarted.state_mut().ui = serde_json::from_value(preferences).unwrap();
+    let load = |path: String, settings: &serde_json::Value| {
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        session.path = Some(path);
+        session.doc.project.export_settings = Some(settings.clone());
+        session
+    };
+
+    restarted.state_mut().session = load(file.clone(), &settings);
+    restarted.state_mut().ui.windows.export = true;
+    restarted.run_steps(4);
+    assert_eq!(restarted.state().ui.export.dir, dir.path().display().to_string());
+
+    restarted.state_mut().session = load(dir.path().join("other.tcraft").display().to_string(), &settings);
+    restarted.run_steps(4);
+    assert_ne!(restarted.state().ui.export.dir, dir.path().display().to_string());
+    let changed = dir.path().join("changed");
+    std::fs::create_dir(&changed).unwrap();
+    settings["dir"] = serde_json::json!(&changed);
+    restarted.state_mut().session = load(file, &settings);
+    restarted.run_steps(4);
+    assert_ne!(restarted.state().ui.export.dir, changed.display().to_string());
+}
+
+#[test]
+fn project_sidecars_and_file_options_do_not_replace_global_preferences() {
+    let mut h = harness();
+    let local = &mut h.state_mut().ui.export;
+    local.size = 512;
+    local.format = "png".into();
+    local.padding = "none".into();
+    let mut settings = serde_json::to_value(local).unwrap();
+    settings["size"] = serde_json::json!(1024);
+    settings["format"] = serde_json::json!("targa");
+    settings["padding"] = serde_json::json!("infinite");
+    settings["materialx"] = serde_json::json!(true);
+    settings["shader_parameters"] = serde_json::json!(true);
+    settings["usd_asset"] = serde_json::json!(true);
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    session.doc.project.export_settings = Some(settings);
+    h.state_mut().session = session;
+    h.run_steps(4);
+    let active = &h.state().ui.export;
+    assert!(active.materialx && active.shader_parameters && active.usd_asset);
+    let saved = &serde_json::to_value(&h.state().ui).unwrap()["export"];
+    assert_eq!(saved["size"], 512);
+    assert_eq!(saved["materialx"], false);
+    assert_eq!(saved["shader_parameters"], false);
+    assert_eq!(saved["usd_asset"], false);
+
+    h.state_mut().session = texturecraft_engine::sample_session(256, 64).unwrap();
+    h.run_steps(4);
+    let restored = &h.state().ui.export;
+    assert!(!restored.materialx && !restored.shader_parameters && !restored.usd_asset);
+    assert_eq!(restored.size, 512);
+    assert_eq!(restored.padding, "none");
+    assert_eq!(restored.format, "png");
+}
+
+#[test]
+fn reopening_the_same_project_rechecks_only_the_active_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("textures");
+    std::fs::create_dir(&output).unwrap();
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut settings = serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap();
+    settings["dir"] = serde_json::json!(&output);
+    session.doc.project.export_settings = Some(settings);
+    let mut h = harness_with_session(session);
+    click(&mut h, "Global settings");
+    click(&mut h, "Use project folder");
+    assert_eq!(h.state().ui.export.dir, output.display().to_string());
+    click(&mut h, "Save settings");
+
+    std::fs::remove_dir(&output).unwrap();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+
+    assert_eq!(h.state().ui.export.dir, texturecraft_ui_egui::state::ExportUi::default().dir);
+    assert_eq!(h.state().ui.export.proposed_dir, Some(output.display().to_string()));
+    assert!(!output.exists());
+}
+
+#[test]
+fn an_unavailable_approved_folder_stays_in_the_saved_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("textures");
+    std::fs::create_dir(&output).unwrap();
+    let mut h = harness();
+    let load = || {
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        session.path = Some(dir.path().join("model.tcraft").display().to_string());
+        let mut settings = serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap();
+        settings["dir"] = serde_json::json!(&output);
+        session.doc.project.export_settings = Some(settings);
+        session
+    };
+
+    h.state_mut().session = load();
+    h.run_steps(4);
+    click(&mut h, "Use project folder");
+    assert_eq!(h.state().ui.export.dir, output.display().to_string());
+    std::fs::remove_dir(&output).unwrap();
+    h.state_mut().session = load();
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.dir, texturecraft_ui_egui::state::ExportUi::default().dir);
+    h.state_mut().ui.export.size = 512;
+    click(&mut h, "Save settings");
+    let saved = h.state().session.doc.project.export_settings.as_ref().unwrap();
+    assert_eq!(saved["dir"], serde_json::json!(&output));
+}
+
+#[test]
+fn saving_the_first_project_copy_keeps_the_local_template_for_other_projects() {
+    let mut h = harness();
+    let mut preset = h.state().session.export_preset("Separate maps").unwrap();
+    preset.name = "Studio".into();
+    h.state_mut().session.export_presets.list.push(preset.clone());
+    h.state_mut().ui.export.preset = preset.name.clone();
+    click(&mut h, "Save settings");
+
+    assert_ne!(h.state().ui.export.preset, preset.name);
+    assert_eq!(serde_json::to_value(&h.state().ui).unwrap()["export"]["preset"], preset.name);
+    let mut other = texturecraft_engine::sample_session(256, 64).unwrap();
+    other.export_presets.list.push(preset.clone());
+    h.state_mut().session = other;
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.preset, preset.name);
+    assert!(h.state().ui.export.project_templates.is_empty());
+}
+
+#[test]
+fn an_unrelated_ui_patch_keeps_the_open_export_draft() {
+    let mut h = harness();
+    h.state_mut().ui.export.size = 1024;
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut settings = serde_json::to_value(&h.state().ui.export).unwrap();
+    settings["size"] = serde_json::json!(4096);
+    session.doc.project.export_settings = Some(settings);
+    h.state_mut().session = session;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.size, 4096);
+    h.state_mut().ui.export.size = 2048;
+
+    let ctx = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.set", &serde_json::json!({"swap_views": true}));
+    assert_eq!(reply["ok"], true);
+    assert!(h.state().ui.swap_views);
+    assert_eq!(h.state().ui.export.size, 2048);
+    assert_eq!(h.state().ui.export.opened_with.as_ref().unwrap().size, 4096);
+    assert_eq!(serde_json::to_value(&h.state().ui).unwrap()["export"]["size"], 1024);
+}
+
+#[test]
+fn a_local_preset_rename_follows_preferences_while_a_project_setup_is_active() {
+    let mut h = harness();
+    let mut preset = h.state().session.export_preset("Separate maps").unwrap();
+    preset.name = "Studio".into();
+    h.state_mut().ui.export.preset = preset.name.clone();
+    let mut project = texturecraft_engine::sample_session(256, 64).unwrap();
+    project.export_presets.list.push(preset);
+    project.doc.project.export_settings = Some(serde_json::to_value(texturecraft_ui_egui::state::ExportUi::default()).unwrap());
+    h.state_mut().session = project;
+    h.run_steps(4);
+    h.state_mut().ui.export.tab = 1;
+    h.run_steps(4);
+    click(&mut h, "Studio");
+    h.key_press(egui::Key::F2);
+    h.run_steps(3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("Studio Renamed".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.state().session.has_user_export_preset("Studio Renamed"));
+    assert_eq!(serde_json::to_value(&h.state().ui).unwrap()["export"]["preset"], "Studio Renamed");
+
+    click(&mut h, "Cancel");
+    assert_eq!(serde_json::to_value(&h.state().ui).unwrap()["export"]["preset"], "Studio Renamed");
+}
+
+#[test]
+fn saving_an_open_window_preserves_newer_client_settings() {
+    let mut h = harness();
+    let mut newer = serde_json::to_value(&h.state().ui.export).unwrap();
+    newer["size"] = serde_json::json!(512);
+    texturecraft_engine::execute(&mut h.state_mut().session, "export.settings", &serde_json::json!({"settings": newer})).unwrap();
+    h.state_mut().ui.export.padding = "none".into();
+
+    click(&mut h, "Save settings");
+
+    assert!(craft::ui::runtime::toast::snapshot(&h.ctx).into_iter().any(|(_, card)| card.toast.title.as_ref().unwrap_or(&card.toast.message).as_str()
+        == "The project's export settings changed. Cancel and reopen Export textures to load them."
+        && card.toast.politeness == craft::ui::contract::Politeness::Assertive));
+    assert_eq!(h.state().session.doc.project.export_settings.as_ref(), Some(&newer));
+    assert!(h.state().ui.windows.export);
+    click(&mut h, "Cancel");
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.size, 512);
+
+    click(&mut h, "Reset all");
+    let reset_size = h.state().ui.export.size;
+    click(&mut h, "Save settings");
+    assert!(!h.state().ui.windows.export);
+    assert_eq!(h.state().session.doc.project.export_settings.as_ref().unwrap()["size"], reset_size);
+}
+
+#[test]
+fn a_matching_local_template_can_change_without_replacing_the_project_copy() {
+    let mut h = harness();
+    let mut preset = h.state().session.export_preset("Separate maps").unwrap();
+    preset.name = "Studio".into();
+    preset.maps.truncate(1);
+    preset.maps[0].format = texturecraft_engine::formats::FileFormat::Png;
+    preset.maps[0].file = "$textureSet_project".into();
+    h.state_mut().session.export_presets.list.push(preset.clone());
+    h.state_mut().ui.export.preset = preset.name.clone();
+    click(&mut h, "Save settings");
+    let bytes = h.state().session.to_project_bytes().unwrap();
+    let mut h = harness_with_library(texturecraft_engine::Session::from_project_bytes(&bytes).unwrap(), Some(preset.clone()));
+
+    let local = h.state_mut().session.export_presets.list.iter_mut().find(|p| p.name == preset.name).unwrap();
+    local.maps[0].file = "$textureSet_local".into();
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+
+    let set = &h.state().session.doc.project.texture_sets[0].name;
+    assert!(h.query_by_role_and_label(egui::Role::TreeItem, &format!("{set}_project.png")).is_some());
+    click(&mut h, "Save settings");
+    let saved = h.state().session.doc.project.export_settings.as_ref().unwrap();
+    assert_eq!(saved["templates"][saved["preset"].as_str().unwrap()], serde_json::json!(preset));
+}
+
+#[test]
+fn saved_export_settings_follow_each_project_and_fall_back_when_the_folder_disappears() {
+    use texturecraft_engine::Session;
+
+    let mut h = harness();
+    let dir = folder("settings");
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = &mut h.state_mut().ui.export;
+    settings.dir = dir.display().to_string();
+    settings.preset = "glTF PBR Metal Roughness".into();
+    settings.format = "targa".into();
+    settings.size = 1024;
+    settings.padding = "none".into();
+    settings.skip = vec![1];
+    settings.sets.insert(0, SetExport { size: Some(128), ..Default::default() });
+    click(&mut h, "Save settings");
+    let first = h.state().session.to_project_bytes().unwrap();
+
+    h.state_mut().session = texturecraft_engine::sample_session(256, 64).unwrap();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.size, 1024, "a project without settings starts from the last global values");
+    assert!(h.state().ui.export.skip.is_empty());
+    h.state_mut().ui.export.size = 512;
+    click(&mut h, "Save settings");
+    let second = h.state().session.to_project_bytes().unwrap();
+
+    h.state_mut().session = Session::from_project_bytes(&first).unwrap();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    let settings = &h.state().ui.export;
+    assert_eq!(settings.size, 1024);
+    assert_eq!(settings.dir, dir.display().to_string());
+    assert_eq!(settings.skip, vec![1]);
+    assert_eq!(overrides(&h).size, Some(128));
+    assert_eq!(settings.preset, "glTF PBR Metal Roughness");
+    assert_eq!(settings.format, "targa");
+    assert_eq!(settings.padding, "none");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let fresh = harness_with_session(Session::from_project_bytes(&first).unwrap());
+    assert_eq!(fresh.state().ui.export.dir, texturecraft_ui_egui::state::ExportUi::default().dir);
+    assert_eq!(fresh.state().ui.export.skip, vec![1]);
+    let other = harness_with_session(Session::from_project_bytes(&second).unwrap());
+    assert_eq!(other.state().ui.export.size, 512);
+    assert!(other.state().ui.export.skip.is_empty());
+}
+
+#[test]
+fn psd_exports_show_the_file_color_space_and_layer_names() {
+    let mut h = harness();
+    h.state_mut().ui.export.format = "psd".into();
+    h.run_steps(4);
+    assert!(h.query_by_label("All PSD maps are layers in one file.").is_some());
+    let plan = texturecraft_engine::execute(&mut h.state_mut().session, "export.plan", &serde_json::json!({"ts": 0, "format": "psd"})).unwrap();
+    let layers = plan[0]["layers"].as_array().unwrap().iter().map(|layer| layer["name"].as_str().unwrap()).collect::<Vec<_>>().join(", ");
+    assert!(!layers.is_empty());
+    let space = plan[0]["colorSpace"].as_str().unwrap();
+    assert!(space.contains("sRGB"));
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    assert!(h.query_all_by_label(&layers).next().is_some());
+    assert!(h.query_all_by_label(space).next().is_some());
+}
+
+#[test]
+fn the_project_keeps_custom_export_maps_without_replacing_a_local_template() {
+    let mut h = harness();
+    let mut template = h.state().session.export_preset("Separate maps").unwrap();
+    template.name = "Studio".into();
+    template.maps.truncate(1);
+    template.maps[0].format = texturecraft_engine::formats::FileFormat::Png;
+    template.maps[0].file = "$textureSet_project".into();
+    h.state_mut().session.export_presets.list.push(template.clone());
+    h.state_mut().ui.export.preset = template.name.clone();
+    click(&mut h, "Save settings");
+    let bytes = h.state().session.to_project_bytes().unwrap();
+
+    let session = texturecraft_engine::Session::from_project_bytes(&bytes).unwrap();
+    template.maps[0].file = "$textureSet_local".into();
+    let mut h = harness_with_library(session, Some(template.clone()));
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    let set = &h.state().session.doc.project.texture_sets[0].name;
+    assert!(h.query_by_role_and_label(egui::Role::TreeItem, &format!("{set}_project.png")).is_some());
+    assert_eq!(h.state().session.export_preset("Studio").unwrap(), template);
+}
+
+#[test]
+fn an_incomplete_setup_drops_the_previous_projects_embedded_template() {
+    use serde_json::json;
+    use texturecraft_engine::{Session, execute};
+    use texturecraft_ui_egui::state::ExportUi;
+
+    let mut h = harness();
+    let mut template = h.state().session.export_preset("Separate maps").unwrap();
+    template.name = "Studio".into();
+    h.state_mut().ui.export.preset = template.name.clone();
+    h.state_mut().session.export_presets.list.push(template);
+    click(&mut h, "Save settings");
+    let bytes = h.state().session.to_project_bytes().unwrap();
+
+    let mut h = harness_with_session(Session::from_project_bytes(&bytes).unwrap());
+    assert!(h.state().ui.export.project_templates.contains_key("Studio"));
+    assert_eq!(h.state().ui.export.preset, "Studio");
+
+    let mut same = harness_with_session(Session::from_project_bytes(&bytes).unwrap());
+    execute(&mut same.state_mut().session, "export.settings", &json!({"settings": {}})).unwrap();
+    click(&mut same, "Cancel");
+    same.state_mut().ui.windows.export = true;
+    same.run_steps(4);
+    assert!(same.state().ui.export.project_templates.is_empty());
+    assert_eq!(same.state().ui.export.preset, ExportUi::default().preset);
+
+    let mut other = texturecraft_engine::sample_session(256, 64).unwrap();
+    execute(&mut other, "export.settings", &json!({"settings": {}})).unwrap();
+    h.state_mut().session = other;
+    h.run_steps(4);
+
+    assert!(h.state().ui.export.project_templates.is_empty());
+    assert_eq!(h.state().ui.export.preset, ExportUi::default().preset);
+}
+
+#[test]
+fn a_partial_export_keeps_the_same_file_names_when_the_udim_suffix_is_truncated() {
+    use serde_json::json;
+    use texturecraft_engine::execute;
+
+    let mut session = tiled_session();
+    let mut template = session.export_preset("Separate maps").unwrap();
+    template.maps.truncate(1);
+
+    // At the stem limit the automatically appended tile number no longer fits
+    template.maps[0].file = "a".repeat(200);
+    let all = execute(&mut session, "export.plan", &json!({"preset": template})).unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    let single = execute(&mut session, "export.plan", &json!({"preset": template, "ts": {"sets": 0, "tiles": [1002]}})).unwrap();
+    assert_eq!(single.as_array().unwrap().len(), 1);
+    assert_eq!(single[0]["file"], all[1]["file"]);
 }

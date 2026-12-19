@@ -40,6 +40,24 @@ fn files(result: &Value) -> Vec<String> {
 }
 
 #[test]
+fn a_partial_tile_selection_skips_both_reused_and_dedicated_materials() {
+    let mut session = Session::new_project("t", primitives::udim_plane(), "builtin:udim_plane", None, 128).unwrap();
+    for preset in [OPENPBR, DEFAULT] {
+        let dir = temp("partial");
+        let params = json!({
+            "dir": dir.display().to_string(), "preset": preset, "materialX": true,
+            "ts": {"sets": 0, "tiles": [1001]}
+        });
+        let result = execute(&mut session, "file.exportTextures", &params).unwrap();
+
+        assert!(files(&result).iter().any(|file| file.contains(".1001.")), "{result}");
+        assert!(!files(&result).iter().any(|file| file.ends_with(".mtlx") || file.contains(".1002.")), "{result}");
+        assert!(result.get("materialUdimPatterns").is_none());
+        assert!(warned(&result, "MaterialX"), "{result}");
+    }
+}
+
+#[test]
 fn writes_a_material_that_names_the_exported_textures() {
     let mut session = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
     let dir = temp("ball");

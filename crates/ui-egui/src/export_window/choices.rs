@@ -110,6 +110,7 @@ pub(crate) fn template_groups(app: &TextureCraftApp, builtins: &[ExportPreset]) 
         .map(|preset| app.session.builtin_export_preset_id(&preset.name).into_owned())
         .collect();
     rest.extend(app.session.export_presets.list.iter().map(|p| p.name.clone()));
+    rest.extend(app.ui.export.project_templates.keys().cloned());
     rest.sort_by(|left, right| super::template_label(&app.session, left).cmp(super::template_label(&app.session, right)).then_with(|| left.cmp(right)));
     rest.dedup();
     (first, rest)

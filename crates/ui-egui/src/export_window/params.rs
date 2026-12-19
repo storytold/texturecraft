@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::job::export_selection;
+use super::{job::export_selection, preset_by_name, set_template};
 use crate::TextureCraftApp;
 use crate::state::{ExportSetPlan, SIZE_OF_LARGEST_SET};
 
@@ -48,10 +48,21 @@ pub(crate) fn export_params(app: &TextureCraftApp) -> serde_json::Value {
 pub(crate) fn set_params(app: &TextureCraftApp, set_index: usize) -> serde_json::Value {
     let mut params = export_params(app);
     params["ts"] = json!(set_index);
+    let selector = set_template(app, set_index);
+    if let Some(template) = app.ui.export.project_templates.get(&selector) {
+        params["preset"] = json!(template);
+    }
     let Some(overrides) = app.ui.export.sets.get(&set_index) else { return params };
 
-    if let Some(preset) = &overrides.preset {
-        params["preset"] = json!(preset);
+    if !overrides.excluded_tiles.is_empty()
+        && let Some(set) = app.session.doc.project.texture_sets.get(set_index)
+        && !set.uv_tiles.is_empty()
+    {
+        let tiles: Vec<_> = set.uv_tiles.iter().filter(|tile| !overrides.excluded_tiles.contains(*tile)).collect();
+        params["ts"] = json!({"sets": set_index, "tiles": tiles});
+    }
+    if overrides.preset.is_some() && params["preset"].is_string() {
+        params["preset"] = json!(selector);
     }
 
     // An empty override inherits the template's file type
@@ -79,8 +90,8 @@ pub(crate) fn set_params(app: &TextureCraftApp, set_index: usize) -> serde_json:
     }
 
     // Ignore stale indices when a template loses maps
-    if !overrides.maps.is_empty() && params.get("preset").and_then(serde_json::Value::as_str) == Some(overrides.maps_template.as_str()) {
-        let map_count = app.session.export_preset(&overrides.maps_template).map_or(0, |preset| preset.maps.len());
+    if !overrides.maps.is_empty() && selector == overrides.maps_template {
+        let map_count = preset_by_name(app, &selector).map_or(0, |preset| preset.maps.len());
         params["maps"] = overrides
             .maps
             .iter()

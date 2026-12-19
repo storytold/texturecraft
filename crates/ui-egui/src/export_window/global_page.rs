@@ -31,6 +31,7 @@ const COLOR_SPACES: [&str; 4] = ["sRGB", "Linear Rec.709", "ACEScg", "ACES2065-1
 pub(crate) fn reset_parameters(app: &mut TextureCraftApp) {
     let defaults = ExportUi::default();
     let settings = &mut app.ui.export;
+    settings.proposed_dir = None;
     (
         settings.dir,
         settings.format,
@@ -78,6 +79,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     browse = output_directory(app, ui);
+                    project_folder(app, ui);
                 }
                 picked_template = template_field(app, ui);
                 parameter_fields(app, ui);
@@ -118,6 +120,7 @@ fn output_directory(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
         });
     if reset.get() {
         app.ui.export.dir = ExportUi::default().dir;
+        app.ui.export.proposed_dir = None;
     }
     browse
 }
@@ -127,15 +130,48 @@ fn output_directory(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn choose_output_directory(app: &mut TextureCraftApp) {
     let request = craft::host::PickRequest::folder("export.output").directory(app.ui.export.dir.clone());
-    app.ask_file(request, Bound::App, |app, paths| {
+    app.ask_file(request, Bound::Project, |app, paths| {
         if let Some(directory) = paths.first() {
             let export = &mut app.ui.export;
-            export.dir = directory.display().to_string();
-            if let Some(before) = export.opened_with.as_mut() {
-                before.dir.clone_from(&export.dir);
+            let path = directory.display().to_string();
+            let choose = |settings: &mut ExportUi| {
+                settings.dir.clone_from(&path);
+                settings.proposed_dir = None;
+                if let Some(defaults) = &mut settings.app_defaults {
+                    defaults.dir.clone_from(&path);
+                }
+            };
+            choose(export);
+            if let Some(before) = export.opened_with.as_deref_mut() {
+                choose(before);
             }
+            super::remember_output_folder(app);
         }
     });
+}
+
+/// Only the local user can approve an output folder from the project.
+#[cfg(not(target_arch = "wasm32"))]
+fn project_folder(app: &mut TextureCraftApp, ui: &mut Ui) {
+    let Some(folder) = app.ui.export.proposed_dir.as_deref() else { return };
+    let mut approve = false;
+    Field::new(tr("Project folder"))
+        .trailing(|ui, _| {
+            approve = craft::ui::buttons::Button::new(tr("Use project folder")).tooltip(folder.to_owned()).show(ui).clicked();
+        })
+        .show(ui, |ui, _| {
+            craft::ui::display::Text::new(folder.to_owned()).show(ui);
+        });
+    if approve {
+        if super::available_export_folder(folder, true, std::path::Path::is_dir) {
+            app.ui.export.dir = folder.to_owned();
+            app.ui.export.proposed_dir = None;
+            super::remember_output_folder(app);
+            app.toast(tr("The project folder is now the output directory."), false);
+        } else {
+            app.toast(tr("The project folder is unavailable. Choose an output folder or use the default."), true);
+        }
+    }
 }
 
 /// Output template; the template picked this pass, which the caller selects after the page

@@ -21,6 +21,9 @@ pub struct SetExport {
     /// Per output map (by index into the template's maps) settings.
     #[serde(default)]
     pub maps: std::collections::BTreeMap<usize, MapExport>,
+    /// Keep newly added tiles selected by remembering only explicit exclusions
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub excluded_tiles: std::collections::BTreeSet<u32>,
 }
 
 impl SetExport {
@@ -35,6 +38,6 @@ impl SetExport {
 
     /// Whether the set exports as the global settings say (no override, every map ticked).
     pub fn is_default(&self) -> bool {
-        !self.any() && self.maps.values().all(|m| m.enabled)
+        !self.any() && self.excluded_tiles.is_empty() && self.maps.values().all(|m| m.enabled)
     }
 }
