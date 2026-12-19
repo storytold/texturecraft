@@ -315,6 +315,24 @@ mod tests {
     }
 
     #[test]
+    fn switching_to_baking_hides_root_properties_and_releases_move_hold() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("triplanar");
+        let target = MoveOnModel::layer(layer);
+
+        press_the_button(&mut harness);
+        assert_eq!(held(&harness), Some(target), "the real root Properties pad starts the hold");
+        assert!(target.projection_editor(harness.state()).is_some(), "the fill exists before navigation");
+
+        harness.state_mut().ui.mode = crate::state::Mode::Baking;
+        harness.run_steps(1);
+
+        assert!(harness.query_by_label("Move on model").is_none(), "Baking hides the Properties pad");
+        assert!(target.projection_editor(harness.state()).is_some(), "changing modes leaves the fill target intact");
+        assert_eq!(held(&harness), None, "the root viewport pass releases the hold after Properties disappears");
+    }
+
+    #[test]
     fn another_viewport_cannot_preempt_update_or_end_a_move_hold() {
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut harness, layer) = fill_app("triplanar");
