@@ -22,16 +22,24 @@ const SHAPE_MARGIN_PX: f32 = 1.0;
 /// Guards the normal division against a zero vector
 const MIN_NORMAL_LENGTH: f32 = 1e-6;
 
+/// Fixed studio light for previews without a light control.
+pub(crate) const DEFAULT_PREVIEW_LIGHT: [f32; 3] = [0.45, 0.7, 0.55];
+
 /// Linear shading for view-space normal `n`, viewed along +Z
 pub fn shade(n: [f32; 3], base: [f32; 3], metal: f32, rough: f32) -> [f32; 3] {
-    let l = [0.45f32, 0.7, 0.55];
-    let len = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
-    let l = l.map(|v| v / len);
+    shade_with_light(n, base, metal, rough, DEFAULT_PREVIEW_LIGHT)
+}
+
+/// The same shading, with a movable key light for the brush preview.
+pub(crate) fn shade_with_light(n: [f32; 3], base: [f32; 3], metal: f32, rough: f32, light: [f32; 3]) -> [f32; 3] {
+    let [x, y, z] = light;
+    let len = (x * x + y * y + z * z).sqrt().max(MIN_NORMAL_LENGTH);
+    let l = light.map(|value| value / len);
     let ndl = (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]).max(0.0);
     let ndv = n[2].max(0.0);
     // The view direction is +Z
     let h = [l[0], l[1], l[2] + 1.0];
-    let hl = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+    let hl = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt().max(MIN_NORMAL_LENGTH);
     let ndh = ((n[0] * h[0] + n[1] * h[1] + n[2] * h[2]) / hl).max(0.0);
     let shin = 2.0 / (rough * rough * rough * rough).max(1e-3) - 2.0;
     let spec_amt = ndh.powf(shin.clamp(1.0, 4096.0)) * (shin + 2.0) / 8.0;
@@ -176,7 +184,7 @@ pub fn stroke_preview(brush: &BrushSettings, size_px: usize, image: Option<&Imag
             size_px as f32 * (0.5 - CURVE_WAVE_AMPLITUDE * (t * std::f32::consts::TAU).sin()),
         )
     };
-    let cover = stamp_coverage(brush, image, [size_px, size_px], |_| size_px as f32 * STROKE_RADIUS_FRACTION, curve);
+    let cover = stamp_coverage(brush, image, [size_px, size_px], |_| size_px as f32 * STROKE_RADIUS_FRACTION, curve, None);
     ColorImage::new([size_px, size_px], cover.into_iter().map(|coverage| Color32::from_gray((coverage * brush.opacity * 255.0 + 0.5) as u8)).collect())
 }
 
@@ -189,7 +197,20 @@ pub fn stroke_strip(
     curve: impl Fn(f32) -> (f32, f32),
     tint: impl Fn(usize) -> [u8; 3],
 ) -> ColorImage {
-    let cover = stamp_coverage(brush, image, size, radius, curve);
+    stroke_strip_with_length(brush, image, size, radius, curve, tint, None)
+}
+
+/// Draw a strip whose curve is already parameterized by arc length when a length is supplied.
+pub(crate) fn stroke_strip_with_length(
+    brush: &BrushSettings,
+    image: Option<&ImageRes>,
+    size: [usize; 2],
+    radius: impl Fn(f32) -> f32,
+    curve: impl Fn(f32) -> (f32, f32),
+    tint: impl Fn(usize) -> [u8; 3],
+    length: Option<f32>,
+) -> ColorImage {
+    let cover = stamp_coverage(brush, image, size, radius, curve, length);
     let pixels = cover
         .into_iter()
         .enumerate()
@@ -208,6 +229,7 @@ fn stamp_coverage(
     [width, height]: [usize; 2],
     radius: impl Fn(f32) -> f32,
     curve: impl Fn(f32) -> (f32, f32),
+    length: Option<f32>,
 ) -> Vec<f32> {
     // Cap work for a single preview
     const CURVE_SAMPLE_STEP: f32 = 0.002;
@@ -227,24 +249,56 @@ fn stamp_coverage(
     let step = |t: f32| (brush.spacing * 2.0 * radius(t)).max(MIN_STAMP_SPACING_PX);
     let (mut t, mut travelled, mut stamp_index) = (0.0f32, step(0.0), 0u32);
     let mut last = curve(0.0);
+    let mut distance = 0.0f64;
 
-    while t <= 1.0 && stamp_index < MAX_STAMPS {
-        let point = curve(t);
-        travelled += (point.0 - last.0).hypot(point.1 - last.1);
-        last = point;
-        t += CURVE_SAMPLE_STEP;
-        if travelled < step(t) {
-            continue;
-        }
+    // Keep the existing sampler for swatches and short gestures
+    let length = length.filter(|length| length.is_finite() && length * CURVE_SAMPLE_STEP > MIN_STAMP_SPACING_PX);
+    while stamp_index < MAX_STAMPS {
+        let (point, stamp_t) = if let Some(length) = length {
+            let length = f64::from(length);
+            if distance > length {
+                break;
+            }
 
-        travelled = 0.0;
+            let at = (distance / length) as f32;
+            // Spread the stamp budget across the whole gesture
+            distance += f64::from(step(at)).max(length / f64::from(MAX_STAMPS - 1));
+            (curve(at), at)
+        } else {
+            if t > 1.0 {
+                break;
+            }
+
+            let point = curve(t);
+            travelled += (point.0 - last.0).hypot(point.1 - last.1);
+            last = point;
+            t += CURVE_SAMPLE_STEP;
+            if travelled < step(t) {
+                continue;
+            }
+
+            travelled = 0.0;
+            (point, t)
+        };
+
         stamp_index += 1;
-        let stamp_radius = radius(t) * (1.0 - brush.jitter_size * jitter_sample(stamp_index, 1));
-        let tangent = if brush.follow_path { (curve(t).1 - point.1).atan2(curve(t).0 - point.0) } else { 0.0 };
+        let radius = radius(stamp_t);
+        let stamp_radius = radius * (1.0 - brush.jitter_size * jitter_sample(stamp_index, 1));
+        let tangent = if !brush.follow_path {
+            0.0
+        } else if let Some(length) = length {
+            let probe = MIN_STAMP_SPACING_PX / length;
+            let from = curve((stamp_t - probe).max(0.0));
+            let to = curve((stamp_t + probe).min(1.0));
+            (to.1 - from.1).atan2(to.0 - from.0)
+        } else {
+            let next = curve(stamp_t);
+            (next.1 - point.1).atan2(next.0 - point.0)
+        };
         let angle = brush.angle.to_radians() + tangent + brush.jitter_angle * std::f32::consts::TAU * jitter_sample(stamp_index, 2);
         let (center_x, center_y) = (
-            point.0 + brush.jitter_position * radius(t) * (jitter_sample(stamp_index, 3) * 2.0 - 1.0),
-            point.1 + brush.jitter_position * radius(t) * (jitter_sample(stamp_index, 4) * 2.0 - 1.0),
+            point.0 + brush.jitter_position * radius * (jitter_sample(stamp_index, 3) * 2.0 - 1.0),
+            point.1 + brush.jitter_position * radius * (jitter_sample(stamp_index, 4) * 2.0 - 1.0),
         );
         let flow = brush.flow * (1.0 - brush.jitter_flow * jitter_sample(stamp_index, 5));
         let (sin, cos) = angle.sin_cos();

@@ -33,7 +33,7 @@ use crate::material_preview_image::material_preview_image;
 use crate::orb_material::OrbMaterial;
 use crate::orb_shape::OrbShape;
 use crate::preview_device::PreviewDevice;
-use crate::preview_image::{aces, shade};
+use crate::preview_image::{DEFAULT_PREVIEW_LIGHT, aces, shade_with_light};
 use crate::shelf_preview::{ShelfPreview, filter_image, read_saved_brush, settings_hash};
 use crate::user_activity::UserActivity;
 
@@ -719,10 +719,15 @@ const SPHERE_EXPOSURE: f32 = 1.4;
 /// A small shaded sphere of `base` color with the material's `metallic` and `roughness` (0..1), drawn with a
 /// vertex-colored mesh
 pub fn paint_material_sphere(painter: &Painter, center: Pos2, radius: f32, base: [f32; 3], metallic: f32, roughness: f32) {
+    paint_material_sphere_with_light(painter, center, radius, base, metallic, roughness, DEFAULT_PREVIEW_LIGHT);
+}
+
+/// Draw the same sphere with the brush preview's adjustable studio light.
+pub(crate) fn paint_material_sphere_with_light(painter: &Painter, center: Pos2, radius: f32, base: [f32; 3], metallic: f32, roughness: f32, light: [f32; 3]) {
     let color = |dx: f32, dy: f32| {
         let distance_squared = (dx * dx + dy * dy).min(1.0);
         let normal = [dx, dy, (1.0 - distance_squared).sqrt()];
-        let srgb = shade(normal, base, metallic, roughness).map(|linear| (linear_to_srgb(aces(linear * SPHERE_EXPOSURE)) * 255.0) as u8);
+        let srgb = shade_with_light(normal, base, metallic, roughness, light).map(|linear| (linear_to_srgb(aces(linear * SPHERE_EXPOSURE)) * 255.0) as u8);
         Color32::from_rgb(srgb[0], srgb[1], srgb[2])
     };
 
