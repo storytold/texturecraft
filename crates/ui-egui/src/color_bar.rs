@@ -30,6 +30,8 @@ const PICKER_SIZE: SaveKey = SaveKey::new("texturecraft.color_picker_size");
 #[derive(Clone, Default)]
 struct BarSession {
     open: bool,
+    /// The colour this bar opened on, shown beside the picker's live colour while a Window picker is open
+    compare: Option<PickedColor>,
 }
 
 /// What the bar changed this pass
@@ -118,7 +120,13 @@ pub(crate) fn color_bar(
         let owner = bar.response.id;
         let session = cx.keep::<BarSession>();
         if bar.clicked {
-            session.open = !session.open;
+            if session.open {
+                session.open = false;
+                session.compare = None;
+            } else {
+                session.open = true;
+                session.compare = matches!(&kind, ColorPopoverKind::Window).then(|| PickedColor::rgb(shown));
+            }
         }
         let was_open = session.open;
         let mut swatch = None;
@@ -130,7 +138,13 @@ pub(crate) fn color_bar(
             // the press on the model is the pick's
             .dismiss(Dismiss::new().outside(if waiting { Outside::Keep } else { Outside::Ask }))
             .remember(PICKER_SIZE)
-            .picker(|picker| setup(picker).eyedropper(true).eyedropper_busy(busy))
+            .picker(|picker| {
+                let picker = setup(picker).eyedropper(true).eyedropper_busy(busy);
+                match session.compare {
+                    Some(compare) => picker.compare(compare),
+                    None => picker,
+                }
+            })
             .below(|ui| {
                 if let Some(edit) = swatch_row(ui, &swatches, linear, space) {
                     swatch = Some(edit);
@@ -148,6 +162,9 @@ pub(crate) fn color_bar(
         let cancel_pick = closed && waiting;
         if cancel_pick && out.closed == Some(CloseReason::Escape) {
             session.open = true;
+        }
+        if !session.open {
+            session.compare = None;
         }
         Some(BarPass {
             owner,
