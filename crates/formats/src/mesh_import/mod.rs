@@ -91,9 +91,29 @@ pub(crate) struct RawCamera {
     pub forward: Vec3,
     pub fov: f32,
     pub ortho_half_height: Option<f32>,
+    pub film_height_mm: f32,
+    pub frame_aspect: Option<f32>,
 }
 
 impl RawCamera {
+    /// Keep the default film gate when the source size cannot be stored in a project
+    fn set_film_height_mm(&mut self, height: f64) {
+        let height = height as f32;
+        if height.is_finite() && height > 0.0 {
+            self.film_height_mm = height;
+        }
+    }
+
+    fn from_projection(name: String, world: Mat4, projection: &craft_mesh::Projection) -> Self {
+        let (fov, ortho, aspect) = match *projection {
+            craft_mesh::Projection::Perspective { yfov, aspect, .. } => (yfov.to_degrees() as f32, None, aspect),
+            craft_mesh::Projection::Orthographic { xmag, ymag, .. } => (40.0, Some(ymag as f32), Some(xmag / ymag)),
+        };
+        let mut camera = Self::placed(name, world, Vec3::NEG_Z, fov, ortho);
+        camera.frame_aspect = aspect.map(|a| a as f32);
+        camera
+    }
+
     /// A camera at the origin of `m` (local to world) looking along local `forward` with +Y
     /// up; `ortho_half_height` is in local units.
     pub fn placed(name: String, m: Mat4, forward: Vec3, fov: f32, ortho_half_height: Option<f32>) -> RawCamera {
@@ -104,6 +124,8 @@ impl RawCamera {
             forward: m.transform_vector3(forward),
             fov,
             ortho_half_height: ortho_half_height.map(|h| h * scale),
+            film_height_mm: 24.0,
+            frame_aspect: None,
         }
     }
 }
@@ -644,7 +666,9 @@ fn orbit_cameras(raw: &[RawCamera], mesh: &Mesh) -> Vec<texturecraft_core::Camer
                 distance,
                 fov,
                 ortho: c.ortho_half_height.is_some(),
-                orientation: None,
+                film_height_mm: c.film_height_mm,
+                frame_aspect: c.frame_aspect.filter(|a| a.is_finite() && (0.01..=100.0).contains(a)),
+                ..Default::default()
             })
         })
         .collect()

@@ -4,11 +4,14 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
 use craft::theme::Srgba;
+use craft::theme::variant::Tone;
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::{Checkbox, Segmented, Swatch};
-use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::Politeness;
+use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec};
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
+use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::UnitKind;
 use craft::ui::sections::{JumpSection, JumpTabs, Section};
@@ -16,7 +19,7 @@ use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::ViewMode;
-use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
+use texturecraft_engine::camera_cmds::{self, DEFAULT_CAMERA};
 use texturecraft_engine::core::ToneMapping;
 use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
 
@@ -103,6 +106,19 @@ fn slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f6
     field.show(ui).value().map(|edited| *edited as f32)
 }
 
+/// Keep typed edits local until commit so a reset can discard an unfinished value.
+/// Pointer and keyboard steps on the track still apply immediately.
+fn lens_slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f64>, enabled: bool) -> Option<f32> {
+    SliderField::new(tr(label), Bind::given(f64::from(shown)), range)
+        .typed_decimals(2)
+        .field_decimals(FieldDecimals::Fixed(2))
+        .commit_typed(true)
+        .enabled(enabled)
+        .show(ui)
+        .value()
+        .map(|edited| *edited as f32)
+}
+
 /// A percent row over a fraction (0..1) shown as 0..100: the edited fraction
 fn percent(ui: &mut Ui, label: &'static str, fraction: f32, enabled: bool) -> Option<f32> {
     let mut value = f64::from(fraction) * 100.0;
@@ -185,27 +201,53 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
 
 /// The camera preset and its restore, the lens, the saved cameras and depth of field
 fn camera(app: &mut TextureCraftApp, ui: &mut Ui) {
+    Stack::new().fill_width().show(ui, |ui, _| camera_rows(app, ui));
+}
+
+fn camera_rows(app: &mut TextureCraftApp, ui: &mut Ui) {
     let display = app.session.doc.project.display.clone();
-    let current = texturecraft_engine::camera_cmds::current(&app.session);
+    let current = camera_cmds::selected(&app.session);
     let mut presets = vec![Entry::new(None, tr(DEFAULT_CAMERA).to_owned())];
     presets.extend(app.session.doc.project.cameras.iter().enumerate().map(|(index, camera)| Entry::new(Some(index), camera.name.clone())));
-    let (mut picked, mut restore) = (None, false);
-    let _ = Row::new().show(ui, |ui, _| {
-        picked = choice(ui, "Preset", current, &presets, true);
-        // Back to the preset's own view, after orbiting away from it
-        restore |= Button::new(tr("Restore")).tooltip(tr("Return to the preset's view")).show(ui).clicked();
-    });
-    if let Some(picked) = picked {
+    // A fitted select elides only the closed face. The list and accessible value keep the full camera name.
+    let preset = Select::new(tr("Preset"), Bind::given(current), &presets).sizing(Sizing::Content).show(ui);
+    if let Some(&picked) = preset.events.committed() {
         app.run("camera.select", picked.map_or_else(|| json!({}), |index| json!({"index": index})));
     }
-    if restore {
-        app.run("camera.select", current.map_or_else(|| json!({}), |index| json!({"index": index})));
+    if Button::new(tr("Restore")).tooltip(tr("Return to the preset's view")).show(ui).clicked() {
+        app.run("camera.restore", json!({}));
     }
-
-    if let Some(fov) = slider(ui, "Field of view (deg)", display.fov, 5.0..=120.0, 0, true, None) {
-        // A running camera glide takes the edited value too (`settle_camera_glide`), so it does not end on the old one
-        set(app, json!({"fov": fov}));
+    let selected = camera_cmds::selected(&app.session);
+    let locked = selected.is_some_and(|i| app.session.doc.project.cameras[i].locked);
+    let changed = app.camera_glide.is_none() && camera_cmds::changed(&app.session);
+    if selected.is_some() {
+        if let Some(on) = checkbox(ui, "Lock camera", locked, true, Some("Protect the saved view and its lens while still allowing navigation.")) {
+            app.run("camera.options", json!({"locked":on}));
+        }
+        if Button::new(tr("Update camera")).enabled(!locked && changed).show(ui).clicked() {
+            app.run("camera.update", json!({}));
+        }
     }
+    if changed {
+        Notice::new(Tone::Neutral, tr("View changed")).layout(NoticeLayout::Inline).announce(Politeness::Polite).show(ui);
+    }
+    let owner = selected.map(|i| std::sync::Arc::as_ptr(&app.session.doc.project.cameras[i].history_key));
+    ui.push_id(("camera_lens", app.session.project_id, owner), |ui| {
+        if let Some(fov) = lens_slider(ui, "Field of view (deg)", app.session.camera.fov, 5.0..=150.0, !locked) {
+            app.run("camera.options", json!({"fov": fov}));
+        }
+        let height = camera_cmds::film_height(&app.session);
+        let focal = camera_cmds::focal_length(app.session.camera.fov, height);
+        let range = f64::from(camera_cmds::focal_length(150.0, height))..=f64::from(camera_cmds::focal_length(5.0, height));
+        if let Some(value) = lens_slider(ui, "Focal length (mm)", focal, range, !locked) {
+            app.run("camera.options", json!({"focalLength": value}));
+        }
+        if let Some(camera) = selected.and_then(|i| app.session.doc.project.cameras.get(i)).filter(|c| c.aspect().is_some())
+            && let Some(value) = lens_slider(ui, "Outside frame opacity", camera.frame_opacity, 0.0..=1.0, true)
+        {
+            app.run("camera.options", json!({"frameOpacity": value}));
+        }
+    });
     if let Some(ortho) = checkbox(ui, "Orthographic", app.session.camera.ortho, true, None) {
         app.run("camera.set", json!({"ortho": ortho}));
     }
@@ -244,7 +286,7 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui) {
 
 /// The camera list: view, rename or delete saved and imported cameras, save the current view
 fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
-    let current = texturecraft_engine::camera_cmds::current(&app.session);
+    let current = camera_cmds::selected(&app.session);
     let names: Vec<String> = app.session.doc.project.cameras.iter().map(|camera| camera.name.clone()).collect();
     let (mut viewed, mut removed, mut renamed) = (None, None, Vec::new());
     for (index, name) in names.iter().enumerate() {
@@ -277,7 +319,7 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.run("camera.remove", json!({"index": index}));
     }
 
-    if Button::new(tr("Save view as camera")).icon(IconId::new("plus")).show(ui).clicked() {
+    if Button::new(tr("Save view as camera")).enabled(app.camera_glide.is_none()).icon(IconId::new("plus")).show(ui).clicked() {
         app.run("camera.add", json!({}));
     }
 }
@@ -354,7 +396,7 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
     use super::*;
 
@@ -380,6 +422,55 @@ mod tests {
         harness.run_steps(2);
         harness.key_press(key);
         harness.run_steps(3);
+    }
+
+    #[test]
+    fn camera_controls_fit_the_panel_with_a_long_preset_name() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut harness = display_harness();
+        let app = harness.state_mut();
+        app.run("camera.add", json!({"name": "Long preset ".repeat(20)})).unwrap();
+        app.run("camera.select", json!({"index": 0})).unwrap();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        for width in [240.0, 360.0] {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(width);
+                camera(app, ui);
+                assert!(ui.min_rect().width() <= width + 1.0, "panel width {width}, controls {:?}", ui.min_rect());
+            });
+            output.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn a_narrow_preset_picker_keeps_the_full_name_and_selects_the_camera() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut harness = display_harness();
+        let app = harness.state_mut();
+        let name = "Exterior camera facing the north entrance from the far side of the courtyard";
+        app.run("camera.add", json!({"name": name})).unwrap();
+        app.run("camera.select", json!({})).unwrap();
+        assert_eq!(camera_cmds::selected(&app.session), None);
+
+        const PANEL_WIDTH: f32 = 240.0;
+        let mut panel = Harness::builder().with_size(egui::vec2(800.0, 900.0)).with_context_setup(crate::framework::install_headless).build_ui_state(
+            |ui, app: &mut &mut TextureCraftApp| {
+                ui.set_max_width(PANEL_WIDTH);
+                camera(app, ui);
+            },
+            app,
+        );
+        panel.run_steps(4);
+        panel.get_by_role_and_label(egui::Role::ComboBox, "Preset").click();
+        panel.run_steps(4);
+        panel.get_by_role_and_label(egui::Role::ListBoxOption, name).click();
+        panel.run_steps(4);
+
+        let preset = panel.get_by_role_and_label(egui::Role::ComboBox, "Preset");
+        assert!(preset.rect().width() <= PANEL_WIDTH);
+        assert_eq!(preset.accesskit_node().value().as_deref(), Some(name));
+        assert_eq!(camera_cmds::selected(&panel.state().session), Some(0));
     }
 
     #[test]

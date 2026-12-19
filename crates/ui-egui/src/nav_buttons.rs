@@ -40,8 +40,7 @@ pub(crate) fn apply(app: &mut TextureCraftApp, view: NavView, button: NavButton,
     match (view, button, canvas) {
         (NavView::Scene, NavButton::Orbit, _) => crate::viewport::orbit(app, delta),
         (NavView::Scene, NavButton::Pan, _) => {
-            let height = app.viewport_rect.height();
-            app.session.camera.pan(delta.x / height, delta.y / height);
+            app.session.camera.pan_pixels(delta.into(), app.viewport_rect.size().into());
         }
         (NavView::Scene, NavButton::Zoom, _) => {
             // A pending glide would restore its own distance on the next frame

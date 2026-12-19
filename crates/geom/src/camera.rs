@@ -13,6 +13,9 @@ pub struct OrbitCamera {
     pub distance: f32,
     /// Vertical field of view, degrees.
     pub fov: f32,
+    /// Imported camera's film gate, fitted inside the viewport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_aspect: Option<f32>,
     /// Scene radius (sets the clip planes).
     pub scene_radius: f32,
     /// Orthographic projection instead of perspective.
@@ -36,6 +39,7 @@ impl Default for OrbitCamera {
             pitch: 0.12,
             distance: 5.0,
             fov: 40.0,
+            frame_aspect: None,
             scene_radius: 1.0,
             ortho: false,
             free: false,
@@ -105,16 +109,25 @@ impl OrbitCamera {
         Mat4::look_at_rh(self.eye(), self.target, self.up())
     }
 
+    /// Vertical overscan needed to fit a wide film gate inside a narrow viewport
+    pub fn gate_scale(&self, aspect: f32) -> f32 {
+        self.frame_aspect.filter(|a| a.is_finite() && (0.01..=100.0).contains(a)).map_or(1.0, |a| (a / aspect.max(1e-4)).max(1.0))
+    }
+
     pub fn proj(&self, aspect: f32) -> Mat4 {
         let r = self.scene_radius.max(1e-3);
         let near = (self.distance - r * 4.0).max(r * 0.01).max(1e-4);
         let far = self.distance + r * 50.0;
         let aspect = if aspect.is_finite() && aspect > 1e-4 { aspect } else { 1.0 };
+        // Fit the whole film gate even when the viewport is narrower than the shot
+        let scale = self.gate_scale(aspect);
+        let fov = self.fov.clamp(5.0, 150.0).to_radians();
         if self.ortho {
-            let h = self.distance * (self.fov.to_radians() * 0.5).tan();
+            let h = self.distance * (fov * 0.5).tan() * scale;
             Mat4::orthographic_rh(-h * aspect, h * aspect, -h, h, near.min(0.01), far)
         } else {
-            Mat4::perspective_rh(self.fov.clamp(5.0, 150.0).to_radians(), aspect, near, far)
+            let vertical = if scale > 1.0 { 2.0 * ((fov * 0.5).tan() * scale).atan() } else { fov };
+            Mat4::perspective_rh(vertical, aspect, near, far)
         }
     }
 
@@ -142,7 +155,14 @@ impl OrbitCamera {
         self.pitch = (self.pitch + dy).clamp(-89f32.to_radians(), 89f32.to_radians());
     }
 
-    /// Pan by a screen fraction (dx, dy in viewport heights).
+    /// Pan by a pixel delta, accounting for the visible area around the film gate.
+    pub fn pan_pixels(&mut self, delta: [f32; 2], size: [f32; 2]) {
+        let height = size[1].max(1.0);
+        let scale = self.gate_scale(size[0] / height) / height;
+        self.pan(delta[0] * scale, delta[1] * scale);
+    }
+
+    /// Pan by a screen fraction in film gate heights.
     pub fn pan(&mut self, dx: f32, dy: f32) {
         let f = self.forward();
         let right = f.cross(self.up()).try_normalize().unwrap_or(Vec3::X);
@@ -185,6 +205,17 @@ impl OrbitCamera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_camera_pans_by_the_dragged_screen_distance() {
+        for ortho in [false, true] {
+            let mut camera = OrbitCamera { frame_aspect: Some(2.0), ortho, ..Default::default() };
+            let point = camera.target;
+            camera.pan_pixels([100.0, 0.0], [400.0, 400.0]);
+            let screen = camera.project(point, 1.0).unwrap();
+            assert!((screen.x * 200.0 - 100.0).abs() < 0.01, "{screen:?}");
+        }
+    }
 
     #[test]
     fn center_ray_points_at_target_and_projection_inverts() {

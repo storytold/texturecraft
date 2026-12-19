@@ -335,7 +335,11 @@ impl<'a> Stage<'a> {
         let num = |k: &str, fallback: f32| self.nums(c, k).and_then(|v| v.first()).map(|v| *v as f32).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(fallback);
         let (focal, aperture) = (num("focalLength", 50.0), num("verticalAperture", 15.2908));
         let ortho = (self.token(c, "projection") == Some("orthographic")).then_some(aperture * 0.05);
-        self.cameras.push(RawCamera::placed(name, world, Vec3::NEG_Z, lens_fov(focal, aperture), ortho));
+        let mut camera = RawCamera::placed(name, world, Vec3::NEG_Z, lens_fov(focal, aperture), ortho);
+        // USD apertures are tenths of a scene unit, independent of the camera node scale
+        camera.set_film_height_mm(f64::from(aperture) * f64::from(self.global.x_axis.truncate().length()) * 100.0);
+        camera.frame_aspect = Some(num("horizontalAperture", 20.955) / aperture);
+        self.cameras.push(camera);
     }
 
     /// The prim's local transform from `xformOpOrder`, and whether it resets the parent's.

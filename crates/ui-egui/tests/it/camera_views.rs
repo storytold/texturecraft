@@ -5,7 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::zoom_axis::ZoomAxis;
@@ -324,6 +324,326 @@ fn snap_rotate_and_next_camera_are_bindable_and_a_bound_key_runs_them() {
     h.run_steps(30);
     let camera = h.state().session.camera;
     assert!((camera.yaw - FRAC_PI_2).abs() < 1e-3, "one step to the right: {}", camera.yaw);
+}
+
+fn preset_panel() -> Harness<'static, TextureCraftApp> {
+    open_preset_panel(harness())
+}
+
+fn open_preset_panel(mut h: Harness<'static, TextureCraftApp>) -> Harness<'static, TextureCraftApp> {
+    h.state_mut().ui.prefs.language = "en".into();
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.display");
+    h.state_mut().run("camera.set", json!({"fov": 20, "yaw": 40})).unwrap();
+    h.state_mut().run("camera.add", json!({"name": "A long camera name that should never push Restore outside the panel"})).unwrap();
+    h.state_mut().run("display.set", json!({"fov": 60})).unwrap();
+    h.state_mut().run("camera.select", json!({"index": 0})).unwrap();
+    h.run_steps(30);
+    h.get_by_role_and_label(egui::Role::Tab, "Camera settings").click();
+    h.run_steps(30);
+    h
+}
+
+#[test]
+fn restoring_the_same_preset_clears_the_previous_fov_draft() {
+    let mut h = preset_panel();
+    h.state_mut().run("camera.options", json!({"fov": 35})).unwrap();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::Role::SpinButton, "Field of view (deg)").focus();
+    h.run_steps(2);
+    assert!(h.get_by_role_and_label(egui::Role::SpinButton, "Field of view (deg)").is_focused());
+
+    let context = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &json!({"id": "camera.restore", "params": {}}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+
+    assert_eq!(h.state().session.camera.fov, 20.0);
+    assert_eq!(h.state().session.doc.project.cameras[0].edited_fov, None);
+
+    // Re-reading an unchanged lens must leave an unfinished draft alone
+    h.get_by_role_and_label(egui::Role::SpinButton, "Field of view (deg)").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("42".into()));
+    h.run_steps(3);
+    assert_eq!(h.state().session.camera.fov, 20.0);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().session.camera.fov, 42.0);
+}
+
+#[test]
+fn changing_presets_while_a_field_is_focused_does_not_edit_the_next_camera() {
+    for label in ["Field of view (deg)", "Outside frame opacity"] {
+        let mut h = preset_panel();
+        let app = h.state_mut();
+        app.run("camera.add", json!({"name": "Second"})).unwrap();
+        let cameras = &mut app.session.doc.project.cameras;
+        cameras[0].frame_aspect = Some(1.5);
+        cameras[1].frame_aspect = Some(1.5);
+        cameras[0].frame_opacity = 0.1;
+        cameras[1].frame_opacity = 0.7;
+        cameras[1].fov = 60.0;
+        app.session.camera.frame_aspect = cameras[0].frame_aspect;
+        h.run_steps(3);
+
+        h.get_by_role_and_label(egui::Role::SpinButton, label).focus();
+        h.run_steps(2);
+        assert!(h.get_by_role_and_label(egui::Role::SpinButton, label).is_focused(), "{label}");
+        let context = h.ctx.clone();
+        let request = json!({"id": "camera.select", "params": {"index": 1}});
+        let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        h.run_steps(3);
+        h.get_by_role_and_label(egui::Role::Button, "Restore").focus();
+        h.run_steps(3);
+
+        let session = &h.state().session;
+        assert_eq!(session.camera.fov, 60.0, "{label}");
+        assert_eq!(session.doc.project.cameras[1].edited_fov, None, "{label}");
+        assert_eq!(session.doc.project.cameras[1].frame_opacity, 0.7, "{label}");
+    }
+}
+
+#[test]
+fn a_guarded_update_waits_for_the_selected_camera_glide_to_end() {
+    let mut h = open_preset_panel(slow_glide_harness());
+    let saved = h.state().session.camera;
+    let app = h.state_mut();
+    app.run("camera.select", json!({})).unwrap();
+    app.run("camera.set", json!({"fov": 60, "yaw": 10})).unwrap();
+    let selected = app.run("camera.select", json!({"index": 0})).unwrap();
+    let params = json!({"expectedSelection": selected["selectionToken"]});
+    let request = json!({"id": "camera.update", "params": params});
+    h.run_steps(3);
+
+    assert_ne!(h.state().session.camera.yaw, saved.yaw);
+    assert!(h.get_by_role_and_label(egui::Role::Button, "Update camera").accesskit_node().is_disabled());
+    let context = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert!(h.state_mut().run("camera.update", params).is_none());
+    let preset = &h.state().session.doc.project.cameras[0];
+    assert_eq!(preset.yaw, saved.yaw);
+    assert_eq!(preset.fov, saved.fov);
+
+    h.run_steps(60);
+    assert_eq!(h.state().session.camera.fov, saved.fov);
+    h.state_mut().run("camera.options", json!({"fov": 42})).unwrap();
+    h.run_steps(3);
+    assert!(!h.get_by_role_and_label(egui::Role::Button, "Update camera").accesskit_node().is_disabled());
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(h.state().session.doc.project.cameras[0].fov, 42.0);
+}
+
+#[test]
+fn adding_a_camera_waits_for_the_selected_camera_glide_to_end() {
+    let mut h = open_preset_panel(slow_glide_harness());
+    let app = h.state_mut();
+    app.run("camera.select", json!({})).unwrap();
+    app.run("camera.set", json!({"fov": 60, "yaw": 10})).unwrap();
+    let destination = &mut app.session.doc.project.cameras[0];
+    destination.film_height_mm = 18.0;
+    destination.frame_opacity = 0.3;
+    destination.frame_aspect = Some(1.5);
+    app.run("camera.select", json!({"index": 0})).unwrap();
+    h.run_steps(3);
+
+    let context = h.ctx.clone();
+    let request = json!({"id": "camera.add", "params": {}});
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert!(h.state_mut().run("camera.add", json!({})).is_none());
+    assert!(h.get_by_label_contains("Save view as camera").accesskit_node().is_disabled());
+    assert_eq!(h.state().session.doc.project.cameras.len(), 1);
+
+    h.run_steps(60);
+    let save = h.get_by_label_contains("Save view as camera");
+    assert!(!save.accesskit_node().is_disabled());
+    save.scroll_to_me();
+    save.focus();
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let cameras = &h.state().session.doc.project.cameras;
+    assert_eq!(cameras.len(), 2);
+    assert_eq!(cameras[1].yaw, cameras[0].yaw);
+    assert_eq!(cameras[1].fov, cameras[0].fov);
+    assert_eq!(cameras[1].film_height_mm, cameras[0].film_height_mm);
+    assert_eq!(cameras[1].frame_aspect, cameras[0].frame_aspect);
+    assert_eq!(cameras[1].frame_opacity, cameras[0].frame_opacity);
+}
+
+#[test]
+fn removing_the_selected_camera_before_the_first_glide_step_drops_its_frame() {
+    for (command, params, retained) in
+        [("camera.remove", json!({"index": 1}), false), ("edit.undo", json!({}), false), ("camera.remove", json!({"index": 0}), true)]
+    {
+        let mut h = slow_glide_harness();
+        let context = h.ctx.clone();
+        let app = h.state_mut();
+        app.run("camera.add", json!({"name": "Other"})).unwrap();
+        app.run("camera.add", json!({"name": "Framed"})).unwrap();
+        let destination = app.session.camera;
+        app.session.doc.project.cameras[1].frame_aspect = Some(1.5);
+        app.run("camera.set", json!({"yaw": 40})).unwrap();
+        let start = app.session.camera;
+        app.run("camera.select", json!({"index": 1})).unwrap();
+        let request = json!({"id": command, "params": params});
+        let reply = texturecraft_ui_egui::control::handle(app, &context, "command.run", &request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        h.run_steps(60);
+
+        let session = &h.state().session;
+        if retained {
+            assert_eq!(session.camera.frame_aspect, Some(1.5));
+            assert_eq!(session.camera.yaw, destination.yaw);
+        } else {
+            assert_eq!(session.camera, start, "{request}");
+        }
+    }
+}
+
+#[test]
+fn history_redirects_a_glide_when_the_selected_camera_changes_pose() {
+    let mut h = slow_glide_harness();
+    let context = h.ctx.clone();
+    let app = h.state_mut();
+    app.run("camera.set", json!({"yaw": 20})).unwrap();
+    app.run("camera.add", json!({"name": "Shot"})).unwrap();
+    app.session.doc.project.cameras[0].frame_aspect = Some(1.5);
+    texturecraft_engine::execute(&mut app.session, "camera.select", &json!({"index": 0})).unwrap();
+    app.run("camera.set", json!({"yaw": 70})).unwrap();
+    app.run("camera.update", json!({})).unwrap();
+
+    for (command, yaw) in [("edit.undo", 20.0), ("edit.redo", 70.0)] {
+        let app = h.state_mut();
+        app.run("camera.set", json!({"yaw": -30})).unwrap();
+        let selected = app.run("camera.select", json!({"index": 0})).unwrap();
+        h.run_steps(4);
+        let app = h.state_mut();
+        let moving = app.session.camera;
+        if command == "edit.undo" {
+            app.run(command, json!({})).unwrap();
+        } else {
+            app.run("camera.orthographic", json!({})).unwrap();
+            let reply = texturecraft_ui_egui::control::handle(app, &context, "command.run", &json!({"id": command}));
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+
+        assert_eq!(app.session.camera.yaw, moving.yaw);
+        assert_eq!(app.run("camera.list", json!({})).unwrap()["selectionToken"], selected["selectionToken"]);
+        h.run_steps(60);
+        let camera = h.state().session.camera;
+        assert!((camera.yaw.to_degrees() - yaw).abs() < 0.001, "{command}: {camera:?}");
+        assert_eq!(camera.ortho, command == "edit.redo");
+    }
+
+    // The same preset stays selected during a move to a fixed view
+    let app = h.state_mut();
+    app.run("camera.view.front", json!({})).unwrap();
+    app.run("edit.undo", json!({})).unwrap();
+    h.run_steps(60);
+    assert!(h.state().session.camera.yaw.abs() < 0.001);
+}
+
+#[test]
+fn history_keeps_a_framed_preset_glide_before_its_first_step() {
+    let mut h = slow_glide_harness();
+    let context = h.ctx.clone();
+    let app = h.state_mut();
+    app.run("camera.set", json!({"yaw": 50})).unwrap();
+    app.run("camera.add", json!({"name": "Framed"})).unwrap();
+    app.session.doc.project.cameras[0].frame_aspect = Some(1.5);
+    app.run("layer.add.fill", json!({})).unwrap();
+
+    for command in ["edit.undo", "edit.redo"] {
+        let app = h.state_mut();
+        texturecraft_engine::execute(&mut app.session, "camera.select", &json!({})).unwrap();
+        app.run("camera.set", json!({"yaw": -20})).unwrap();
+        app.run("camera.bookmark1", json!({})).unwrap();
+        assert_eq!(app.session.camera.frame_aspect, None);
+        if command == "edit.undo" {
+            let reply = texturecraft_ui_egui::control::handle(app, &context, "command.run", &json!({"id": command}));
+            assert_eq!(reply["ok"], true, "{reply}");
+        } else {
+            app.run(command, json!({})).unwrap();
+        }
+
+        h.run_steps(60);
+        let camera = h.state().session.camera;
+        assert_eq!(camera.frame_aspect, Some(1.5));
+        assert!((camera.yaw.to_degrees() - 50.0).abs() < 0.001, "{command}: {camera:?}");
+    }
+}
+
+#[test]
+fn explicitly_keeping_the_live_lens_overrides_the_pending_glide_lens() {
+    for (command, control) in [("display.set", true), ("camera.options", false), ("camera.options", true)] {
+        let mut h = slow_glide_harness();
+        let app = h.state_mut();
+        app.run("camera.set", json!({"fov": 20, "yaw": 40})).unwrap();
+        app.run("camera.add", json!({"name": "Shot"})).unwrap();
+        app.run("camera.set", json!({"fov": 60, "yaw": 10})).unwrap();
+        app.run("camera.select", json!({"index": 0})).unwrap();
+        if control {
+            let context = h.ctx.clone();
+            let request = json!({"id": command, "params": {"fov": 60}});
+            let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &request);
+            assert_eq!(reply["ok"], true, "{reply}");
+        } else {
+            app.run("camera.options", json!({"fov": 60})).unwrap();
+        }
+        h.run_steps(60);
+        let camera = h.state().session.camera;
+        assert_eq!(camera.fov, 60.0);
+        assert!((camera.yaw.to_degrees() - 40.0).abs() < 0.001);
+
+        h.state_mut().run("camera.restore", json!({})).unwrap();
+        h.state_mut().run("camera.select", json!({})).unwrap();
+        h.run_steps(60);
+        h.state_mut().run("camera.select", json!({"index": 0})).unwrap();
+        h.state_mut().run("camera.options", json!({"locked": true, "frameOpacity": 0.25})).unwrap();
+        h.run_steps(60);
+        assert_eq!(h.state().session.camera.fov, 20.0);
+    }
+}
+
+#[test]
+fn preset_restore_returns_to_the_chosen_pose_after_an_orbit() {
+    let mut h = preset_panel();
+    let before = h.state().session.camera;
+    h.state_mut().run("camera.orbit", json!({"dx": 45})).unwrap();
+    h.run_steps(4);
+    assert_ne!(h.state().session.camera.yaw, before.yaw);
+    for label in ["View changed", "View changed · Restore camera"] {
+        assert_eq!(h.get_by_label(label).accesskit_node().live(), egui::accesskit::Live::Polite, "{label}");
+    }
+    h.get_by_role_and_label(egui::Role::Button, "Restore").click();
+    h.run_steps(30);
+    assert!((h.state().session.camera.yaw - before.yaw).abs() < 0.0001);
+    assert_eq!(h.state().session.camera.fov, 20.0);
+    h.state_mut().run("camera.orbit", json!({"dx": 35})).unwrap();
+    h.run_steps(4);
+    h.get_by_label("View changed · Restore camera").click();
+    h.run_steps(5);
+    assert!((h.state().session.camera.yaw - before.yaw).abs() < 0.0001);
+}
+
+#[test]
+fn preset_lens_matches_the_view_and_restore_stays_inside_the_panel() {
+    let h = preset_panel();
+    let restore = h.get_by_role_and_label(egui::Role::Button, "Restore").rect();
+    let label = h.get_by_role_and_label(egui::Role::Slider, "Field of view (deg)").rect();
+    assert!(restore.right() <= h.ctx.content_rect().right() && restore.left() >= label.left() - 1.0, "{restore:?} {label:?}");
+    let field = h.get_by_role_and_label(egui::Role::SpinButton, "Field of view (deg)");
+    assert_eq!(field.accesskit_node().value().unwrap().parse::<f32>().unwrap(), 20.0);
+    assert_eq!(h.state().session.doc.project.display.fov, 60.0);
+    assert!(h.query_by_role_and_label(egui::Role::SpinButton, "Focal length (mm)").is_some());
 }
 
 #[test]

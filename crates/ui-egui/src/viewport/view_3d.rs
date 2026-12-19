@@ -25,6 +25,45 @@ use crate::nav_view::NavView;
 use crate::shelf_drop::AssetZone;
 use crate::state::Mode;
 
+/// Centre the imported film gate and shade the two strips outside it
+fn camera_frame(app: &TextureCraftApp, ui: &Ui, rect: Rect) {
+    let Some(index) = texturecraft_engine::camera_cmds::selected(&app.session) else { return };
+    let camera = &app.session.doc.project.cameras[index];
+    let Some(aspect) = camera.aspect() else { return };
+    let frame = film_gate(rect, aspect);
+    let painter = ui.painter_at(rect);
+    let matte = egui::Color32::from_black_alpha((camera.frame_opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
+    if frame.width() < rect.width() {
+        painter.rect_filled(rect.with_max_x(frame.left()), 0.0, matte);
+        painter.rect_filled(rect.with_min_x(frame.right()), 0.0, matte);
+    } else {
+        painter.rect_filled(rect.with_max_y(frame.top()), 0.0, matte);
+        painter.rect_filled(rect.with_min_y(frame.bottom()), 0.0, matte);
+    }
+    painter.rect_stroke(frame, 0.0, ui.visuals().widgets.noninteractive.fg_stroke, egui::StrokeKind::Inside);
+}
+
+fn film_gate(rect: Rect, aspect: f32) -> Rect {
+    if rect.width() > rect.height() * aspect {
+        let margin = 0.5 * (rect.width() - rect.height() * aspect);
+        rect.shrink2(egui::vec2(margin, 0.0))
+    } else {
+        let margin = 0.5 * (rect.height() - rect.width() / aspect);
+        rect.shrink2(egui::vec2(0.0, margin))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn camera_film_gate_fits_both_orientations() {
+    let view = Rect::from_min_size(pos2(40.0, 20.0), egui::vec2(400.0, 300.0));
+    for (aspect, size) in [(2.0, egui::vec2(400.0, 200.0)), (0.5, egui::vec2(150.0, 300.0))] {
+        let frame = film_gate(view, aspect);
+        assert_eq!(frame.size(), size);
+        assert_eq!(frame.center(), view.center());
+    }
+}
+
 /// Shows the 3D pane in the room `ui` gives it.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSync) {
     let rect = ui.max_rect();
@@ -74,6 +113,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         context = hosted.context;
         super::path_overlay::show(app, ui, &PathView::view_3d(rect));
         crate::projection_gizmo::show(app, ui, pass.id, &held);
+        camera_frame(app, ui, rect);
         super::furniture::show(app, ui, NavView::Scene, None);
     });
     let output = shown.output;
