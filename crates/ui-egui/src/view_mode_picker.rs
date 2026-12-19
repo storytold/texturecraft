@@ -1,6 +1,7 @@
 //! The view-mode picker of a view's header and of Display Settings: the lit material, one channel, the mesh maps, or any image of the project ("Other...")
 
 use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Remember as _, Show as _, ShowContainer as _};
+use craft::ui::form::Field;
 use craft::ui::layout::Placed;
 use craft::ui::layout_components::Stack;
 use craft::ui::patterns::presets::PresetPicker;
@@ -196,8 +197,8 @@ fn member(app: &TextureCraftApp, ui: &mut Ui, cx: &mut BodyCx<'_>) -> Option<Vie
 
 /// The picker as the Display panel's row: a pick runs at once.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
-    let shown = Stack::new().show(ui, |ui, cx| member(app, ui, cx));
-    if let Some(choice) = shown.inner.flatten() {
+    let shown = Field::new(tr("View mode")).show(ui, |ui, _| Stack::new().show(ui, |ui, cx| member(app, ui, cx)));
+    if let Some(choice) = shown.inner.and_then(|stack| stack.inner.flatten()) {
         apply(app, choice);
     }
 }

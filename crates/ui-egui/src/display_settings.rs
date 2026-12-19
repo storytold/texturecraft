@@ -7,7 +7,7 @@ use craft::theme::Srgba;
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::{Checkbox, Segmented, Swatch};
 use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
-use craft::ui::form::{FieldDecimals, SliderField};
+use craft::ui::form::{Field, FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::UnitKind;
@@ -126,7 +126,11 @@ fn checkbox(ui: &mut Ui, label: &'static str, on: bool, enabled: bool, tip: Opti
 
 /// A choice row over `entries`: the picked value
 fn choice<T: craft::behavior::Value + 'static>(ui: &mut Ui, label: &'static str, current: T, entries: &[Entry<T>], enabled: bool) -> Option<T> {
-    Select::new(tr(label), Bind::given(current), entries).enabled(enabled).show(ui).events.committed().cloned()
+    let mut picked = None;
+    let _ = Field::new(tr(label)).show(ui, |ui, _| {
+        picked = Select::new(tr(label), Bind::given(current.clone()), entries).enabled(enabled).show(ui).events.committed().cloned();
+    });
+    picked
 }
 
 /// Environment and Shadows, greyed while a mesh map shows (it ignores lighting); true when Import HDR was picked
@@ -144,7 +148,9 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
 
             let _ = Checkbox::new(Bind::given(false)).label(tr("Override environment map color space")).enabled(false).tooltip(unavailable()).show(ui);
             let auto = [Entry::new(0_u8, tr("Auto").to_owned())];
-            let _ = Select::new(tr("Environment map color space"), Bind::given(0_u8), &auto).enabled(false).tooltip(unavailable()).show(ui);
+            let _ = Field::new(tr("Environment map color space")).show(ui, |ui, _| {
+                Select::new(tr("Environment map color space"), Bind::given(0_u8), &auto).enabled(false).tooltip(unavailable()).show(ui);
+            });
 
             if let Some(opacity) = percent(ui, "Environment Opacity", display.env_opacity, true) {
                 set(app, json!({"opacity": opacity}));
@@ -327,9 +333,10 @@ fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
     let resolutions = [Entry::new(0_u8, tr("Full").to_owned()), Entry::new(1_u8, tr("Half").to_owned()), Entry::new(2_u8, tr("Quarter").to_owned())];
     let tip = "Size of the textures the viewport shows: lower uses less GPU memory with large texture sets. Painting and export keep full resolution.";
-    let out = Segmented::new(tr("Texture resolution"), Bind::given(app.ui.prefs.viewport_texture), &resolutions).tooltip(tr(tip)).show(ui);
-    if let Some(picked) = out.events.committed() {
-        app.ui.prefs.viewport_texture = *picked;
+    let out = Field::new(tr("Texture resolution"))
+        .show(ui, |ui, _| Segmented::new(tr("Texture resolution"), Bind::given(app.ui.prefs.viewport_texture), &resolutions).tooltip(tr(tip)).show(ui));
+    if let Some(picked) = out.inner.and_then(|response| response.events.committed().copied()) {
+        app.ui.prefs.viewport_texture = picked;
     }
 }
 
@@ -340,7 +347,9 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
         if let Some(on) = checkbox(ui, "Show mesh wireframe", app.ui.mesh_wireframe, true, None) {
             app.ui.mesh_wireframe = on;
         }
-        let _ = Swatch::new(tr("Wireframe color"), WIREFRAME_COLOR_SHOWN).enabled(false).tooltip(unavailable()).show(ui);
+        let _ = Field::new(tr("Wireframe color")).show(ui, |ui, _| {
+            Swatch::new(tr("Wireframe color"), WIREFRAME_COLOR_SHOWN).enabled(false).tooltip(unavailable()).show(ui);
+        });
         if let Some(opacity) = slider(ui, "Wireframe opacity", app.ui.wireframe_opacity, 0.0..=100.0, 0, true, None) {
             app.ui.wireframe_opacity = opacity;
         }

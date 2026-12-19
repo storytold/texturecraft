@@ -2,6 +2,7 @@
 
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, MemoKey, MemoProps, Props as _, Show as _, ShowContainer as _};
+use craft::ui::form::Field;
 use craft::ui::patterns::presets::{PickerField, PresetFns, PresetPicker, PresetRow, PresetSource, ThumbInfo};
 use craft::ui::primitives::ContentPainterCx;
 use craft::ui::runtime::env::Env;
@@ -94,17 +95,19 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, display: &mut Display
     let takes = slot_takes(AssetZone::ImageSlot);
     let accepts = move |drag: &ShelfDrag| takes(drag) && matches!(&drag.asset, Asset::Texture(name) if loaded.contains(name));
     let slot = DropAction::<ShelfDrag>::new(accepts).show(ui, |ui, _| {
-        let out = PresetPicker::new(tr("Environment Map"), Bind::given(Some(held.clone())), &source, Bind::kept())
-            .field(PickerField::Name)
-            .search(true)
-            .placeholder(shown.clone())
-            .tooltip(shown.clone())
-            .tools(|ui| {
-                let import = Button::new(tr("Import HDR...")).tooltip(tr("Use an equirectangular .hdr or .exr image as the environment")).show(ui);
-                import_hdr |= import.clicked();
-            })
-            .show(ui);
-        picked = out.picked;
+        let _ = Field::new(tr("Environment Map")).show(ui, |ui, _| {
+            let out = PresetPicker::new(tr("Environment Map"), Bind::given(Some(held.clone())), &source, Bind::kept())
+                .field(PickerField::Name)
+                .search(true)
+                .placeholder(shown.clone())
+                .tooltip(shown.clone())
+                .tools(|ui| {
+                    let import = Button::new(tr("Import HDR...")).tooltip(tr("Use an equirectangular .hdr or .exr image as the environment")).show(ui);
+                    import_hdr |= import.clicked();
+                })
+                .show(ui);
+            picked = out.picked;
+        });
     });
 
     // An image dragged from the Assets panel becomes the environment
