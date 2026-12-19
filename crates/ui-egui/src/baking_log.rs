@@ -13,7 +13,7 @@ use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::Label;
 use craft::ui::sections::Panel;
 use craft::ui::style::Ink;
-use craft::ui::tabs::{Tab, TabKind, TabStrip};
+use craft::ui::tabs::{PanelTabLook, Tab, TabKind, TabStrip};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::bake::{BakeLog, BakeLogMap, BakeLogMatching, BakeMapState};
@@ -49,7 +49,7 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
         .collection_body()
         .strip(|ui, _| {
             Row::new().show(ui, |ui, _| {
-                let strip = TabStrip::new(tr("Baking Log Tabs").to_owned()).kind(TabKind::Panel).shown(tab.get()).show_items(
+                let strip = TabStrip::new(tr("Baking Log Tabs").to_owned()).kind(TabKind::Panel).panel_look(PanelTabLook::Block).shown(tab.get()).show_items(
                     ui,
                     &keyed(&BakingLogTab::ALL, |tab: &BakingLogTab| *tab),
                     &mut |key, _| {

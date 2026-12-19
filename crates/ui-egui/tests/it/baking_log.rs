@@ -52,6 +52,11 @@ fn bake_with_set_1_failing(harness: &mut Harness<'static, TextureCraftApp>, fail
 fn the_baking_process_tab_lists_each_set_and_map_with_how_it_went() {
     let mut harness = harness();
     assert!(harness.state().ui.dock.is_visible(Panel::BakingLog), "the bake layout shows the Baking Log");
+    assert_eq!(
+        harness.get_by_role_and_label(Role::Tab, "Baking Process").accesskit_node().is_selected(),
+        Some(true),
+        "the active Baking Log tab is marked and highlighted"
+    );
 
     bake_with_set_1_failing(&mut harness, &[BakedMap::Id]);
 
