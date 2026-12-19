@@ -15,8 +15,8 @@ const AXIS_PROBE: f32 = 0.05;
 const ON_THE_SHAFT: f32 = 40.0;
 const DRAG_DISTANCE: f32 = 60.0;
 
-/// Window wide enough that the top bar shows every paint control, Symmetry's included, with Properties at its least width
-const WINDOW_SIZE: egui::Vec2 = egui::vec2(1760.0, 960.0);
+/// Keep the Symmetry controls visible after the pressure button and the always-present Distance field.
+const WINDOW_SIZE: egui::Vec2 = egui::vec2(2200.0, 960.0);
 
 fn app_harness() -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(1024, 256).unwrap();
@@ -257,6 +257,14 @@ fn a_paint_stroke_can_cross_and_end_on_a_symmetry_handle() {
     hold_drag(&mut harness, from, center);
     release(&mut harness, center);
 
+    // A native GPU readback can outlive the release frame. An unreleased drag must still fail immediately
+    const MAX_READBACK_FRAMES: usize = 60;
+    for _ in 0..MAX_READBACK_FRAMES {
+        if harness.state().session.releasing_stroke().is_none() {
+            break;
+        }
+        harness.run_steps(1);
+    }
     assert!(!harness.state().session.stroke_active(), "releasing over the handle must finish painting");
     assert_eq!(harness.state().session.history_labels().len(), history + 1);
     assert_eq!(harness.state().session.tool.brush.symmetry.offset, [0.0; 3]);
@@ -373,4 +381,22 @@ fn escape_cancels_picking_the_symmetry_point() {
 
     assert!(!harness.state().picking_symmetry_plane);
     assert_eq!(harness.state().session.tool.brush.symmetry.offset, [0.0; 3]);
+}
+
+#[test]
+fn brush_controls_display_reset_leaves_symmetry_in_place() {
+    let mut harness = app_harness();
+    harness.get_by_label("Symmetry").click();
+    harness.run_steps(2);
+    let before = brush(&mut harness);
+    let display = &mut harness.state_mut().ui.symmetry;
+    display.show_cursor = !display.show_cursor;
+    display.show_axis = !display.show_axis;
+    display.color = [0.2, 0.4, 0.6];
+    settings_button(&harness).click();
+    harness.run_steps(2);
+    harness.get_by_label("Display: Reset to defaults").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().ui.symmetry, Default::default());
+    assert_eq!(brush(&mut harness), before);
 }

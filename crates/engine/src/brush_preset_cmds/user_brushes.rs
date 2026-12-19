@@ -70,7 +70,7 @@ impl UserBrushes {
             return Ok(None);
         };
 
-        let bytes = serde_json::to_vec_pretty(brush).map_err(|error| error.to_string())?;
+        let bytes = super::encode_brush(brush, brush.brush.pressure_curve).map_err(|error| error.to_string())?;
         std::fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
 
         if self.list.iter().any(|other| {

@@ -782,6 +782,7 @@ pub(crate) mod tests {
         let mut tool = texturecraft_engine::ToolState::default();
         tool.brush.size = 0.31;
         tool.brush.hardness = 0.9;
+        tool.brush.pressure_curve = texturecraft_engine::paint::PressureCurve::SoftEnds;
         tool.brush.symmetry.z = true;
         tool.smudge_strength = 0.8;
         tool.clone_from = texturecraft_engine::CloneFrom::Layer;
@@ -794,6 +795,7 @@ pub(crate) mod tests {
         let mut next = texturecraft_engine::ToolState::default();
         restarted.tool_settings.apply(&mut next);
         assert_eq!((next.brush.size, next.brush.hardness, next.smudge_strength), (0.31, 0.9, 0.8));
+        assert_eq!(next.brush.pressure_curve, tool.brush.pressure_curve);
         assert!(next.brush.symmetry.z && next.path.fill);
         assert_eq!(next.clone_from, texturecraft_engine::CloneFrom::Layer);
     }

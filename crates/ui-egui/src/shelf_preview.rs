@@ -178,11 +178,7 @@ pub(crate) fn read_saved_brush(path: &std::path::Path) -> Option<Arc<BrushSettin
         return None;
     }
 
-    serde_json::from_slice::<texturecraft_engine::brush_preset_cmds::UserBrush>(&bytes)
-        .map(|preset| preset.brush)
-        .or_else(|_| serde_json::from_slice::<BrushSettings>(&bytes))
-        .ok()
-        .map(|settings| Arc::new(settings.sanitized()))
+    texturecraft_engine::brush_preset_cmds::decode_brush(&bytes, "").ok().map(|preset| Arc::new(preset.brush.sanitized()))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -247,6 +243,20 @@ mod tests {
         let loaded = read_saved_brush(&path).unwrap();
         assert_eq!(loaded.size, brush.size);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn curved_brush_files_render_their_saved_settings() {
+        use texturecraft_engine::execute;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = texturecraft_engine::sample_session(128, 64).unwrap();
+        assert!(session.load_brush_presets(dir.path().to_owned()).is_empty());
+        execute(&mut session, "tool.brush", &serde_json::json!({"pressureCurve": "softStart", "flow": 40})).unwrap();
+        execute(&mut session, "brush.preset.store", &serde_json::json!({"name": "Curved"})).unwrap();
+        let brush = read_saved_brush(&dir.path().join("Curved.tcbrush")).unwrap();
+        assert_eq!(*brush, session.tool.brush);
     }
 
     #[test]

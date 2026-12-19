@@ -142,3 +142,34 @@ fn at_the_defaults_the_reset_icons_are_inert() {
         assert_eq!(harness.state().session.tool.brush, BrushSettings::default(), "the {title} reset is inert");
     }
 }
+
+#[test]
+fn size_reset_discards_a_numeric_draft_and_restores_the_pressure_curve() {
+    let brush = BrushSettings { size_pressure: true, pressure_curve: texturecraft_engine::paint::PressureCurve::SoftEnds, ..changed_brush() };
+    let defaults = BrushSettings::default();
+    let mut expected = brush.clone();
+    (expected.size, expected.min_size, expected.spacing, expected.pressure_curve) =
+        (defaults.size, defaults.min_size, defaults.spacing, defaults.pressure_curve);
+
+    for label in ["Size", "Minimum Size (%)", "Spacing"] {
+        let mut harness = app_with_brush(brush.clone());
+        harness.query_all_by_role_and_label(egui::Role::SpinButton, label).max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().click();
+        harness.run_steps(SETTLE_FRAMES);
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.event(egui::Event::Text("72".into()));
+        harness.run_steps(SETTLE_FRAMES);
+        // The accessible text of a number field includes its painted unit.
+        let draft = harness.query_all_by_role_and_label(egui::Role::SpinButton, label).find(|field| field.is_focused()).unwrap().value().unwrap();
+        assert_eq!(draft.trim_end_matches('%').trim(), "72", "{label}");
+        assert_eq!(harness.state().session.tool.brush, brush);
+
+        // A single frame delivers the reset click and the editor's loss of focus
+        let pos = reset_icon(&harness, "Size").rect().center();
+        harness.hover_at(pos);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(harness.state().session.tool.brush, expected, "{label}");
+    }
+}

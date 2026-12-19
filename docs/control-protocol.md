@@ -189,6 +189,26 @@ For a colour selection, `effect.set` accepts only linear `[r, g, b]` arrays in i
 `tool.clone.relative` keeps a source offset across strokes. `tool.clone.absolute` starts each
 stroke at the selected source. See the [platform shortcuts](keyboard-shortcuts.md).
 
+For a one-shot material sample, select `tool.colorPicker` or `tool.select {"tool":"colorPicker"}`.
+Keep the returned `pickerActivation` string. For example, if it is `"42"`, send `tool.click`
+with `{"x":200,"y":200,"expectedTool":"colorPicker","expectedPickerActivation":"42"}`.
+Retry with the original string. A miss leaves it active. A hit restores the previous tool.
+Every new selection issues a fresh string, including a second selection of the picker.
+Discard outstanding requests on disconnect or restart.
+
+While the material picker is active, `tool.stroke` and `tool.strokeUv` reject the request
+and leave the picker armed. Sample with the guarded `tool.click` above. A stroke sent
+after the picker closes uses the restored tool, so never retry a stroke to sample material.
+
+All forms of `tool.click` check the supplied guards before dispatch. Either guard makes a
+successful material pick return to the previous tool. Only `expectedPickerActivation` ties
+the request to a specific selection. Check that `command.list` advertises both guards for
+`tool.click` and the picker returned a string before relying on them. Older versions can
+ignore unknown fields.
+
+For compatibility, a `tool.click` with neither guard samples material and leaves the picker
+active for repeated picks. An unguarded click always uses the current tool, so it can still
+paint or fill if another action switched tools between requests.
 
 `tool.cloneSource {uv: [u, v]}` (or `{x, y}` for a point on the mesh, or `{clear: true}`) sets the
 Clone tool's source. The source belongs to the active texture set: selecting another texture set
@@ -208,6 +228,31 @@ through `tool.brush` too and come back with it: `angleFade` (`[from, to]` in deg
 `stampDepth` (0.05..4). `sizePressure` (default `true`) lets pen pressure shrink the size towards
 `minSize`. Setting `sizePressure` to `false` removes pen-pressure scaling. In 3D, `jitterSize`
 still varies stamp size independently.
+
+`tool.brush` accepts and returns `pressureCurve`. The default `linear` follows pen pressure,
+`softStart` squares it and `softEnds` uses smoothstep. Check the returned value before
+relying on a curve. Older builds use linear pressure and can drop a saved curve when
+rewriting settings. Before downgrading, close the app and copy both the desktop settings
+file `ui.json` and the data folder's `brushes/*.tcbrush` files to a separate location.
+Include loose presets you keep elsewhere. Restoring `ui.json` restores the active brush only.
+
+Newly written `.tcbrush` files with a nonlinear curve wrap the named or loose preset in
+`tcbrushV2`. Earlier readers skip these files. Linear presets retain the previous layout.
+An older build can still drop a curve by renaming a preset saved without that wrapper or
+by writing directly to an existing path. To recover, close the app, keep any newer edits
+separately, and restore the original preset files before restarting the current build.
+
+A named export keeps its preset name even if the filename changes. An older build can
+reuse that name while it skips the wrapped file. The library loads files in filename
+order, so restoring the backup alone can leave a different curve active under that name.
+The warning identifies the loaded and skipped files. Back up both outside `brushes`.
+In the current build, use `brush.preset.rename` to give the loaded preset a unique name,
+then restart to load both. Alternatively, close the app and move the conflicting file
+out of `brushes` before restoring the backup. Check `pressureCurve` in the reply from
+`brush.preset.apply` to verify which curve you recovered.
+
+`brush.preset.apply` restores a user preset's full settings, including the curve.
+`brush.preset.load` imports the stroke while retaining the current size and pressure response.
 
 `tool.brush {stampBlending}` controls coverage where stamps overlap within a stroke.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest
