@@ -1,12 +1,14 @@
 //! The Texture Set Settings panel: general properties, the set's channels and their mixing, and its mesh maps
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
-use craft::behavior::{EditEvent, IconId, Mixed, keyed};
+use craft::behavior::{ColumnKey, ColumnWidth, EditEvent, IconId, Mixed, keyed};
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{
-    Bind, Entry, FieldLayout, MemoProps, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, Trigger,
+    Bind, CollectionEvent, ColumnSpec, Entry, FieldLayout, MemoProps, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec,
+    Trigger,
 };
 use craft::ui::display::Text;
 use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
@@ -15,7 +17,9 @@ use craft::ui::list::{List, ListRow};
 use craft::ui::menu::Menu;
 use craft::ui::patterns::presets::PickerField;
 use craft::ui::pickers::Select;
-use craft::ui::primitives::{ContentPainterCx, FacePaint, PaintShape};
+use craft::ui::primitives::{ContentPainterCx, FacePaint, IconSpec, PaintShape};
+use craft::ui::runtime::env::Label;
+use craft::ui::runtime::focus::FocusRequest;
 use craft::ui::sections::{DropAction, Panel, Section};
 use craft::ui::style::{DataChannel, DataColor};
 use craft::ui::text::TextField;
@@ -26,6 +30,7 @@ use texturecraft_engine::core::{
 };
 
 use crate::TextureCraftApp;
+use crate::channel_name_edit::ChannelNameEdit;
 use crate::edit_merge::merged;
 use crate::i18n::{baked_map_label, tr, trf};
 use crate::picker_group::PickerGroup;
@@ -36,8 +41,18 @@ use crate::shader_settings::INSTANCE_NAME;
 use crate::shelf::{Asset, ShelfDrag};
 use crate::shelf_drop::{AssetZone, slot_takes};
 
+/// The name column of the channel list, which an inline user-channel rename edits in place
+const CHANNEL_NAME: ColumnKey = ColumnKey::new("name");
+
 /// Height to normal strength's slider range
 const HEIGHT_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=10.0;
+
+/// A pick in a user channel row's context menu
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChannelMenu {
+    Rename,
+    ResetName,
+}
 
 /// What a pass of the panel asks of the app, run once after the panel has shown: a body may run twice in a pass
 enum Edit {
@@ -49,6 +64,18 @@ enum Edit {
     Channels,
     /// A menu command by id
     Invoke(&'static str),
+    /// Start renaming a user channel inline
+    StartChannelRename(Channel, String),
+    /// Keep the in-progress draft of a user channel rename in sync with typing
+    UpdateChannelDraft(Channel, String),
+    /// Commit a user channel rename; a refused rename keeps the draft open and focused
+    CommitChannelRename { channel: Channel, draft: String, return_focus: bool },
+    /// Drop an in-progress user channel rename and return focus to its row
+    CancelChannelRename(Channel),
+    /// Restore a user channel's default label
+    ResetChannelName(Channel),
+    /// Remove a channel from the set (supersedes a rename committed by focus loss in the same pass)
+    RemoveChannel(Channel),
 }
 
 /// What a mesh map slot's picker lists: the Import tile, an image of the project, or the baked map itself, which no
@@ -64,22 +91,35 @@ enum MapSource {
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let ts = app.session.ts();
     let Some(set) = app.session.doc.project.texture_sets.get(ts).cloned() else { return };
-    let tile = app.ui.texture_sets.tile_of((app.session.project_id, app.session.mesh_id), ts, &set);
+    let owner = (app.session.project_id, app.session.mesh_id);
+    let tile = app.ui.texture_sets.tile_of(owner, ts, &set);
     let sizes: Vec<Entry<u32>> = resolutions().into_iter().map(|size| Entry::new(size, size.to_string())).collect();
     let ctx = ui.ctx().clone();
+    let mut name_edit = ChannelNameEdit::load(&ctx, owner, ts).filter(|active| set.has_channel(active.channel));
     let edits = {
         let app: &TextureCraftApp = app;
+        let active_edit = name_edit.as_ref();
         Panel::new(tr("Texture Set Settings"))
             .id_salt(("texture_set_settings", ts))
             .show(ui, |ui, _| {
                 let mut edits = Section::new(tr("General Properties")).show(ui, |ui, _| general(ui, ts, &set, tile, &sizes)).inner.unwrap_or_default();
-                edits.extend(Section::new(tr("Channels")).show(ui, |ui, _| channels(ui, app, ts, &set)).inner.unwrap_or_default());
+                edits.extend(Section::new(tr("Channels")).show(ui, |ui, _| channels(ui, app, owner, ts, &set, active_edit)).inner.unwrap_or_default());
                 edits.extend(Section::new(tr("Mesh Maps")).show(ui, |ui, _| mesh_maps(ui, app, ts, &set)).inner.unwrap_or_default());
                 edits
             })
             .inner
             .unwrap_or_default()
     };
+    if let Some(active) = &mut name_edit {
+        active.needs_focus = false;
+    }
+    let removed: Vec<Channel> = edits
+        .iter()
+        .filter_map(|edit| match edit {
+            Edit::RemoveChannel(channel) => Some(*channel),
+            _ => None,
+        })
+        .collect();
     for edit in edits {
         match edit {
             Edit::Run(command, params) => {
@@ -88,8 +128,60 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             Edit::Resize(width, height) => app.start_resize_to(ts, width, height),
             Edit::Channels => crate::channel_manager::open(app, &ctx, ts),
             Edit::Invoke(command) => crate::menus::invoke(app, &ctx, command),
+            Edit::StartChannelRename(channel, text) => {
+                name_edit = Some(ChannelNameEdit::start(owner, ts, channel, text));
+                ctx.request_repaint();
+            }
+            Edit::UpdateChannelDraft(channel, text) => {
+                if let Some(active) = &mut name_edit
+                    && active.channel == channel
+                {
+                    active.text = text;
+                }
+            }
+            Edit::CommitChannelRename { channel, draft, return_focus } => {
+                if removed.contains(&channel) {
+                    continue;
+                }
+                name_edit = None;
+                let trimmed = draft.trim();
+                if trimmed.is_empty() {
+                    if set.custom_channel_name(channel).is_some() {
+                        app.run("textureSet.renameChannel", json!({"ts": ts, "channel": channel.id(), "reset": true}));
+                    }
+                    if return_focus {
+                        ctx.data_mut(|data| data.insert_temp(focus_return_id(owner, ts), Some(channel)));
+                    }
+                } else if trimmed != set.channel_name(channel) {
+                    if app.run("textureSet.renameChannel", json!({"ts": ts, "channel": channel.id(), "name": trimmed})).is_some() {
+                        if return_focus {
+                            ctx.data_mut(|data| data.insert_temp(focus_return_id(owner, ts), Some(channel)));
+                        }
+                    } else {
+                        // Keep the rejected draft open and focused so the user can edit and retry
+                        name_edit = Some(ChannelNameEdit::start(owner, ts, channel, draft));
+                        ctx.request_repaint();
+                    }
+                } else if return_focus {
+                    ctx.data_mut(|data| data.insert_temp(focus_return_id(owner, ts), Some(channel)));
+                }
+            }
+            Edit::CancelChannelRename(channel) => {
+                name_edit = None;
+                ctx.data_mut(|data| data.insert_temp(focus_return_id(owner, ts), Some(channel)));
+            }
+            Edit::ResetChannelName(channel) => {
+                app.run("textureSet.renameChannel", json!({"ts": ts, "channel": channel.id(), "reset": true}));
+            }
+            Edit::RemoveChannel(channel) => {
+                if name_edit.as_ref().is_some_and(|active| active.channel == channel) {
+                    name_edit = None;
+                }
+                app.run("textureSet.channel.remove", json!({"ts": ts, "channel": channel.id()}));
+            }
         }
     }
+    ChannelNameEdit::save(&ctx, name_edit);
 }
 
 /// Name, description, size (of the UV tile picked in the list, else of the set), UV tiles and shader
@@ -132,6 +224,20 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
     edits
 }
 
+/// Display name of `channel` in `set`: the user's custom name (untranslated) or the translated built-in label
+pub(crate) fn channel_display_name(set: &TextureSet, channel: Channel) -> &str {
+    channel_display_name_in(&set.channel_names, channel)
+}
+
+/// Display name of `channel` given a map of custom names: the user's custom name (untranslated) or the translated built-in label
+pub(crate) fn channel_display_name_in(custom: &BTreeMap<Channel, String>, channel: Channel) -> &str {
+    custom.get(&channel).map(String::as_str).unwrap_or_else(|| tr(channel.label()))
+}
+
+fn focus_return_id(owner: (u64, u64), ts: usize) -> egui::Id {
+    egui::Id::unique(("tss_channel_focus_return", owner, ts))
+}
+
 /// The set's width and height with Lock Size between them: while locked a width pick sets the height too, and the
 /// height list takes no picks
 fn size_pair(ui: &mut Ui, ts: usize, set: &TextureSet, sizes: &[Entry<u32>]) -> Option<Edit> {
@@ -170,12 +276,12 @@ fn size_pair(ui: &mut Ui, ts: usize, set: &TextureSet, sizes: &[Entry<u32>]) -> 
 }
 
 /// Add or remove channels, a row per channel (name, format and its menu, remove), then how they mix
-fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> Vec<Edit> {
+fn channels(ui: &mut Ui, app: &TextureCraftApp, owner: (u64, u64), ts: usize, set: &TextureSet, name_edit: Option<&ChannelNameEdit>) -> Vec<Edit> {
     let mut edits = Vec::new();
     if Button::new(tr("Add or remove channels")).icon(IconId::new("list_plus")).show(ui).clicks > 0 {
         edits.push(Edit::Channels);
     }
-    edits.extend(channel_list(ui, ts, set));
+    edits.extend(channel_list(ui, owner, ts, set, name_edit));
 
     let mixing = NormalMixing::ALL.map(|mixing| Entry::new(mixing, tr(if mixing == NormalMixing::Combine { "Combine" } else { "Replace" })));
     if let Some(picked) = select_row(ui, tr("Normal mixing"), set.normal_mixing, &mixing) {
@@ -240,23 +346,66 @@ fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> 
     edits
 }
 
-/// The set's channels, a non-selectable row each (name, format, the gear whose menu lists the formats, and remove, which
-/// Base color lacks); returns the format picks and removals as edits
-fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
-    let rows: Vec<(usize, Channel, ChannelFormat)> = set.formats().into_iter().enumerate().map(|(at, (channel, format))| (at, channel, format)).collect();
+/// The set's channels, a row each (name, editable inline for user channels, format, the gear whose menu lists the
+/// formats, and remove, which Base color lacks); returns format picks, renames and removals as edits
+fn channel_list(ui: &mut Ui, owner: (u64, u64), ts: usize, set: &TextureSet, name_edit: Option<&ChannelNameEdit>) -> Vec<Edit> {
+    let rows: Vec<(Channel, ChannelFormat)> = set.formats();
     let gears: RefCell<Vec<(Channel, ChannelFormat, egui::Response)>> = RefCell::new(Vec::new());
-    let removed: RefCell<Vec<Channel>> = RefCell::new(Vec::new());
-    let source = keyed(&rows[..], |row: &(usize, Channel, ChannelFormat)| row.0);
-    // The row's trailing closures outlive this item call: each owns its copies and a borrow of the collectors
-    let (gear_sink, removal_sink) = (&gears, &removed);
+    let row_edits: RefCell<Vec<Edit>> = RefCell::new(Vec::new());
+    let focused_user: RefCell<Option<Channel>> = RefCell::new(None);
+    let source = keyed(&rows[..], |row: &(Channel, ChannelFormat)| row.0);
+    let return_focus = ui.data_mut(|data| data.remove_temp::<Option<Channel>>(focus_return_id(owner, ts))).flatten();
+    // The row's closures outlive this item call: each owns its copies and a borrow of the collectors
+    let (gear_sink, edit_sink, focus_sink) = (&gears, &row_edits, &focused_user);
     // Every channel row shows in the panel's own scroll
-    List::new(tr("Channel formats")).select(SelectMode::None).natural_height(true).show_items(ui, &source, &mut |key: &usize, _| {
-        let (_, channel, format) = rows[*key];
-        let name = tr(channel.label());
+    let mut list = List::<Channel>::new(tr("Channel formats"))
+        .id_salt(("tss_channels", owner, ts))
+        .select(SelectMode::Single)
+        .allow_empty(true)
+        .header(false)
+        .columns(vec![ColumnSpec::new(CHANNEL_NAME, Label::Empty, ColumnWidth::fill(1.0))])
+        .selection(Bind::kept())
+        .natural_height(true);
+    if return_focus.is_some() {
+        list = list.request_focus(FocusRequest::Take);
+    }
+    let out = list.show_items(ui, &source, &mut |key: &Channel, icx| {
+        let Some(&(channel, format)) = rows.get(icx.at).filter(|(candidate, _)| candidate == key) else {
+            return ListRow::spacer();
+        };
+        let name = channel_display_name(set, channel);
+        let editing = name_edit.filter(|active| active.channel == channel);
+        if channel.is_user() && icx.row.lead {
+            *focus_sink.borrow_mut() = Some(channel);
+        }
         let gear = IconButton::new(IconId::new("settings")).label(trf("{channel} format", &[("channel", &name)]));
-        let mut row = ListRow::new(name).strong(true).layer(true).detail(format.label()).trailing_field(gear, move |out| {
+        let mut row = ListRow::new(name.to_owned()).strong(true).layer(true).cells(icx.cells()).state(icx.row.clone()).trailing_field(gear, move |out| {
             gear_sink.borrow_mut().push((channel, format, out.response.clone()));
         });
+        if editing.is_none() {
+            row = row.detail(format.label());
+        }
+        if let Some(active) = editing {
+            let mut field = TextField::new(trf("Rename {channel}", &[("channel", &channel.label())]), Bind::given(active.text.clone()));
+            if active.needs_focus {
+                field = field.request_focus(FocusRequest::Take);
+            }
+            let current_draft = active.text.clone();
+            row = row.cell_field(CHANNEL_NAME, field, move |shown| {
+                let latest = shown.events.committed().or_else(|| shown.events.value()).cloned().unwrap_or_else(|| current_draft.clone());
+                if shown.escaped {
+                    edit_sink.borrow_mut().push(Edit::CancelChannelRename(channel));
+                } else if shown.submitted {
+                    edit_sink.borrow_mut().push(Edit::CommitChannelRename { channel, draft: latest, return_focus: true });
+                } else if shown.text_lost_focus {
+                    edit_sink.borrow_mut().push(Edit::CommitChannelRename { channel, draft: latest, return_focus: false });
+                } else if let Some(typed) = shown.events.value()
+                    && *typed != current_draft
+                {
+                    edit_sink.borrow_mut().push(Edit::UpdateChannelDraft(channel, typed.clone()));
+                }
+            });
+        }
         let remove = IconButton::new(IconId::new("close")).label(trf("Remove {channel}", &[("channel", &name)]));
         if channel == Channel::BaseColor {
             // Base color cannot be removed: its row keeps the remove button's room, so its format lines up with the others'
@@ -264,16 +413,46 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
         } else {
             row = row.trailing_field(remove, move |out| {
                 if out.clicks > 0 {
-                    removal_sink.borrow_mut().push(channel);
+                    edit_sink.borrow_mut().push(Edit::RemoveChannel(channel));
                 }
             });
         }
         row
     });
 
-    let mut edits = Vec::new();
+    let mut edits = row_edits.into_inner();
+    if name_edit.is_none()
+        && let Some(channel) = focused_user.into_inner()
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F2))
+    {
+        edits.push(Edit::StartChannelRename(channel, set.channel_name(channel).to_owned()));
+    }
+    let mut menu_target = out.menu.as_ref().map(|request| request.key).filter(|channel| channel.is_user());
+    for event in &out.events {
+        match event {
+            CollectionEvent::Activate(channel) if channel.is_user() && name_edit.is_none() => {
+                edits.push(Edit::StartChannelRename(*channel, set.channel_name(*channel).to_owned()));
+            }
+            CollectionEvent::ContextMenu(request) if request.key.is_user() => {
+                menu_target = Some(request.key);
+            }
+            _ => {}
+        }
+    }
+    if let Some(channel) = menu_target {
+        let renamed = set.custom_channel_name(channel).is_some();
+        let entries = [
+            Entry::new(ChannelMenu::Rename, tr("Rename")).icon(IconSpec::svg(IconId::new("pencil"))),
+            Entry::new(ChannelMenu::ResetName, tr("Reset Name")).icon(IconSpec::svg(IconId::new("undo"))).enabled(renamed),
+        ];
+        match Menu::context(tr("Channel"), &out.response).pick(ui, &entries).picked {
+            Some(ChannelMenu::Rename) => edits.push(Edit::StartChannelRename(channel, set.channel_name(channel).to_owned())),
+            Some(ChannelMenu::ResetName) => edits.push(Edit::ResetChannelName(channel)),
+            None => {}
+        }
+    }
     for (channel, format, gear) in gears.into_inner() {
-        let name = tr(channel.label());
+        let name = channel_display_name(set, channel);
         let entries: Vec<Entry<ChannelFormat>> =
             ChannelFormat::ALL.into_iter().map(|option| Entry::new(option, option.label()).checked(option == format)).collect();
         let picked = Menu::new(trf("{channel} formats", &[("channel", &name)]))
@@ -285,9 +464,6 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
         if let Some(picked) = picked {
             edits.push(Edit::Run("textureSet.channel.format", json!({"ts": ts, "channel": channel.id(), "format": picked.label()})));
         }
-    }
-    for channel in removed.into_inner() {
-        edits.push(Edit::Run("textureSet.channel.remove", json!({"ts": ts, "channel": channel.id()})));
     }
     edits
 }
@@ -487,5 +663,56 @@ mod tests {
 
         assert!(marked("Base weight"), "a channel the shader ignores is marked");
         assert!(!marked("User0"), "a user channel is not");
+    }
+    #[test]
+    fn a_refused_user_channel_rename_keeps_the_draft_until_valid() {
+        let mut harness = harness("material_ball");
+        harness.state_mut().run("textureSet.channel.add", json!({"ts": 0, "channel": "user0"}));
+        harness.run_steps(3);
+
+        // Open the inline editor for User0 and push it one character past the engine's 128-character limit
+        click(&mut harness, egui::Role::ListItem, "User0");
+        harness.key_press(egui::Key::F2);
+        harness.run_steps(3);
+        harness.event(egui::Event::Text("a".repeat(124)));
+        harness.run_steps(1);
+        let too_long = harness.get_by_role_and_label(egui::Role::TextInput, "Rename User0").accesskit_node().value().unwrap();
+        assert_eq!(too_long.chars().count(), 129);
+
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+
+        assert!(harness.state().session.doc.project.texture_sets[0].custom_channel_name(Channel::User0).is_none());
+        assert!(harness.state().notices.shown().iter().any(|toast| toast.error), "the engine error is shown");
+        let field = harness.get_by_role_and_label(egui::Role::TextInput, "Rename User0");
+        assert_eq!(field.accesskit_node().value().as_deref(), Some(too_long.as_str()), "the rejected draft stays in the open editor");
+
+        // Clicking away while the name is still too long also keeps the draft open and focused
+        click(&mut harness, egui::Role::TextInput, "Description");
+        let field = harness.get_by_role_and_label(egui::Role::TextInput, "Rename User0");
+        assert_eq!(field.accesskit_node().value().as_deref(), Some(too_long.as_str()), "click-away keeps the rejected draft");
+
+        // The editor regained focus, so shortening by one character and pressing Enter commits the rename
+        harness.key_press(egui::Key::Backspace);
+        harness.run_steps(1);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+
+        assert!(harness.query_by_role_and_label(egui::Role::TextInput, "Rename User0").is_none(), "a valid rename closes the editor");
+        let expected = &too_long[..too_long.len() - 1];
+        assert_eq!(harness.state().session.doc.project.texture_sets[0].custom_channel_name(Channel::User0), Some(expected));
+
+        // Escape still drops a draft without changing the saved name
+        harness.key_press(egui::Key::F2);
+        harness.run_steps(3);
+        harness.event(egui::Event::Text("z".into()));
+        harness.run_steps(1);
+        let draft = harness.get_by_role_and_label(egui::Role::TextInput, "Rename User0").accesskit_node().value().unwrap();
+        assert!(draft.ends_with('z'), "F2 reopened the editor after the valid rename and took the typing: {draft:?}");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+
+        assert!(harness.query_by_role_and_label(egui::Role::TextInput, "Rename User0").is_none(), "Escape closes the editor");
+        assert_eq!(harness.state().session.doc.project.texture_sets[0].custom_channel_name(Channel::User0), Some(expected));
     }
 }

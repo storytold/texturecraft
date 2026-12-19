@@ -1,5 +1,7 @@
 //! The dialog that adds and removes a texture set's channels: every channel by group, ticked when the set has it
 
+use std::collections::BTreeMap;
+
 use craft::behavior::IconId;
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
@@ -32,6 +34,7 @@ const ALL_SETS: &str = "allSets";
 pub(crate) struct ChannelsDialog {
     ts: usize,
     ticked: Vec<bool>,
+    channel_names: BTreeMap<Channel, String>,
     all_sets: bool,
     mesh_id: u64,
 }
@@ -63,7 +66,7 @@ impl ChannelPick {
 impl ChannelsDialog {
     fn new(set: &TextureSet, ts: usize, mesh_id: u64) -> Self {
         let ticked = Channel::ALL.iter().map(|c| set.has_channel(*c)).collect();
-        ChannelsDialog { ts, ticked, all_sets: false, mesh_id }
+        ChannelsDialog { ts, ticked, channel_names: set.channel_names.clone(), all_sets: false, mesh_id }
     }
 
     /// The answer Apply gives with the ticks as they stand
@@ -81,12 +84,13 @@ impl StackDialog for ChannelsDialog {
 
     fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<ChannelPick>> {
         let all_sets = &mut self.all_sets;
+        let channel_names = &self.channel_names;
         let shown = FormDialog::new(tr("Add or remove channels"), Bind::bound(&mut self.ticked))
             .ok_label(tr("Apply"))
             .closable(true)
             .footer_extra(move |ui| footer(ui, all_sets))
             .show(ui, |ui, _, ticked| {
-                columns(ui, ticked);
+                columns(ui, ticked, channel_names);
                 true
             });
         match (shown.accepted, shown.closed) {
@@ -142,6 +146,11 @@ pub(crate) fn poll(app: &mut TextureCraftApp, ctx: &egui::Context) {
         app.framework_dialogs.get::<ChannelsDialog>().is_some_and(|dialog| dialog.mesh_id != app.session.mesh_id || dialog.ts >= app.session.set_count());
     if stale {
         app.framework_dialogs.cancel::<ChannelsDialog>(ctx);
+    } else if let Some(dialog) = app.framework_dialogs.get_mut::<ChannelsDialog>()
+        && let Some(set) = app.session.doc.project.texture_sets.get(dialog.ts)
+        && dialog.channel_names != set.channel_names
+    {
+        dialog.channel_names = set.channel_names.clone();
     }
     let Some(DialogResult::Ok(pick)) = app.framework_dialogs.take::<ChannelsDialog>() else { return };
     let Some(set) = app.session.doc.project.texture_sets.get(pick.ts) else { return };
@@ -154,7 +163,7 @@ pub(crate) fn poll(app: &mut TextureCraftApp, ctx: &egui::Context) {
 }
 
 /// The groups side by side, a check per channel
-fn columns(ui: &mut Ui, ticked: &mut [bool]) {
+fn columns(ui: &mut Ui, ticked: &mut [bool], channel_names: &BTreeMap<Channel, String>) {
     Row::new().show(ui, |ui, _| {
         for groups in COLUMNS {
             Stack::new().show(ui, |ui, _| {
@@ -163,7 +172,7 @@ fn columns(ui: &mut Ui, ticked: &mut [bool]) {
                         let channels = group.channels();
                         if *group != ChannelGroup::User {
                             for channel in channels {
-                                check(ui, ticked, *channel);
+                                check(ui, ticked, channel_names, *channel);
                             }
                             return;
                         }
@@ -174,7 +183,7 @@ fn columns(ui: &mut Ui, ticked: &mut [bool]) {
                             for half in [first, rest] {
                                 Stack::new().show(ui, |ui, _| {
                                     for channel in half {
-                                        check(ui, ticked, *channel);
+                                        check(ui, ticked, channel_names, *channel);
                                     }
                                 });
                             }
@@ -187,13 +196,14 @@ fn columns(ui: &mut Ui, ticked: &mut [bool]) {
 }
 
 /// A channel's check, and the "Not used by the shader" mark after it on a material channel the shader ignores
-fn check(ui: &mut Ui, ticked: &mut [bool], channel: Channel) {
+fn check(ui: &mut Ui, ticked: &mut [bool], channel_names: &BTreeMap<Channel, String>, channel: Channel) {
     let Some(on) = ticked.get(channel.index()).copied() else { return };
     let unread = unread(channel);
+    let label = crate::texture_set_settings::channel_display_name_in(channel_names, channel).to_owned();
     let toggled = Row::new()
         .id_salt(("channel", channel.id()))
         .show(ui, |ui, _| {
-            let mut checkbox = Checkbox::new(Bind::given(on)).label(tr(channel.label()));
+            let mut checkbox = Checkbox::new(Bind::given(on)).label(label.clone());
 
             // Every set has Base color
             if channel == Channel::BaseColor {
@@ -219,7 +229,7 @@ fn check(ui: &mut Ui, ticked: &mut [bool], channel: Channel) {
 /// A material channel the shader doesn't read. User channels are the user's own data for export: reading them is
 /// never the shader's job, so they are never marked
 fn unread(channel: Channel) -> bool {
-    !channel.is_shaded() && !ChannelGroup::User.channels().contains(&channel)
+    !channel.is_shaded() && !channel.is_user()
 }
 
 /// "Apply to all Texture Sets", then the legend of the "Not used by the shader" mark
