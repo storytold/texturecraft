@@ -21,6 +21,7 @@ use texturecraft_engine::core::ToneMapping;
 use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
 
 use crate::TextureCraftApp;
+use crate::app_icons::RESTORE_DEFAULTS;
 use crate::i18n::tr;
 use crate::project_form::NOT_AVAILABLE;
 
@@ -293,7 +294,7 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
     let _ = Section::new(tr("Post effects"))
         .initially_open(false)
         .controls(|ui, _| {
-            reset = IconButton::new(IconId::new("reset")).label(tr("Post effects: Reset to defaults")).enabled(changed).show(ui).clicked();
+            reset = IconButton::new(RESTORE_DEFAULTS).label(tr("Post effects: Reset to defaults")).enabled(changed).show(ui).clicked();
         })
         .show(ui, |ui, _| {
             if let Some(on) = checkbox(ui, "Post effects (viewport and Rendering mode)", display.post_effects, true, None) {

@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use texturecraft_engine::session::StencilState;
 
 use crate::TextureCraftApp;
+use crate::app_icons::RESTORE_DEFAULTS;
 use crate::i18n::tr;
 use crate::picker_group::PickerGroup;
 use crate::picker_tab::PickerTab;
@@ -82,7 +83,7 @@ pub(crate) fn stencil_section(app: &mut TextureCraftApp, ui: &mut Ui) {
 pub(crate) fn reset_button(app: &mut TextureCraftApp, ui: &mut Ui) {
     let start = app.session.tool.stencil.as_ref().map(|stencil| StencilState::new(&stencil.image));
     let moved = app.session.tool.stencil.as_ref().zip(start.as_ref()).is_some_and(|(stencil, start)| placement(stencil) != placement(start));
-    let button = IconButton::new(IconId::new("reset")).label(tr("Restore defaults")).enabled(moved).show(ui);
+    let button = IconButton::new(RESTORE_DEFAULTS).label(tr("Restore defaults")).enabled(moved).show(ui);
     if clicked(&button)
         && let Some(start) = start
     {

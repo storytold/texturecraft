@@ -24,6 +24,7 @@ use texturecraft_engine::paint::{BrushAlpha, BrushSettings, alphas};
 
 use crate::TextureCraftApp;
 use crate::alpha_choice::AlphaChoice;
+use crate::app_icons::RESTORE_DEFAULTS;
 use crate::brush_pictures::BrushPicture;
 use crate::i18n::{n_, tr};
 use crate::picker_group::PickerGroup;
@@ -182,7 +183,7 @@ fn parameters_band(app: &mut TextureCraftApp, ui: &mut Ui) {
     Section::new(tr("Parameters").to_owned())
         .strength(HeaderStrength::Band)
         .controls(|ui, _| {
-            let button = IconButton::new(IconId::new("reset")).label(tr("Restore defaults").to_owned()).enabled(changed).show(ui);
+            let button = IconButton::new(RESTORE_DEFAULTS).label(tr("Restore defaults").to_owned()).enabled(changed).show(ui);
             reset = clicked(&button);
         })
         .show(ui, |ui, _| parameter_rows(ui, app, &mut edits));

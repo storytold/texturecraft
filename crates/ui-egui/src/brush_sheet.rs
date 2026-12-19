@@ -30,6 +30,7 @@ use texturecraft_engine::paint::presets::PRESETS;
 use texturecraft_engine::paint::{Alignment, BrushSettings, StampBlending};
 
 use crate::TextureCraftApp;
+use crate::app_icons::RESTORE_DEFAULTS;
 use crate::brush_pictures::{BrushPicture, alignment_picture, dial_ring};
 use crate::fill_pictures::backface_picture;
 use crate::i18n::tr;
@@ -164,7 +165,7 @@ fn band(ui: &mut Ui, queue: &Queue, title: &'static str, open: bool, changed: bo
         .strength(HeaderStrength::Band)
         .initially_open(open)
         .controls(|ui, _| {
-            if IconButton::new(IconId::new("reset")).label(t("Restore defaults")).enabled(changed).show(ui).clicked() {
+            if IconButton::new(RESTORE_DEFAULTS).label(t("Restore defaults")).enabled(changed).show(ui).clicked() {
                 queue.push(reset.clone());
             }
         })
