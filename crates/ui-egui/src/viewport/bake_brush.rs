@@ -41,7 +41,7 @@ pub(super) fn owner(app: &TextureCraftApp, rect: Rect) -> Id {
     let viewport = s.viewport;
     let projection = s.camera.view_proj(viewport.x / viewport.y);
     let screen = [rect.min.x, rect.min.y, viewport.x, viewport.y].map(f32::to_bits);
-    Id::new((
+    Id::unique((
         screen,
         projection.to_cols_array().map(f32::to_bits),
         s.log_id,
