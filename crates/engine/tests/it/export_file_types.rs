@@ -105,6 +105,75 @@ fn a_map_size_wins_over_the_export_size_in_the_plan() {
 }
 
 #[test]
+fn shader_settings_only_mark_changes_for_saving() {
+    let mut s = texturecraft_engine::sample_session(128, 32).unwrap();
+    let mut settings = texturecraft_engine::shader_parameters::shader_parameters(&s.doc.project, &[0]);
+    settings["shaders"][0]["parameters"]["aoIntensity"] = json!(0.125);
+    let params = json!({"settings": settings});
+    s.modified = false;
+    execute(&mut s, "shader.loadSettings", &params).unwrap();
+    assert!(s.modified, "an AO-only import must prompt for saving");
+    let reopened = texturecraft_engine::Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.doc.project.display.ao_intensity, 0.125);
+    s.modified = false;
+    execute(&mut s, "shader.loadSettings", &params).unwrap();
+    assert!(!s.modified);
+}
+
+#[test]
+fn shader_settings_load_the_exported_file_and_keep_unrelated_display_options() {
+    let mut s = texturecraft_engine::sample_session(128, 32).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(texturecraft_engine::shader_parameters::shader_parameters_file(&s.doc.project.name));
+    execute(
+        &mut s,
+        "display.set",
+        &json!({
+            "iorSpecular": true, "ior": 1.7, "specGloss": true, "parallax": true, "displacement": true,
+            "aoIntensity": 0.3, "scatterRadius": 0.2, "scatterColor": [0.2, 0.4, 0.6]
+        }),
+    )
+    .unwrap();
+    execute(&mut s, "file.exportTextures", &json!({"dir": dir.path(), "ts": 0, "shaderParameters": true})).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(written["shaders"][0]["parameters"]["iorSpecular"], true);
+    execute(&mut s, "display.set", &json!({"iorSpecular": false, "ior": 1.1, "specGloss": false, "exposure": 2.0})).unwrap();
+    execute(&mut s, "shader.loadSettings", &json!({"path": file})).unwrap();
+    assert_eq!(texturecraft_engine::shader_parameters::shader_parameters(&s.doc.project, &[0]), written);
+    assert_eq!(s.doc.project.display.env_exposure, 2.0);
+    let mut old = written;
+    old["shaders"][0]["parameters"].as_object_mut().unwrap().remove("iorSpecular");
+    old["shaders"][0]["model"] = json!("metallicRoughness");
+    old["shaders"][0]["parameters"]["exposure"] = json!(6);
+    execute(&mut s, "shader.loadSettings", &json!({"settings": old})).unwrap();
+    let display = &s.doc.project.display;
+    assert!(display.ior_specular && !display.spec_gloss);
+    assert_eq!(display.env_exposure, 2.0);
+}
+
+#[test]
+fn shader_settings_reject_incomplete_or_ambiguous_documents_before_changing_the_project() {
+    let mut s = texturecraft_engine::sample_session(128, 32).unwrap();
+    let before = texturecraft_engine::shader_parameters::shader_parameters(&s.doc.project, &[0]);
+    let mut changed = before["shaders"][0].clone();
+    changed["parameters"]["ior"] = json!(2.5);
+    execute(&mut s, "shader.loadSettings", &json!({"settings": before})).unwrap();
+    for (field, invalid) in [("scatterColor", json!([0.1, 0.2, -1.0])), ("iorSpecular", json!(1)), ("displacement", json!(null)), ("aoIntensity", json!(2.0))] {
+        let mut bad = changed.clone();
+        bad["parameters"][field] = invalid;
+        assert!(execute(&mut s, "shader.loadSettings", &json!({"settings": {"shaders": [bad]}})).is_err());
+    }
+    assert!(execute(&mut s, "shader.loadSettings", &json!({"settings": {"shaders": [changed, changed]}})).is_err());
+    changed["model"] = json!("unknown");
+    assert!(execute(&mut s, "shader.loadSettings", &json!({"settings": {"shaders": [changed]}})).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("large.json");
+    std::fs::File::create(&file).unwrap().set_len((1 << 20) + 1).unwrap();
+    assert!(execute(&mut s, "shader.loadSettings", &json!({"path": file})).unwrap_err().to_string().contains("limit"));
+    assert_eq!(texturecraft_engine::shader_parameters::shader_parameters(&s.doc.project, &[0]), before);
+}
+
+#[test]
 fn shader_parameters_write_the_shaders_json_next_to_the_textures() {
     let mut session = texturecraft_engine::sample_session(128, 32).unwrap();
     let dir = tempfile::tempdir().unwrap();

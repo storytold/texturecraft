@@ -361,3 +361,22 @@ fn a_save_elsewhere_does_not_answer_the_prompt() {
     assert!(!sends(&mut h, 3, &ViewportCommand::Close), "only the prompt's own Save goes on");
     assert_eq!(h.state().ui.windows.unsaved, Some(Unsaved::Quit));
 }
+
+#[test]
+fn shader_settings_load_from_the_texture_set_list_menu() {
+    let dir = TempDir::new("shader-settings");
+    let file = dir.join("shader.json");
+    let mut h = harness(false);
+    let mut settings = texturecraft_engine::shader_parameters::shader_parameters(&h.state().session.doc.project, &[0]);
+    settings["shaders"][0]["parameters"]["ior"] = serde_json::json!(2.25);
+    std::fs::write(&file, settings.to_string()).unwrap();
+    h.state_mut().ui.prefs.language = "en".into();
+    h.run_steps(3);
+    h.get_by_label("Texture set list settings").click();
+    h.run_steps(3);
+    h.get_by_label("Load shader settings").click();
+    answer(&mut h, files(&file));
+    h.run_steps(6);
+    assert_eq!(h.state().session.doc.project.display.ior, 2.25);
+    h.get_by_label("Loaded shader settings for all texture sets");
+}
