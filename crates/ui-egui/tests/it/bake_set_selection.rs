@@ -543,3 +543,18 @@ fn shift_ranges_edit_only_the_visible_bake_rows() {
     click(&mut harness, Role::CheckBox, "Apply Diffusion");
     assert_eq!(settings(&harness), expected);
 }
+
+#[test]
+fn the_bake_breadcrumb_omits_unused_sets_and_keeps_project_indices() {
+    let mut harness = four_sets();
+    harness.state_mut().session.doc.project.texture_sets[1].unused_material = Some("Metal".to_owned());
+    harness.state_mut().ui.dock.focus(Panel::MeshMapSettings);
+    harness.run_steps(3);
+
+    let browse = format!("Browse {}", name(&harness, harness.state().session.ts()));
+    click(&mut harness, Role::Button, &browse);
+    assert!(harness.query_by_role_and_label(Role::MenuItem, &name(&harness, 1)).is_none());
+    let glass = name(&harness, 2);
+    click(&mut harness, Role::MenuItem, &glass);
+    assert_eq!(harness.state().session.ts(), 2);
+}

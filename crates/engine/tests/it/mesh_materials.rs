@@ -356,3 +356,18 @@ fn reassignment_swaps_sets_and_rejects_partial_or_conflicting_edits() {
     let reopened = Session::from_project_bytes(&session.to_project_bytes().unwrap()).unwrap();
     assert_eq!(reopened.texture_set_of_material(0), Some(1));
 }
+
+#[test]
+fn blank_and_repeated_material_names_fall_back_to_position() {
+    for old in [["", "Blue"], [" ", "Blue"], ["Same", "Same"]] {
+        let mut session = project(&["Red", "Blue"]);
+        // Bypass the OBJ reader, which assigns a name to unnamed materials and groups equal names.
+        std::sync::Arc::make_mut(&mut session.mesh).materials = old.into_iter().map(str::to_owned).collect();
+        let layers = session.doc.project.texture_sets[0].stack.clone();
+        session.reimport_mesh(Some(mesh(&["Green", "Blue"])), false).unwrap();
+        assert_eq!(session.set_count(), 2);
+        assert_eq!(session.texture_set_of_material(0), Some(0));
+        assert_eq!(session.texture_set_of_material(1), Some(1));
+        assert_eq!(session.doc.project.texture_sets[0].stack, layers);
+    }
+}
