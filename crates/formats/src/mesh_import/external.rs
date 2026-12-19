@@ -190,7 +190,7 @@ pub(crate) fn below(asset: &str) -> Option<String> {
 
 /// The "Max RAM for file work" share of available memory; the browser has no memory reading, so
 /// only a failed allocation stops the inlining there
-fn inline_budget_bytes() -> u64 {
+pub(super) fn inline_budget_bytes() -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
     {
         crate::configured_ram_budget()

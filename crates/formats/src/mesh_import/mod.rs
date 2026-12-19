@@ -73,14 +73,23 @@ pub(crate) fn mesh_reader_limits() -> craft_mesh::Limits {
     }
 }
 
-/// Entry `name` of a zip package (None when missing or unreadable).
+/// Entry `name` of a zip package (None when missing, unreadable or inflating past the RAM budget).
 pub(crate) fn zip_entry(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-    let mut f = zip.by_name(name).ok()?;
-    let mut data = Vec::new();
-    f.read_to_end(&mut data).ok()?;
+    zip_entry_within(zip, name, external::inline_budget_bytes())
+}
 
-    Some(data)
+/// Entry `name` of a zip package when it inflates to at most `limit` bytes; the declared size is
+/// not trusted, so the read itself stops one byte past the limit.
+pub(crate) fn zip_entry_within(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>, name: &str, limit: u64) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let f = zip.by_name(name).ok()?;
+    if f.size() > limit {
+        return None;
+    }
+    let mut data = Vec::new();
+    f.take(limit.saturating_add(1)).read_to_end(&mut data).ok()?;
+
+    (data.len() as u64 <= limit).then_some(data)
 }
 
 /// A camera as a file places it: world position, view direction, vertical field of view

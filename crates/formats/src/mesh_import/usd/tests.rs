@@ -727,3 +727,14 @@ def Xform "Root"
     let hp2 = import_high_poly_bytes("reopened.usdz", &reexported).unwrap();
     assert_eq!(hp2.base_color[0].as_ref().map(|c| c.texels[0]), Some([200, 10, 10, 255]));
 }
+
+#[test]
+fn usdz_entry_over_the_byte_limit_is_refused() {
+    let mut writer = craft_zip::Writer::new();
+    writer.add_stored_aligned("big.bin", &[7u8; 100], 64).unwrap();
+    let pkg = writer.finish().unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(pkg.as_slice())).unwrap();
+
+    assert_eq!(crate::mesh_import::zip_entry_within(&mut zip, "big.bin", 100).map(|d| d.len()), Some(100));
+    assert!(crate::mesh_import::zip_entry_within(&mut zip, "big.bin", 99).is_none());
+}
