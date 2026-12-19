@@ -1705,6 +1705,7 @@ impl eframe::App for TextureCraftApp {
         self.poll_paint_release(ctx);
 
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
+        display_settings::order_quality_actions(ctx, raw_input);
         self.before_input(ctx);
 
         // Give the runtime AppKit's key equivalents before egui takes the frame's input

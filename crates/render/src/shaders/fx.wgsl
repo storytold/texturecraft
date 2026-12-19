@@ -24,14 +24,13 @@ fn texel_at(t: texture_2d<f32>, p: vec2<f32>) -> vec4<f32> {
 // its mean free path. A tap across a depth discontinuity (or off the mesh) takes the centre's
 // light instead, so no tap drops out of the sum as it crosses a silhouette.
 
-const SSS_TAPS: i32 = 8;
-
 fn px_per_world(z: f32) -> f32 {
     return select(post.d.w / max(z, 1e-4), post.d.w, post.e.x > 0.5);
 }
 
 // The blur changes RGB and carries the centre's signed depth unchanged
 fn sss_blur(p: vec2<f32>, dir: vec2<f32>) -> vec4<f32> {
+    let taps = i32(post.e.w);
     let c = texel_at(src, p);
     let z = abs(c.a);
     let sigma = post.d.xyz * px_per_world(z);
@@ -41,7 +40,7 @@ fn sss_blur(p: vec2<f32>, dir: vec2<f32>) -> vec4<f32> {
         return c;
     }
 
-    let stride = dir * (smax * 3.0 / f32(SSS_TAPS));
+    let stride = dir * (smax * 3.0 / f32(taps));
     let depth_range = 3.0 * max(post.d.x, max(post.d.y, post.d.z));
     let inv = 1.0 / (2.0 * sigma * sigma + vec3<f32>(1e-4));
 
@@ -50,14 +49,14 @@ fn sss_blur(p: vec2<f32>, dir: vec2<f32>) -> vec4<f32> {
     let jitter = fract(ign + post.e.y * 0.618034) - 0.5;
     var sum = c.rgb;
     var wsum = vec3<f32>(1.0);
-    for (var k = -SSS_TAPS; k <= SSS_TAPS; k++) {
+    for (var k = -taps; k <= taps; k++) {
         if (k == 0) {
             continue;
         }
 
         let o = f32(k) + jitter;
         let t = texel_at(src, p + stride * o);
-        let x = o * smax * 3.0 / f32(SSS_TAPS);
+        let x = o * smax * 3.0 / f32(taps);
         let tz = abs(t.a);
         let wd = select(0.0, max(1.0 - abs(tz - z) / depth_range, 0.0), tz > 0.0);
         let w = exp(-x * x * inv);

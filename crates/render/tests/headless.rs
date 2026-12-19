@@ -357,6 +357,12 @@ fn each_3d_material_keeps_its_own_height_shading() {
         shade.height_strength = replace.strength;
     });
 
+    // A cached non-default sampler must pick up the replacement height uniform too
+    let filtered = shaded(&frame, |shade| shade.anisotropy = 1);
+    let raised = draw(&filtered, heights);
+    let flat = draw(&filtered, [ViewportHeight { in_normal: false, ..smooth }, replace]);
+    assert!(raised.px != flat.px, "changing one set must refresh its filtered binding");
+
     let mixed = draw(&frame, heights);
     assert_same(&mixed, &draw(&first_selected, heights), "the active material's fallback does not override the drawn sets");
     assert_same(&mixed, &draw(&other_selected, heights), "changing the fallback does not change either drawn set");
@@ -1088,6 +1094,43 @@ fn parallax_follows_the_height_channel() {
 }
 
 #[test]
+fn material_quality_applies_to_the_scene_only() {
+    let Some((mut h, frame)) = setup() else { return };
+    checker(&mut h);
+    let scene = shaded(&frame, |s| s.view_mode = 1);
+    let uv = Frame { view_id: 2, kind: ViewKind::Uv { ts: 0, zoom: 0.3, pan: [0.0; 2], rotation: 0.0 }, ..scene.clone() };
+    let reference = render(&mut h, &scene, "material_default");
+    let flat = render(&mut h, &uv, "uv_default");
+    let coarse = shaded(&scene, |s| s.mip_bias = 4.0);
+    assert!(reference.px != render(&mut h, &coarse, "material_coarse").px, "bias changes material detail");
+    let linear = shaded(&scene, |s| s.anisotropy = 1);
+    let filtered = render(&mut h, &linear, "material_linear");
+    assert!(reference.px != filtered.px, "linear filtering changes the oblique surfaces");
+    let unchanged = shaded(&uv, |s| {
+        s.anisotropy = 1;
+        s.mip_bias = 4.0;
+    });
+    assert_same(&flat, &render(&mut h, &unchanged, "uv_unchanged"), "2D keeps its sampler and mip selection");
+    assert_same(&reference, &render(&mut h, &scene, "material_restored"), "switching back restores the original sampler");
+}
+
+#[test]
+fn still_frame_limit_stops_accumulation_and_restarts_on_change() {
+    let Some((mut h, frame)) = setup() else { return };
+    let mut taa = shaded(&frame, |s| {
+        s.taa = true;
+        s.taa_samples = 1;
+    });
+    render(&mut h, &taa, "taa_one");
+    assert!(!h.renderer.accumulating(1));
+    taa.shade.taa_samples = 2;
+    render(&mut h, &taa, "taa_two_first");
+    assert!(h.renderer.accumulating(1));
+    render(&mut h, &taa, "taa_two_last");
+    assert!(!h.renderer.accumulating(1));
+}
+
+#[test]
 fn idle_accumulation_converges_then_stops() {
     let Some((mut h, frame)) = setup() else { return };
     let taa = shaded(&frame, |s| s.taa = true);
@@ -1401,6 +1444,10 @@ fn subsurface_blur_spreads_only_scattering_light() {
     fill(&mut h, &[0, 1], DisplayKind::Emissive, &[0, 0, 0, 255]);
     let wrap = render(&mut h, &lit, "sss_wrap_only");
     let blurred = render(&mut h, &blur, "sss_blur_on");
+    let sparse = shaded(&blur, |s| s.sss_samples = 1);
+    assert!(blurred.px != render(&mut h, &sparse, "sss_sparse").px, "the tap count changes the blur");
+    let off = DisplaySettings { sss_enabled: false, ..DisplaySettings::default() };
+    assert_eq!(Shade::from_display(&off).scatter, [0.0; 3]);
     let (d0, d1) = (detail(&wrap, &mask), detail(&blurred, &mask));
     assert!(d1 < 0.85 * d0, "the scattering light blurs the checker: detail {d0} -> {d1}");
     // On a plain color the blur only moves light around the smooth shading (the checker's mean

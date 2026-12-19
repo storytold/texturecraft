@@ -12,7 +12,7 @@
 //!
 //! Temporal anti-aliasing (idle accumulation): while a 3D view's frame and the scene content stay
 //! the same, each new frame renders with a sub-pixel jitter and is averaged into the view's
-//! accumulation target, up to [`TAA_SAMPLES`] frames (4× MSAA each); then the view stops
+//! accumulation target, by default [`TAA_SAMPLES`] frames (4× MSAA each); then the view stops
 //! rendering until something changes. [`Renderer::accumulating`] tells the shell to keep redrawing.
 //!
 //! Screen-space refraction (sets with a Transmission channel): the scene pass first renders
@@ -89,7 +89,7 @@ pub(crate) const BLOOM_LEVELS: usize = 5;
 /// Bright-pass threshold on the exposed scene value, and the glow gain at strength 1.
 pub(crate) const BLOOM_THRESHOLD: f32 = 1.0;
 pub(crate) const BLOOM_GAIN: f32 = 0.15;
-/// Frames averaged by idle accumulation (temporal anti-aliasing).
+/// Default frames averaged by idle accumulation (temporal anti-aliasing).
 pub const TAA_SAMPLES: u32 = 16;
 /// Largest depth of field blur radius, as a fraction of the view height.
 const MAX_COC: f32 = 0.03;
@@ -234,6 +234,14 @@ pub struct Shade {
     pub parallax: bool,
     /// Idle accumulation of jittered frames in the 3D view.
     pub taa: bool,
+    /// Still frames to average in the 3D view.
+    pub taa_samples: u32,
+    /// Bias for material mip selection in the 3D view.
+    pub mip_bias: f32,
+    /// Anisotropic material filtering, 1 to 16.
+    pub anisotropy: u16,
+    /// Taps per side of each separable subsurface blur pass.
+    pub sss_samples: u32,
     /// Per-channel diffuse wrap where the scattering weight is 1 (0 = plain Lambert), see
     /// [`scatter_wrap`].
     pub scatter: [f32; 3],
@@ -263,6 +271,9 @@ pub struct Shade {
 /// size, about the softening angle on mesh-scale curvature; the path tracer walks the real
 /// distance).
 pub fn scatter_wrap(d: &DisplaySettings) -> [f32; 3] {
+    if !d.sss_enabled {
+        return [0.0; 3];
+    }
     d.scatter_color.map(|c| (4.0 * d.scatter_radius.max(0.0) * c.max(0.0)).min(1.0))
 }
 
@@ -292,6 +303,10 @@ impl Shade {
             spec_gloss: d.spec_gloss,
             parallax: d.parallax,
             taa: d.taa,
+            taa_samples: d.taa_samples.clamp(1, DisplaySettings::MAX_TAA_SAMPLES),
+            mip_bias: d.mip_bias.clamp(*DisplaySettings::MIP_BIAS.start(), *DisplaySettings::MIP_BIAS.end()),
+            anisotropy: if DisplaySettings::ANISOTROPY.contains(&d.anisotropy) { d.anisotropy } else { MAX_ANISOTROPY },
+            sss_samples: d.sss_samples.clamp(1, DisplaySettings::MAX_SSS_SAMPLES),
             scatter: scatter_wrap(d),
             ior: d.ior,
             dielectric_f0_scale: d.dielectric_f0_scale(),
@@ -307,7 +322,7 @@ impl Shade {
     pub fn from_project(p: &Project) -> Shade {
         let d = &p.display;
         let has = |c: Channel| p.texture_sets.iter().any(|t| t.has_channel(c));
-        let scatters = d.scatter_radius > 0.0 && has(Channel::ScatterWeight);
+        let scatters = d.sss_enabled && d.scatter_radius > 0.0 && has(Channel::ScatterWeight);
         Shade {
             sss_blur: scatters.then(|| d.scatter_color.map(|c| c.max(0.0) * d.scatter_radius)),
             refraction: has(Channel::Transmission),
@@ -352,6 +367,10 @@ impl Default for Shade {
             spec_gloss: false,
             parallax: false,
             taa: false,
+            taa_samples: TAA_SAMPLES,
+            mip_bias: 0.0,
+            anisotropy: MAX_ANISOTROPY,
+            sss_samples: 8,
             scatter: scatter_wrap(&DisplaySettings::default()),
             ior: 1.5,
             dielectric_f0_scale: LEGACY_DIELECTRIC_F0_SCALE,
@@ -503,6 +522,8 @@ struct SetGpu {
     /// until its sets are painted.
     tex: Vec<Tex>,
     bind_group: wgpu::BindGroup,
+    /// Optional 3D sampler override, invalidated whenever the textures change.
+    filtered: Option<(u16, wgpu::BindGroup)>,
     height: ViewportHeight,
     height_uniform: wgpu::Buffer,
     mips_dirty: Vec<MipsDirty>,
@@ -588,7 +609,7 @@ fn install_display_seed(set: &mut SetGpu, textures: Vec<Tex>, device: &wgpu::Dev
         set.pending[i] = None;
         set.failed[i] = false;
     }
-    set.bind_group = set_bind_group(device, layout, sampler, &set.tex, &set.height_uniform);
+    set.rebind(device, layout, sampler);
 }
 
 /// Swap `tex` in for slot `slot` of `set` (bound at once; its mips are rebuilt).
@@ -596,7 +617,7 @@ fn install(set: &mut SetGpu, slot: usize, tex: Tex, device: &wgpu::Device, layou
     if let Some(s) = set.tex.get_mut(slot) {
         *s = tex;
     }
-    set.bind_group = set_bind_group(device, layout, sampler, &set.tex, &set.height_uniform);
+    set.rebind(device, layout, sampler);
     if let Some(d) = set.mips_dirty.get_mut(slot) {
         *d = MipsDirty::All;
     }
@@ -980,6 +1001,36 @@ fn memory_failed(failures: &mut Vec<usize>, ts: usize, error: &str) {
 
 /// Host staging per large neutral fill, independent of the atlas height.
 const NEUTRAL_BAND_BYTES: u32 = 256 << 10;
+
+/// The material sampler for a chosen anisotropy limit
+fn texture_sampler(device: &wgpu::Device, anisotropy_clamp: u16) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("tc_tex"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp,
+        ..Default::default()
+    })
+}
+
+impl SetGpu {
+    fn rebind(&mut self, device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler) {
+        self.bind_group = set_bind_group(device, layout, sampler, &self.tex, &self.height_uniform);
+        self.filtered = None;
+    }
+
+    fn material_binding(&self, frame: &Frame) -> &wgpu::BindGroup {
+        if frame.kind == ViewKind::Scene
+            && let Some((_, binding)) = &self.filtered
+        {
+            return binding;
+        }
+        &self.bind_group
+    }
+}
 
 /// A set's textures, sampler and draw-local height settings.
 fn set_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler, tex: &[Tex], height: &wgpu::Buffer) -> wgpu::BindGroup {
@@ -1483,16 +1534,7 @@ impl Renderer {
         let accum_blend = Some(wgpu::BlendState { color: average, alpha: average });
         let accum_pipeline = pipeline(device, "tc_accum", &accum_layout, &util_module, "vs_full", &[], hdr_target("fs_copy", accum_blend), 1, None);
 
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("tc_tex"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: MAX_ANISOTROPY,
-            ..Default::default()
-        });
+        let sampler = texture_sampler(device, MAX_ANISOTROPY);
         let env_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("tc_env"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -1886,6 +1928,7 @@ impl Renderer {
                 shift,
                 tex,
                 bind_group,
+                filtered: None,
                 height,
                 height_uniform,
                 mips_dirty: if retained { vec![MipsDirty::Clean; n] } else { vec![MipsDirty::All; n] },
@@ -2483,7 +2526,7 @@ impl Renderer {
                 set.failed[i] = false;
                 set.mips_dirty[i] = MipsDirty::Clean;
             }
-            set.bind_group = set_bind_group(device, &self.set_bgl, &self.sampler, &set.tex, &set.height_uniform);
+            set.rebind(device, &self.set_bgl, &self.sampler);
             self.content_rev += 1;
             return Ok(());
         }
@@ -2693,7 +2736,7 @@ impl Renderer {
             set.written = true;
             set.neutral_material = false;
             set.retained_overview = false;
-            set.bind_group = set_bind_group(device, &self.set_bgl, &self.sampler, &set.tex, &set.height_uniform);
+            set.rebind(device, &self.set_bgl, &self.sampler);
             self.content_rev += 1;
         }
         if unfinished {
@@ -3847,7 +3890,9 @@ impl Renderer {
     /// Whether view `id` is still accumulating anti-aliasing samples: the shell should draw it
     /// again even though nothing changed.
     pub fn accumulating(&self, id: u64) -> bool {
-        self.views.get(&id).is_some_and(|v| v.history.as_ref().is_some_and(|(f, _)| f.shade.taa && f.kind == ViewKind::Scene) && v.samples + 1 < TAA_SAMPLES)
+        self.views
+            .get(&id)
+            .is_some_and(|v| v.history.as_ref().is_some_and(|(f, _)| f.shade.taa && f.kind == ViewKind::Scene && v.samples + 1 < f.shade.taa_samples))
     }
 
     /// Record a viewport update. The caller must submit this encoder before reusing the view.
@@ -3891,7 +3936,7 @@ impl Renderer {
             // Recorded draws can still reference the old uniform
             set.height = height;
             set.height_uniform = height.uniform(device);
-            set.bind_group = set_bind_group(device, &self.set_bgl, &self.sampler, &set.tex, &set.height_uniform);
+            set.rebind(device, &self.set_bgl, &self.sampler);
         }
     }
 
@@ -3921,7 +3966,7 @@ impl Renderer {
         let (sample, draw) = match history {
             Some((revision, _)) if revision != rev => return ViewDraw::Reused,
             Some((_, samples)) => {
-                let sample = (!self.defer_temporal_samples && taa && samples + 1 < TAA_SAMPLES).then_some(samples + 1);
+                let sample = (!self.defer_temporal_samples && taa && samples + 1 < frame.shade.taa_samples).then_some(samples + 1);
                 let draw = if sample.is_some() {
                     ViewDraw::Accumulating
                 } else if taa {
@@ -3952,6 +3997,18 @@ impl Renderer {
             // Sub-pixel jitter averages into a box filter
             let (jx, jy) = (halton(sample, 2) - 0.5, halton(sample, 3) - 0.5);
             vp = Mat4::from_translation(Vec3::new(2.0 * jx / frame.size[0].max(1) as f32, 2.0 * jy / frame.size[1].max(1) as f32, 0.0)) * vp;
+        }
+        if scene {
+            let level = s.anisotropy.clamp(1, MAX_ANISOTROPY);
+            let mut sampler = None;
+            for set in &mut self.sets {
+                if level == MAX_ANISOTROPY {
+                    set.filtered = None;
+                } else if set.filtered.as_ref().is_none_or(|(current, _)| *current != level) {
+                    let sampler = sampler.get_or_insert_with(|| texture_sampler(device, level));
+                    set.filtered = Some((level, set_bind_group(device, &self.set_bgl, sampler, &set.tex, &set.height_uniform)));
+                }
+            }
         }
         let (uv_view, uv_xform, uv_rotation) = match frame.kind {
             ViewKind::Scene => (0.0, [1.0, 1.0, 0.0, 0.0], [1.0, 0.0, 1.0, 0.0]),
@@ -4045,7 +4102,7 @@ impl Renderer {
             scatter: [s.scatter[0], s.scatter[1], s.scatter[2], if sss.is_some() { 1.0 } else { 0.0 }],
             fwd: [fwd.x, fwd.y, fwd.z, 0.0],
             disp: [disp[0], disp[1], disp[2], if s.height_in_normal { 1.0 } else { 0.0 }],
-            height_slope: [1.0, s.height_y_factor, 0.0, 0.0],
+            height_slope: [1.0, s.height_y_factor, if frame.kind == ViewKind::Scene { s.mip_bias } else { 0.0 }, 0.0],
             refr: [if refraction { 1.0 } else { 0.0 }, (BEHIND_LEVELS - 1) as f32, REFRACTION_DEPTH * radius, s.dielectric_f0_scale],
             highlight: highlight_globals(s.highlight, HIGHLIGHT_OPACITY, s, data),
             highlight_shift: highlight_shift(frame.size),
@@ -4058,7 +4115,7 @@ impl Renderer {
             b: [fx(s.vignette), fx(s.sharpen), fx(s.grain), BLOOM_THRESHOLD],
             c: dof_c,
             d: sss_d,
-            e: [flag(cam.ortho), sample as f32, raw.set_hover[3], 0.0],
+            e: [flag(cam.ortho), sample as f32, raw.set_hover[3], s.sss_samples.clamp(1, DisplaySettings::MAX_SSS_SAMPLES) as f32],
             back_top: [s.background[0][0], s.background[0][1], s.background[0][2], 0.0],
             back_bottom: [s.background[1][0], s.background[1][1], s.background[1][2], 0.0],
         };
@@ -4145,7 +4202,7 @@ impl Renderer {
         // Instance index 1 lets the G-buffer mark the hovered set for the scattering composite
         let hover_set = frame.shade.set_hover.filter(|_| frame.kind == ViewKind::Scene).map(|hover| hover.set);
         for (range, texture_set, set) in self.drawable(&geo.draws, &frame.visible, None) {
-            pass.set_bind_group(1, &set.bind_group, &[]);
+            pass.set_bind_group(1, set.material_binding(frame), &[]);
             let first_instance = u32::from(hover_set == Some(texture_set));
             pass.draw_indexed(range, 0, first_instance..first_instance + 1);
         }
@@ -4293,7 +4350,7 @@ impl Renderer {
             for (range, texture_set, set) in self.drawable(ranges, &frame.visible, only_set) {
                 // Instance index 1 lets the mesh shader tint the hovered draw
                 let first_instance = u32::from(hover_set == Some(texture_set));
-                pass.set_bind_group(1, &set.bind_group, &[]);
+                pass.set_bind_group(1, set.material_binding(frame), &[]);
                 pass.draw_indexed(range, 0, first_instance..first_instance + instances);
             }
         }
