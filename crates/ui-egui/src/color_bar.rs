@@ -90,6 +90,19 @@ pub(crate) fn color_bar(
     linear: [f32; 3],
     kind: ColorPopoverKind,
 ) -> Option<ColorEdit> {
+    observed_color_bar(app, ui, label, description, linear, kind, |_, _, _| {})
+}
+
+/// As `color_bar`, also reporting the owning bar of a pending pick to its host
+pub(crate) fn observed_color_bar(
+    app: &mut TextureCraftApp,
+    ui: &mut Ui,
+    label: &str,
+    description: Option<&str>,
+    linear: [f32; 3],
+    kind: ColorPopoverKind,
+    observe: impl FnOnce(&mut TextureCraftApp, &egui::Context, Id),
+) -> Option<ColorEdit> {
     let shown = Srgba::from_linear_rgb(linear);
     let label = Label::from(label.to_owned());
     let description = description.map(|text| Label::from(text.to_owned()));
@@ -209,6 +222,7 @@ pub(crate) fn color_bar(
     for own_step in [applied, sampled.map(Srgba::to_linear_rgb), take_picked(app, pass.owner)].into_iter().flatten() {
         result = Some(ColorEdit { color: own_step, merge: false, end: true });
     }
+    observe(app, &ctx, pass.owner);
     result
 }
 

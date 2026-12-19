@@ -20,7 +20,7 @@ use texturecraft_engine::paint::Symmetry;
 
 pub use symmetry_display::SymmetryDisplay;
 pub(crate) use symmetry_drag::SymmetryHandles;
-pub(crate) use view_overlay::scene_overlay;
+pub(crate) use view_overlay::{guide_symmetry, scene_overlay};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -113,6 +113,57 @@ pub(crate) fn toolbar_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_guide_follows_the_projection_in_mesh_radii() {
+        use serde_json::json;
+        use texturecraft_engine::compose::pattern::mesh_frame;
+
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = crate::frame_gizmo::tests::ball_app(false);
+        let ctx = egui::Context::default();
+        let draw = |app: &TextureCraftApp| scene_overlay(app, app.viewport_rect);
+        let app = h.state_mut();
+        let layer = app.run("layer.add.fill", json!({})).unwrap()["layer"].as_u64().unwrap();
+        app.run(
+            "layer.fill.projection",
+            json!({
+                "layer": layer, "projection": "planar", "symmetry": true, "symmetryAxis": "x", "axisPosition": [0.25, 0.3, -0.5]
+            }),
+        )
+        .unwrap();
+        assert!(draw(app).is_empty());
+        let color = [0.2_f32, 0.4, 0.9];
+        crate::control::handle(app, &ctx, "ui.set", &json!({"show_fill_symmetry": true, "fill_symmetry_color": color}));
+        let (center, radius) = mesh_frame(app.session.mesh.bounds());
+        app.ui.toolbar_docks = false;
+        let mirror = draw(app);
+        assert_eq!(mirror.len(), 1);
+        assert_eq!(mirror[0].color, color);
+        assert!(mirror[0].corners.iter().all(|p| (p.x - center.x - 0.25 * radius).abs() < 1e-5));
+
+        app.run("layer.fill.projection", json!({"layer": layer, "symmetryType": "radial", "symmetryAxis": "y"})).unwrap();
+        let radial = draw(app);
+        assert_eq!(radial.len(), 1);
+        let [a, b, c, d] = radial[0].corners;
+        let middle = (a + b + c + d) * 0.25;
+        assert!((middle.x - center.x - 0.25 * radius).abs() < 1e-5);
+        assert!((middle.z - center.z + 0.5 * radius).abs() < 1e-5);
+        assert!((b.y - a.y - 2.0 * radius).abs() < 1e-5);
+
+        // Exercise out-of-range stored offsets that the command would reject
+        let kind = &mut app.session.doc.project.layer_mut(texturecraft_engine::core::LayerId(layer)).unwrap().kind;
+        if let texturecraft_engine::core::LayerKind::Fill(fill) = kind {
+            fill.sampling.symmetry.position = [2.0, 0.0, f32::NAN];
+        }
+        let [a, b, c, d] = draw(app)[0].corners;
+        let middle = (a + b + c + d) * 0.25;
+        assert!((middle.x - center.x - radius).abs() < 1e-5);
+        assert!((middle.z - center.z).abs() < 1e-5);
+        app.run("layer.fill.projection", json!({"layer": layer, "axisPosition": [0, 0, 0]})).unwrap();
+        app.run("layer.fill.projection", json!({"layer": layer, "symmetry": false})).unwrap();
+        assert!(draw(app).is_empty());
+    }
 
     #[test]
     fn combined_symmetry_can_move_every_active_plane_and_axis() {

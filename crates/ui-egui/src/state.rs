@@ -672,6 +672,11 @@ fn default_wireframe_opacity() -> f32 {
     40.0
 }
 
+/// Linear RGB of the fill guide before the user chooses a color
+fn default_fill_symmetry_color() -> [f32; 3] {
+    [1.0, 0.4, 0.0]
+}
+
 /// The Layers panel's channel list starts on Material, so the Material tab's orb shows the whole material
 fn default_layer_material_view() -> bool {
     true
@@ -844,6 +849,11 @@ pub struct UiState {
     /// How the 3D view shows symmetry
     #[serde(default)]
     pub symmetry: crate::symmetry::SymmetryDisplay,
+    /// The selected fill's guide is independent of brush symmetry
+    #[serde(default)]
+    pub show_fill_symmetry: bool,
+    #[serde(default = "default_fill_symmetry_color")]
+    pub fill_symmetry_color: [f32; 3],
     /// The warp tool bar: the gizmo's mode and space, its size, and the steps its drags snap to
     #[serde(default)]
     pub warp_toolbar: crate::frame_gizmo::warp_toolbar::WarpToolbarSettings,
@@ -1067,6 +1077,8 @@ impl Default for UiState {
             keymap: Keymap::new(),
             bake_paint_brush: crate::bake_mode::BakePaintBrush::default(),
             symmetry: crate::symmetry::SymmetryDisplay::default(),
+            show_fill_symmetry: false,
+            fill_symmetry_color: default_fill_symmetry_color(),
             warp_toolbar: crate::frame_gizmo::warp_toolbar::WarpToolbarSettings::default(),
             tool_settings: Default::default(),
             bake_visualization: crate::bake_mode::BakeVisualizationToggles::default(),

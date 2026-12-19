@@ -525,6 +525,8 @@ pub struct TextureCraftApp {
     pub(crate) uv_canvas: Option<egui::Id>,
     /// The one eyedropper pick: on the model, or outside the app on the screen.
     pub screen_pick: craft::color_ui::ui::ScreenPick,
+    /// The Properties control that owns the pending fill guide pick
+    fill_guide_pick: Option<fill_symmetry_panel::GuidePick>,
     /// The space every colour picker's channel rows show and edit in.
     pub(crate) picker_space: craft::color_ui::ui::ShownSpace,
     /// The colour model every colour picker shows.
@@ -776,6 +778,7 @@ impl TextureCraftApp {
             scene_canvas: None,
             uv_canvas: None,
             screen_pick: craft::color_ui::ui::ScreenPick::new(),
+            fill_guide_pick: None,
             picker_space: Default::default(),
             picker_model: None,
             render_state: cc.wgpu_render_state.clone(),
@@ -1876,6 +1879,7 @@ impl eframe::App for TextureCraftApp {
         menus::run_fired(self, ctx, fired);
 
         // A pick whose project changed is cancelled
+        fill_symmetry_panel::sync_pick(self, ctx);
         self.screen_pick.tick(ctx, self.session.project_id);
         move_on_model::end_when_gone(self);
         export_window::logic(self);
@@ -1969,6 +1973,7 @@ impl eframe::App for TextureCraftApp {
         }
 
         windows::show(self, ui);
+        fill_symmetry_panel::finish_hidden_pick(self, &ctx);
         notices::show(self, ui);
         #[cfg(any(target_os = "macos", test))]
         menus::native::sync(self, ui.ctx());

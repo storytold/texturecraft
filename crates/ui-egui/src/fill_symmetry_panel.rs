@@ -2,7 +2,9 @@
 
 use std::ops::RangeInclusive;
 
-use craft::ui::choice::{Segmented, Switch};
+use craft::color_ui::ui::ColorPopoverKind;
+use craft::ui::buttons::Button;
+use craft::ui::choice::{Checkbox, Segmented, Switch};
 use craft::ui::contract::{Bind, Entry, FieldLayout, GlyphLabel, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel};
 use craft::ui::display::{Picture, Text};
 use craft::ui::form::Field;
@@ -23,6 +25,9 @@ use crate::fill_panel::run_projection;
 use crate::fill_pictures::ring_picture;
 use crate::filter_rows::{SliderNumber, slider_ranged, whole_slider_typed};
 use crate::i18n::{n_, tr};
+
+mod guide_pick;
+pub(crate) use guide_pick::{GuidePick, finish_hidden_pick, sync_pick};
 
 /// What the Axis position track spans, in mesh radii from the mesh's centre
 const POSITION_RANGE: RangeInclusive<f32> = -FillSymmetry::REACH..=FillSymmetry::REACH;
@@ -135,6 +140,22 @@ pub(crate) fn symmetry_section(
                     }
                 });
             });
+            if Button::new(tr("Reset axis position")).show(ui).clicked() {
+                edits.retain(|fields| fields.get("axisPosition").is_none());
+                if symmetry.position != FillSymmetry::OFF.position {
+                    edits.push(json!({"axisPosition": FillSymmetry::OFF.position}));
+                }
+            }
+
+            Checkbox::new(Bind::bound(&mut app.ui.show_fill_symmetry)).label(tr("Show fill symmetry in 3D")).show(ui);
+            if app.ui.show_fill_symmetry {
+                let color = app.ui.fill_symmetry_color;
+                if let Some(edit) =
+                    crate::color_bar::observed_color_bar(app, ui, tr("Guide color"), None, color, ColorPopoverKind::Hanging, guide_pick::observe)
+                {
+                    app.ui.fill_symmetry_color = edit.color;
+                }
+            }
             edits
         })
     });
@@ -170,6 +191,13 @@ fn radial_rows(ui: &mut Ui, symmetry: &FillSymmetry) -> Vec<Value> {
             }
         });
     });
+    if Button::new(tr("Reset count and angle span")).show(ui).clicked() {
+        edits.clear();
+        let defaults = FillSymmetry::OFF;
+        if symmetry.count != defaults.count || symmetry.span != defaults.span {
+            edits.push(json!({"symmetryCount": defaults.count, "angleSpan": defaults.span}));
+        }
+    }
     edits
 }
 
