@@ -34,9 +34,16 @@ struct Globals {
     bake_missing_seam: vec4<f32>, // rgb color of hard edges without a UV seam, a opacity
     bake_neutral_color: vec4<f32>, // rgb the neutral material's color, a its reflection samples this frame
     bake_neutral: vec4<f32>, // x roughness, y metallic, z AO intensity of the neutral material, w on (1)
-    bake_bent_normal: vec4<f32>, // xy bent normal influence on diffuse and reflections, zw unused
-    uv_rotation: vec4<f32>, // xy cosine and sine of screen CCW turn, z aspect, w Sobel (1) or sharp (0)
-    height_slope: vec4<f32>, // xy slope factors (y scales by UV grid columns over rows), zw unused
+    bake_bent_normal: vec4<f32>, // x, y how much the bent normal (in the aux texture) turns the diffuse light and dims reflections, zw -
+    uv_rotation: vec4<f32>, // UV view: x cos, y sin of the view rotation (counter-clockwise on screen), z view aspect (width / height); w Smooth (Sobel) height to normal (1) or Sharp (0)
+    grid_inverse: mat4x4<f32>,
+    grid_plane: vec4<f32>, // xyz plane normal, w world units per step
+    grid_color: vec4<f32>,
+    wire_color: vec4<f32>,
+    inspect: vec4<f32>, // component, divisor, signed colors, pre-scaled aux
+    positive: vec4<f32>,
+    negative: vec4<f32>,
+    height_slope: vec4<f32>, // xy height slope factors across and down the texture (y: columns over rows of a UV tile grid), zw -
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -241,14 +248,33 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.04045));
 }
 
+// The fourth component comes from material opacity, never the unrelated channels packed in texture alpha
+fn inspected(value: vec3<f32>) -> vec3<f32> {
+    let v = value / select(g.inspect.y, 1.0, g.inspect.w > 0.5);
+    switch i32(g.inspect.x) {
+        case 1: { return v.rrr; }
+        case 2: { return v.ggg; }
+        case 3: { return v.bbb; }
+        default: { return v; }
+    }
+}
+
 // Data views bypass exposure and tone mapping: linear color, clamped.
 fn data_out(c: vec3<f32>) -> vec4<f32> {
-    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    return vec4<f32>(clamp(inspected(c), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 
 // A value shown as-is on screen (normals, height, masks): undo the post pass's sRGB encoding.
 fn raw_out(v: vec3<f32>) -> vec4<f32> {
-    return vec4<f32>(to_linear(clamp(v, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+    return vec4<f32>(to_linear(clamp(inspected(v), vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+}
+
+fn height_view(height: f32, scaled: f32) -> vec4<f32> {
+    let value = select(height / g.inspect.y, (scaled * 255.0 - 128.0) / 127.0, g.inspect.w > 0.5);
+    if (g.inspect.z > 0.5) {
+        return vec4<f32>(select(g.negative.rgb, g.positive.rgb, value >= 0.0) * min(abs(value), 1.0), 1.0);
+    }
+    return vec4<f32>(to_linear(vec3<f32>(clamp(value * 0.5 + 0.5, 0.0, 1.0))), 1.0);
 }
 
 // Key-light visibility from the shadow map: 3x3 hardware-filtered PCF taps.
@@ -525,6 +551,7 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
 
     let mode = i32(g.mode.x + 0.5);
     if (mode == 1 && !solo_lit) {
+        if (g.inspect.x == 4.0) { return unlit(raw_out(base_s.aaa)); }
         let ch = i32(g.mode.y + 0.5);
         if (ch >= 11) {
             return unlit(lobe_view(ch, lobes, sheen_t, nrm_t.a, emis_t.a, extra));
@@ -534,9 +561,10 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
             case 0: { return unlit(data_out(base_s.rgb)); }
             case 1: { return unlit(data_out(vec3<f32>(orm.b))); }
             case 2: { return unlit(data_out(vec3<f32>(orm.g))); }
-            case 3: { return unlit(raw_out(n_ts * 0.5 + 0.5)); }
-            case 4: { return unlit(raw_out(vec3<f32>(hc * 0.5 + 0.5))); }
-            case 5: { return unlit(data_out(emis)); }
+            // Isolated components read the same map as the UV view, without the height slope or renderer Y convention
+            case 3: { return unlit(raw_out(select(n_ts, nrm_s, g.inspect.x > 0.0) * 0.5 + 0.5)); }
+            case 4: { return unlit(height_view(hc, aux.r)); }
+            case 5: { return unlit(data_out(select(emis, aux.rgb, g.inspect.w > 0.5))); }
             case 6: { return unlit(raw_out(vec3<f32>(base_s.a))); }
             case 7: { return unlit(raw_out(vec3<f32>(orm.r))); }
             case 9: { return unlit(data_out(hgt.gba)); }
@@ -726,6 +754,7 @@ fn fs_uv(i: VOut) -> @location(0) vec4<f32> {
     let orm = textureSample(t_orm, samp, i.uv);
     let mode = i32(g.mode.x + 0.5);
     if (mode == 1) {
+        if (g.inspect.x == 4.0) { return raw_out(base_s.aaa); }
         let ch = i32(g.mode.y + 0.5);
         if (ch >= 11) {
             let lobes = textureSample(t_lobes, samp, i.uv);
@@ -737,8 +766,8 @@ fn fs_uv(i: VOut) -> @location(0) vec4<f32> {
             case 1: { return data_out(vec3<f32>(orm.b)); }
             case 2: { return data_out(vec3<f32>(orm.g)); }
             case 3: { return raw_out(textureSample(t_nrm, samp, i.uv).rgb * 0.5 + 0.5); }
-            case 4: { return raw_out(vec3<f32>(textureSample(t_height, samp, i.uv).r * 0.5 + 0.5)); }
-            case 5: { return data_out(textureSample(t_emis, samp, i.uv).rgb); }
+            case 4: { return height_view(textureSample(t_height, samp, i.uv).r, textureSample(t_aux, samp, i.uv).r); }
+            case 5: { return data_out(select(textureSample(t_emis, samp, i.uv).rgb, textureSample(t_aux, samp, i.uv).rgb, g.inspect.w > 0.5)); }
             case 6: { return raw_out(vec3<f32>(base_s.a)); }
             case 7: { return raw_out(vec3<f32>(orm.r)); }
             case 8: { return raw_out(vec3<f32>(orm.a)); }
@@ -798,20 +827,38 @@ fn vs_bg(@builtin(vertex_index) vi: u32) -> BgOut {
 @fragment
 fn fs_bg(i: BgOut) -> @location(0) vec4<f32> {
     let o = g.bg.x;
-    if (g.bg.z > 0.5 || o <= 0.001) {
+    if (g.bg.z > 0.5 || (o <= 0.001 && g.grid_color.a == 0.0)) {
         return vec4<f32>(0.0);
     }
     let a = g.inv_view_proj * vec4<f32>(i.ndc, 0.0, 1.0);
     let b = g.inv_view_proj * vec4<f32>(i.ndc, 1.0, 1.0);
     let d = normalize(b.xyz / b.w - a.xyz / a.w);
     let env = textureSampleLevel(env_tex, env_samp, env_uv(d), g.bg.y).rgb;
-    return vec4<f32>(env * o, o);
+    let background = vec4<f32>(env * o, o);
+    if (g.grid_color.a == 0.0) { return background; }
+
+    // Intersect this pixel's ray with the chosen world plane, including orthographic cameras
+    let near = g.grid_inverse * vec4<f32>(i.ndc, 0.0, 1.0);
+    let far = g.grid_inverse * vec4<f32>(i.ndc, 1.0, 1.0);
+    let origin = near.xyz / near.w;
+    let ray = far.xyz / far.w - origin;
+    let axis = g.grid_plane.xyz;
+    let divisor = dot(ray, axis);
+    let t = -dot(origin, axis) / select(divisor, 1.0, abs(divisor) < 1e-8);
+    let hit = (origin + ray * t) / g.grid_plane.w;
+    let uv = select(select(hit.xy, hit.xz, axis.y > 0.5), hit.yz, axis.x > 0.5);
+    let footprint = max(fwidth(uv), vec2<f32>(1e-6));
+    let distance = abs(fract(uv + 0.5) - 0.5) / footprint;
+    let lines = (1.0 - smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), distance))
+        * (1.0 - smoothstep(vec2<f32>(0.15), vec2<f32>(0.5), footprint));
+    if (abs(divisor) < 1e-8 || t <= 0.0 || t >= 1.0) { return background; }
+    return mix(background, vec4<f32>(g.grid_color.rgb, 1.0), max(lines.x, lines.y) * g.grid_color.a);
 }
 
 // UV wireframe in the 2D view.
 @fragment
 fn fs_wire(i: VOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(0.9, 0.2, 0.2, g.bg.w);
+    return vec4<f32>(g.wire_color.rgb, g.bg.w);
 }
 
 // 3D wireframe over the shaded mesh: depth-tested, pulled slightly toward the camera so the
@@ -834,7 +881,7 @@ fn vs_wire3d(v: VIn) -> VOut {
 
 @fragment
 fn fs_wire3d(i: VOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(0.35, 0.35, 0.35, g.bg.w);
+    return vec4<f32>(g.wire_color.rgb, g.bg.w);
 }
 
 // How far overlay quads move toward the eye, as a fraction of their distance (as the wireframe does)

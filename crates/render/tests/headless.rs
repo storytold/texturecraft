@@ -565,6 +565,133 @@ fn shadows_darken_the_key_light() {
 }
 
 #[test]
+fn inspection_never_uses_an_old_divisor_or_a_mask_for_height() {
+    let Some((mut h, mut frame)) = setup() else { return };
+    frame.shade.view_mode = 1;
+    frame.shade.channel = 4;
+    frame.shade.wireframe = false;
+    upload_height(&mut h, |_, _| [0.8, 0.0, 0.0, 0.0]);
+    for masked in [false, true] {
+        let divisor = if masked { 4.0 } else { 2.0 };
+        frame.shade.inspection.divisor = divisor;
+        for ts in 0..2 {
+            let rgba = [255; 4].repeat(256 * 256);
+            if masked {
+                h.renderer.upload_aux(&h.device, &h.queue, ts, (256, 256), &rgba);
+            } else {
+                h.renderer.upload_scaled(&h.device, &h.queue, ts, texturecraft_core::Channel::Height, 4.0, &rgba).unwrap();
+            }
+        }
+        for kind in [ViewKind::Scene, ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }] {
+            frame.kind = kind;
+            let pixel = render(&mut h, &frame, "fallback_height").at(240, 180);
+            let expected = ((0.8 / divisor * 0.5 + 0.5) * 255.0_f32).round() as u8;
+            assert!(pixel.iter().all(|v| v.abs_diff(expected) <= 3), "{kind:?} mask {masked} {pixel:?}");
+        }
+    }
+}
+
+#[test]
+fn inspection_mips_filter_scaled_emission_in_linear_light() {
+    let Some((mut h, mut frame)) = setup() else { return };
+    frame.shade.view_mode = 1;
+    frame.shade.channel = 5;
+    frame.shade.wireframe = false;
+    frame.shade.inspection.divisor = 4.0;
+    frame.size = [48, 48];
+    let encode = |v| (texturecraft_texel::linear_to_srgb(v) * 255.0).round() as u8;
+    let bright = encode(1.0 / 4.0);
+    let checker: Vec<u8> = (0..256 * 256).flat_map(|i| if (i + i / 256) % 2 == 0 { [bright, 0, 0, 255] } else { [0, 0, 0, 255] }).collect();
+    for ts in 0..2 {
+        h.renderer.upload_scaled(&h.device, &h.queue, ts, texturecraft_core::Channel::Emissive, 4.0, &checker).unwrap();
+    }
+    for kind in [ViewKind::Scene, ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }] {
+        frame.kind = kind;
+        let pixel = render(&mut h, &frame, "scaled_emission").at(24, 24);
+        assert!(pixel[0].abs_diff(encode(0.5 / 4.0)) <= 4, "{kind:?} {pixel:?}");
+    }
+}
+
+#[test]
+fn inspection_shows_each_component_and_signed_height_in_both_views() {
+    use texturecraft_core::ViewComponent;
+    let Some((mut h, mut frame)) = setup() else { return };
+    fill(&mut h, &[0, 1], DisplayKind::BaseColor, &[48, 113, 207, 165]);
+    frame.shade.view_mode = 1;
+    frame.shade.wireframe = false;
+    frame.shade.solo_lit = true;
+    for kind in [ViewKind::Scene, ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 }] {
+        frame.kind = kind;
+        frame.shade.channel = 0;
+        for (component, expected) in [(ViewComponent::Red, 48), (ViewComponent::Green, 113), (ViewComponent::Blue, 207), (ViewComponent::Alpha, 165)] {
+            frame.shade.inspection.component = component;
+            let pixel = render(&mut h, &frame, "component").at(240, 180);
+            assert!(pixel.iter().all(|v| v.abs_diff(expected) <= 3), "{kind:?} {component:?} {pixel:?}");
+        }
+        frame.shade.channel = 4;
+        frame.shade.inspection.component = ViewComponent::All;
+        frame.shade.inspection.signed_colors = true;
+        frame.shade.inspection.positive = [0, 255, 0];
+        frame.shade.inspection.negative = [255, 0, 0];
+        for (height, index) in [(-0.75, 0), (0.75, 1)] {
+            upload_height(&mut h, |_, _| [height, 0.0, 0.0, 0.0]);
+            let pixel = render(&mut h, &frame, "height_sign").at(240, 180);
+            assert!(pixel[index] > 200 && pixel[1 - index] < 5, "{kind:?} {height} {pixel:?}");
+        }
+    }
+}
+
+#[test]
+fn inspection_green_reads_the_normal_map_before_shading() {
+    let Some((mut h, mut frame)) = setup() else { return };
+    let tilted: Vec<u8> = [0.0, 0.8, 0.6, 0.5].into_iter().flat_map(|v| half::f16::from_f32(v).to_le_bytes()).collect();
+    fill(&mut h, &[0, 1], DisplayKind::Normal, &tilted);
+    frame.shade.view_mode = 1;
+    frame.shade.channel = 3;
+    frame.shade.normal_y = -1.0;
+    frame.shade.inspection.component = texturecraft_core::ViewComponent::Green;
+    let pixel = render(&mut h, &frame, "normal_green").at(240, 180);
+    assert!(pixel.iter().all(|v| v.abs_diff(230) <= 3), "{pixel:?}");
+}
+
+#[test]
+fn inspection_grid_follows_zoom_and_axis_and_wire_color_reaches_both_views() {
+    use texturecraft_render::renderer::grid_step;
+    let Some((mut h, mut frame)) = setup() else { return };
+    let mut closer = frame.camera;
+    closer.distance *= 0.1;
+    assert!(grid_step(&closer) < grid_step(&frame.camera));
+    frame.shade.wireframe = false;
+    let baseline = render(&mut h, &frame, "plain");
+    frame.shade.inspection.grid = true;
+    frame.shade.inspection.grid_color = [255, 0, 0];
+    frame.shade.inspection.grid_opacity = 0.0;
+    assert_same(&baseline, &render(&mut h, &frame, "transparent_grid"), "zero grid opacity");
+    frame.shade.inspection.grid_opacity = 1.0;
+    let grid = render(&mut h, &frame, "grid");
+    assert!(baseline.px != grid.px, "the grid appears on a plain background");
+    assert_eq!(baseline.at(240, 180), grid.at(240, 180), "the mesh hides the grid");
+    frame.shade.inspection.grid_axis = texturecraft_core::GridAxis::X;
+    let side = render(&mut h, &frame, "side_grid");
+    assert!(side.px != grid.px);
+    frame.kind = ViewKind::Uv { ts: 0, zoom: 1.0, pan: [0.0; 2], rotation: 0.0 };
+    let uv = render(&mut h, &frame, "uv_no_grid");
+    frame.shade.inspection.grid = false;
+    assert_same(&uv, &render(&mut h, &frame, "uv_plain"), "no grid in UV");
+    frame.shade.wireframe = true;
+    frame.shade.wireframe_3d = true;
+    frame.shade.wireframe_opacity = 1.0;
+    for kind in [frame.kind, ViewKind::Scene] {
+        frame.kind = kind;
+        frame.shade.inspection.wire_color = [255, 0, 0];
+        let red = render(&mut h, &frame, "wire_red");
+        frame.shade.inspection.wire_color = [0, 255, 0];
+        let green = render(&mut h, &frame, "wire_green");
+        assert!(red.px.as_chunks::<4>().0.iter().zip(green.px.as_chunks::<4>().0).any(|(a, b)| a[0] > b[0] && a[1] < b[1]), "{kind:?}");
+    }
+}
+
+#[test]
 fn wireframe_3d_overlays_the_mesh() {
     let Some((mut h, frame)) = setup() else { return };
     let a = render(&mut h, &frame, "wire3d_off");

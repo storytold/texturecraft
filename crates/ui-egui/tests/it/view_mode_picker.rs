@@ -2,7 +2,7 @@
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT, Queryable as _};
 use texturecraft_engine::ViewMode;
 use texturecraft_ui_egui::TextureCraftApp;
 
@@ -70,4 +70,26 @@ fn removing_the_shown_image_brings_the_material_back() {
     h.run_steps(3);
     assert_eq!(h.state().session.view, ViewMode::Material);
     picker(&h, "Material");
+}
+
+#[test]
+fn display_settings_offers_the_unlit_switch_on_by_default() {
+    let mut h = harness();
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.display");
+    h.run_steps(4);
+    // The display page only lays out the controls in view
+    h.get_by_role_and_label(Role::Tab, "Visualization settings").click();
+    h.run_steps(25);
+
+    let label = "Display solo view without lighting (unlit)";
+    assert!(h.state().session.doc.project.display.solo_unlit);
+    assert!(h.get_by_label(label).accesskit_node().is_disabled());
+    h.state_mut().session.view = ViewMode::Channel(texturecraft_engine::core::Channel::BaseColor);
+    h.run_steps(3);
+    h.get_by_label(label).scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label(label).click();
+    h.run_steps(3);
+    assert!(!h.state().session.doc.project.display.solo_unlit, "the switch turns the lighting on for channel views");
 }
