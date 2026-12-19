@@ -326,13 +326,14 @@ fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
         set(app, json!({"taa": on}));
     }
     let display = app.session.doc.project.display.clone();
-    if let Some(samples) = sample_slider(ui, "Still frames", display.taa_samples, DisplaySettings::MAX_TAA_SAMPLES, taa) {
+    if let Some(samples) = sample_slider(ui, TAA_TRACK, "Still frames", display.taa_samples, DisplaySettings::MAX_TAA_SAMPLES, taa) {
         set(app, json!({"taaSamples": samples}));
     }
     let bias = DisplaySettings::MIP_BIAS;
     let hint = "Negative values sharpen distant textures in the 3D view. Positive values soften them.";
     let mut value = f64::from(display.mip_bias);
     let out = SliderField::new(tr("Mip level bias"), Bind::bound(&mut value), f64::from(*bias.start())..=f64::from(*bias.end()))
+        .automation_key(MIP_TRACK)
         .step(0.01)
         .typed_decimals(2)
         .field_decimals(FieldDecimals::Fixed(2))
@@ -371,10 +372,62 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
+const TAA_TRACK: &str = "display.taaSamples";
+pub(crate) const SSS_TRACK: &str = "shader.sssSamples";
+const MIP_TRACK: &str = "display.mipBias";
+
+/// The shared slider processes all nudges before its SetValue. For these tracks, fold nudges
+/// following the last absolute request into that request so each limit is applied in order.
+pub(crate) fn order_quality_actions(ctx: &egui::Context, input: &mut egui::RawInput) {
+    use craft::ui::runtime::windows::WindowHost;
+    use egui::Event::AccessKitActionRequest;
+    use egui::accesskit::{Action, ActionData};
+
+    if !input.events.iter().any(|e| matches!(e, AccessKitActionRequest(r) if r.action == Action::SetValue)) {
+        return;
+    }
+    let Some(tree) = WindowHost::of(ctx).access_tree(input.viewport_id) else { return };
+    let bias = DisplaySettings::MIP_BIAS;
+    for (key, min, max, tick) in [
+        (TAA_TRACK, 1.0, f64::from(DisplaySettings::MAX_TAA_SAMPLES), 1.0),
+        (SSS_TRACK, 1.0, f64::from(DisplaySettings::MAX_SSS_SAMPLES), 1.0),
+        (MIP_TRACK, f64::from(*bias.start()), f64::from(*bias.end()), 0.01),
+    ] {
+        for track in tree.find_key(key) {
+            let Some((index, target_tree, value)) = input.events.iter().enumerate().rev().find_map(|(index, event)| {
+                let AccessKitActionRequest(request) = event else { return None };
+                let Some(ActionData::NumericValue(value)) = &request.data else { return None };
+                (request.target_node.0 == track.raw() && request.action == Action::SetValue && value.is_finite()).then_some((
+                    index,
+                    request.target_tree,
+                    *value,
+                ))
+            }) else {
+                continue;
+            };
+            let mut next = value.clamp(min, max);
+            let nudges = input.events.extract_if(index + 1.., |event| {
+                let AccessKitActionRequest(request) = event else { return false };
+                request.target_node.0 == track.raw() && request.target_tree == target_tree && matches!(request.action, Action::Increment | Action::Decrement)
+            });
+            for event in nudges {
+                if let AccessKitActionRequest(r) = event {
+                    let step = if r.action == Action::Increment { tick } else { -tick };
+                    next = (next + step).clamp(min, max);
+                }
+            }
+            if let AccessKitActionRequest(request) = &mut input.events[index] {
+                request.data = Some(ActionData::NumericValue(next));
+            }
+        }
+    }
+}
+
 /// Use the same integral sample count field in Display and Shader Settings
-pub(crate) fn sample_slider(ui: &mut Ui, label: &'static str, current: u32, max: u32, enabled: bool) -> Option<u32> {
+pub(crate) fn sample_slider(ui: &mut Ui, track: &'static str, label: &'static str, current: u32, max: u32, enabled: bool) -> Option<u32> {
     let mut value = f64::from(current);
     SliderField::new(tr(label), Bind::bound(&mut value), 1.0..=f64::from(max))
+        .automation_key(track)
         .step(1.0)
         .typed_decimals(0)
         .field_decimals(FieldDecimals::Fixed(0))
