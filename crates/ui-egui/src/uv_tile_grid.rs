@@ -4,9 +4,9 @@
 //! [`hover_label`], a member of the view's furniture.
 
 use craft::behavior::kurbo::{Point, Rect as DocRect};
-use craft::behavior::{CanvasView, Input, Metrics};
+use craft::behavior::{CanvasView, Input, Metrics, PartKey};
 use craft::ui::canvas::canvas_space;
-use craft::ui::contract::{Access, Common, Component, Cx, MeasureCx, PaintUi, Props as _, Role};
+use craft::ui::contract::{Access, Common, Component, Cx, MeasureCx, Name, PaintUi, Props as _, Role};
 use craft::ui::primitives::{Draw, PaintShape, StrokeWidth, TextRun};
 use craft::ui::runtime::env::Label;
 use craft::ui::style::{ComponentStyle, StyleColor, StyleCx, TypeRole, UiTokens};
@@ -54,6 +54,12 @@ pub(crate) fn hover_label(session: &Session, tile_info: bool, view: &CanvasView,
     let set = session.doc.project.texture_sets.get(session.ts())?;
     let grid = set.tile_grid();
     let tile = grid.and_then(|grid| tile_under(view, set, grid, hover?));
+    if tile_info
+        && let Some(tile) = tile
+        && let Some(size) = set.tile_resolutions.get(&tile)
+    {
+        return Some(format!("{} - {tile} ({size} × {size})", set.name));
+    }
     hover_label_text(&set.name, grid.is_some(), tile_info, tile)
 }
 
@@ -102,6 +108,9 @@ pub(crate) struct UvTileMarks {
     block: (f64, f64),
     /// The tiles the set paints, by UDIM number.
     tiles: Vec<u32>,
+    sizes: std::collections::BTreeMap<u32, u32>,
+    inherited: (u32, u32),
+    visible_labels: Vec<(u32, Rect)>,
     /// Whether the tiles' numbers show (the view header's tile info).
     numbers: bool,
 }
@@ -111,7 +120,17 @@ impl UvTileMarks {
     pub(crate) fn new(label: impl Into<Label>, set: &TextureSet, grid: TileGrid, numbers: bool) -> Self {
         let mut tiles = set.uv_tiles.clone();
         tiles.sort_unstable();
-        UvTileMarks { common: Common::new(), grid, block: block_texels(set, grid), tiles, numbers }.label(label)
+        UvTileMarks {
+            common: Common::new(),
+            grid,
+            block: block_texels(set, grid),
+            tiles,
+            sizes: set.tile_resolutions.clone(),
+            inherited: (set.resolution, set.height()),
+            visible_labels: Vec::new(),
+            numbers,
+        }
+        .label(label)
     }
 }
 
@@ -152,6 +171,7 @@ impl Component for UvTileMarks {
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
+        self.visible_labels.clear();
         let Some(space) = canvas_space(&cx.env) else { return };
         let view = space.view;
         let visible = view.visible();
@@ -195,16 +215,27 @@ impl Component for UvTileMarks {
                     continue;
                 }
                 if self.tiles.binary_search(&udim).is_ok() {
-                    number_box(&draw, corner, udim, cx.style);
+                    let label = self.sizes.get(&udim).map(|size| format!("{udim} ({size} × {size})"));
+                    let width = (block_width * view.zoom) as f32 - 3.0 * cx.style.inset;
+                    let bounds = number_box(&draw, corner, udim, cx.style, label, width).intersect(view.rect);
+                    if bounds.is_positive() {
+                        self.visible_labels.push((udim, bounds));
+                    }
                 } else {
-                    draw.faded(EMPTY_NUMBER_STRENGTH, |draw| number_box(draw, corner, udim, cx.style));
+                    draw.faded(EMPTY_NUMBER_STRENGTH, |draw| {
+                        number_box(draw, corner, udim, cx.style, None, f32::INFINITY);
+                    });
                 }
             }
         }
     }
 
     fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
-        access.role(Role::None);
+        const TILE: PartKey = PartKey::new("tile");
+        for &(udim, bounds) in &self.visible_labels {
+            let (width, height) = self.sizes.get(&udim).map_or(self.inherited, |&size| (size, size));
+            access.node(TILE.at(u64::from(udim)), Role::LABEL).bounds(bounds).name = Name::Text(format!("{udim} ({width} × {height})"));
+        }
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> Response {
@@ -219,14 +250,15 @@ fn number_box_size(draw: &Draw<'_>, style: &UvTileMarksStyle) -> Vec2 {
 }
 
 /// `udim` in a small box whose lower-left corner is the style's inset from the tile's lower-left corner at `corner`
-fn number_box(draw: &Draw<'_>, corner: Pos2, udim: u32, style: &UvTileMarksStyle) {
-    let run = TextRun::new(udim.to_string()).role(TypeRole::Caption).color(style.number);
-    let layout = draw.layout(&run, f32::INFINITY);
+fn number_box(draw: &Draw<'_>, corner: Pos2, udim: u32, style: &UvTileMarksStyle, label: Option<String>, width: f32) -> Rect {
+    let layout = |label: String| draw.layout(&TextRun::new(label).role(TypeRole::Caption).color(style.number), f32::INFINITY);
+    let layout = label.map(layout).filter(|text| text.size().x <= width).unwrap_or_else(|| layout(udim.to_string()));
     let padding = Vec2::splat(style.inset);
     let box_size = layout.size() + padding * 2.0;
     let rect = Rect::from_min_size(pos2(corner.x + style.inset, corner.y - style.inset - box_size.y), box_size);
     draw.fill(&PaintShape::Rect(rect, style.corner), style.halo);
     draw.galley(rect.min + padding, &layout);
+    rect
 }
 
 #[cfg(test)]
