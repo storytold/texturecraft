@@ -33,6 +33,11 @@ fn open_settings(h: &mut Harness<'_, TextureCraftApp>) {
 /// node; the control is the node that takes the click.
 fn control<'a>(h: &'a Harness<'_, TextureCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
     h.query_by(|node| !matches!(node.role(), Role::Group | Role::Label) && node.label().as_deref() == Some(label))
+        .or_else(|| {
+            // A custom checkbox's Field owns the accessible name; the checkbox itself is the unnamed child control.
+            let field = h.get_by_role_and_label(Role::Group, label).rect();
+            h.query_all_by_role(Role::CheckBox).find(|checkbox| field.contains_rect(checkbox.rect()))
+        })
         .unwrap_or_else(|| panic!("no control labelled {label}"))
 }
 
@@ -306,10 +311,13 @@ fn a_library_location_is_added_removed_and_kept() {
     let folder = std::env::temp_dir().join(format!("tc-settings-library-{}", std::process::id()));
     open_settings(&mut h);
     open_page(&mut h, "Libraries");
+    assert_eq!(h.query_all_by_role_and_label(Role::Group, "Locations:").count(), 1, "the locations remain in one named boxed table");
     for name in ["your_assets", "starter_assets"] {
         assert!(h.query_by_label(name).is_some(), "{name} is listed");
         assert!(h.get_by_label(&format!("Remove {name}")).accesskit_node().is_disabled(), "{name} is built in");
     }
+    let remove_positions: Vec<_> = ["your_assets", "starter_assets"].into_iter().map(|name| h.get_by_label(&format!("Remove {name}")).rect().left()).collect();
+    assert_eq!(remove_positions[0], remove_positions[1], "the remove column is aligned across location rows");
 
     type_into(&mut h, "Name", "my_assets");
     type_into(&mut h, "Path", &folder.display().to_string());
@@ -317,7 +325,7 @@ fn a_library_location_is_added_removed_and_kept() {
     assert!(h.query_by_label("my_assets").is_some(), "the new location is listed");
     click(&mut h, "OK");
     let added = LibraryLocation { name: "my_assets".into(), path: folder.display().to_string() };
-    assert_eq!(h.state().ui.prefs.libraries, vec![added]);
+    assert_eq!(h.state().ui.prefs.libraries, vec![added.clone()]);
 
     let mut storage = MemoryStorage::default();
     eframe::App::save(h.state_mut(), &mut storage);
@@ -327,8 +335,39 @@ fn a_library_location_is_added_removed_and_kept() {
     open_settings(&mut h);
     open_page(&mut h, "Libraries");
     click(&mut h, "Remove my_assets");
+    let draft_libraries = &h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.libraries;
+    assert!(draft_libraries.is_empty(), "removal updates the working copy; remaining locations: {draft_libraries:?}");
+    assert_eq!(h.state().ui.prefs.libraries, vec![added.clone()], "removal waits for OK");
     click(&mut h, "OK");
     assert!(h.state().ui.prefs.libraries.is_empty());
+}
+
+#[test]
+fn general_settings_keep_the_searchable_camera_and_uv_sliders_and_inverse_controls() {
+    let mut h = harness(Session::closed().unwrap());
+    open_settings(&mut h);
+
+    for label in ["Rotation speed", "Zoom speed", "Wheel speed", "Default UV scale for materials"] {
+        assert!(h.query_by_role_and_label(Role::Slider, label).is_some(), "{label} is a slider");
+    }
+    assert!(h.query_by_label("The keyboard helper and selected-material view preferences are saved for future use.").is_some());
+    assert_eq!(h.query_all_by_role_and_label(Role::CheckBox, "Inverse direction").count(), 2);
+    let axes_label = h.get_by_role_and_label(Role::Label, "Show world axes").rect();
+    let axes_checkbox = control(&h, "Show world axes").rect();
+    assert!(axes_checkbox.left() > axes_label.left(), "the control follows its left-column label");
+
+    let zoom_y = h.get_by_role_and_label(Role::Slider, "Zoom speed").rect().center().y;
+    let wheel_y = h.get_by_role_and_label(Role::Slider, "Wheel speed").rect().center().y;
+    let inverse_y: Vec<_> = h.query_all_by_role_and_label(Role::CheckBox, "Inverse direction").map(|checkbox| checkbox.rect().center().y).collect();
+    assert!(inverse_y.iter().any(|y| (y - zoom_y).abs() < 8.0), "Zoom's inverse control shares its row");
+    assert!(inverse_y.iter().any(|y| (y - wheel_y).abs() < 8.0), "Wheel's inverse control shares its row");
+
+    let search = h.get_by_role_and_label(Role::TextInput, "Search settings");
+    assert!(search.rect().width() > 0.0, "the preferences search remains available");
+    search.type_text("Wheel speed");
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::Slider, "Wheel speed").is_some());
+    assert!(h.query_by_role_and_label(Role::Slider, "Rotation speed").is_none());
 }
 
 #[test]
@@ -377,9 +416,12 @@ fn the_libraries_page_hides_the_add_row_with_a_project_open_and_explains_the_def
     open_page(&mut h, "Libraries");
     assert!(h.query_by_label(PROJECT_OPEN_NOTE).is_none());
     assert!(h.query_by_role_and_label(Role::TextInput, "Name").is_some());
+    h.get_by_label("Remove your_assets").scroll_to_me();
+    h.run_steps(3);
     h.get_by_label("Remove your_assets").hover();
-    h.run_steps(6);
-    assert!(h.query_by_label(DEFAULT_LIBRARY_NOTE).is_some(), "the default library's minus says why it is off");
+    h.run_steps(60);
+    let reason = h.get_by_label("Remove your_assets").accesskit_node().description();
+    assert_eq!(reason.as_deref(), Some(DEFAULT_LIBRARY_NOTE), "the disabled default-library button exposes its reason");
 }
 
 #[test]
@@ -395,7 +437,7 @@ fn gpu_raytracing_is_on_and_checkable_with_a_gpu_and_off_and_disabled_without() 
     open_settings(&mut h);
     let supported = texturecraft_render::gpu_bake::raytracing_available();
 
-    let check = h.get_by_role_and_label(Role::CheckBox, "Enable GPU raytracing");
+    let check = control(&h, "Enable GPU raytracing");
     assert_eq!(!check.accesskit_node().is_disabled(), supported, "it can be changed exactly when there is a GPU");
     assert_eq!(toggled(&h, "Enable GPU raytracing"), supported, "it is on exactly when there is a GPU");
     assert_eq!(h.query_by_label(GPU_RAYTRACING_UNAVAILABLE).is_some(), !supported, "the note shows with no GPU and only then");
