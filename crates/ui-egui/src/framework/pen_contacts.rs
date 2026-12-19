@@ -16,7 +16,7 @@ impl PenContacts {
     /// Marks Windows Ink contacts while the native reader still knows which pointer came from the pen.
     #[cfg(windows)]
     pub fn mark_input(&mut self, raw: &mut RawInput) {
-        self.mark(raw, craft_tablet::windows_ink::pen_pointer_id());
+        self.mark(raw, craft::tablet::windows_ink::pen_pointer_id());
     }
 
     fn mark(&mut self, raw: &mut RawInput, current_pen_id: Option<u32>) {
@@ -93,13 +93,13 @@ pub(crate) fn is_pen(id: TouchId) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use craft_host::target::{Caps, Os, ShellInfo};
-    use craft_ui::runtime::{
+    use craft::host::target::{Caps, Os, ShellInfo};
+    use craft::ui::runtime::{
         InstallSpec,
         env::RootEnv,
         frame::{FrameInput, set_input},
     };
-    use craft_window::system::{FakeSystem, HeldButtons};
+    use craft::window::system::{FakeSystem, HeldButtons};
     use egui::{Modifiers, PointerButton, TouchDeviceId, TouchPhase, pos2};
     use egui_kittest::Harness;
 
@@ -112,7 +112,7 @@ mod tests {
         let shell = ShellInfo::default().os(Os::Windows).caps(Caps::native(Os::Windows));
         let mut harness = Harness::builder()
             .with_context_setup(move |ctx| {
-                craft_ui::runtime::install(ctx, InstallSpec::new(shell, system)).unwrap();
+                craft::ui::runtime::install(ctx, InstallSpec::new(shell, system)).unwrap();
                 ctx.add_plugin(PenContactFilter);
             })
             .build_ui_state(
