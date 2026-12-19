@@ -575,6 +575,8 @@ fn a_gpu_fallback_reports_a_cancelled_save() {
                 back.request_focus();
             }
             crate::notices::show(app, ui);
+            // This harness has no AppShell to display the queue and announce each new toast.
+            craft::ui::notices::ToastStack::show(ui, &craft::ui::runtime::env::WindowKey::main(), ui.max_rect());
         },
         app,
     );
@@ -582,7 +584,7 @@ fn a_gpu_fallback_reports_a_cancelled_save() {
     harness.run_steps(2);
     let message = super::tr("Saving the render was cancelled. Retry when the new render is ready.");
     assert!(harness.state().notices.shown().iter().any(|toast| toast.error && toast.text == message));
-    assert!(harness.get_all_by_label(message).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite));
+    assert!(harness.get_all_by_label(message).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Assertive));
     assert!(harness.get_by_label("Back to painting").is_focused());
 }
 
