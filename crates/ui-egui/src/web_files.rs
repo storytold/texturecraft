@@ -253,14 +253,14 @@ pub(crate) fn continue_drop(app: &mut TextureCraftApp, mut paths: std::collectio
     let queue_before_drop = app.ui.windows.import_resources.as_ref().map(|window| (window.opening_id, window.rows.len()));
 
     let mut rejection_announced = false;
-    let mut images = Vec::new();
+    let mut resources = Vec::new();
     while let Some(path) = paths.pop_front() {
-        if is_image_path(&path) {
-            images.push(path);
+        if is_image_path(&path) || crate::import_resources::is_brush(&path) {
+            resources.push(path);
             continue;
         }
 
-        crate::import_resources::queue_dropped_images(app, std::mem::take(&mut images), &mut rejection_announced);
+        crate::import_resources::queue_dropped_resources(app, std::mem::take(&mut resources), &mut rejection_announced);
 
         let display_path = path.display().to_string();
         let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("");
@@ -277,7 +277,7 @@ pub(crate) fn continue_drop(app: &mut TextureCraftApp, mut paths: std::collectio
         return;
     }
 
-    crate::import_resources::queue_dropped_images(app, images, &mut rejection_announced);
+    crate::import_resources::queue_dropped_resources(app, resources, &mut rejection_announced);
     crate::import_resources::announce_drop_additions(app, queue_before_drop);
 }
 

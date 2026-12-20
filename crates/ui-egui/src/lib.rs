@@ -942,7 +942,7 @@ impl TextureCraftApp {
 
         match texturecraft_engine::execute(&mut self.session, id, &params) {
             Ok(value) => {
-                if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
+                if matches!(id, "brush.preset.store" | "brush.preset.import" | "brush.preset.rename" | "brush.preset.delete") {
                     self.thumbs.refresh_saved_files();
                 }
 

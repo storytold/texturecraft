@@ -190,6 +190,55 @@ fn added_files_are_listed_and_import_keeps_their_names() {
 }
 
 #[test]
+fn picked_and_dropped_presets_join_my_brushes_only_on_import() {
+    let dir = TempDir::new("import-resources-brushes");
+    let named = dir.join("export.TCBRUSH");
+    let loose = dir.join("Loose.tcbrush");
+    let mut h = app();
+    let library = dir.join("library");
+    h.state_mut().session.load_brush_presets(library.clone());
+    h.state_mut().run("brush.preset.store", json!({"name": "Ink pen"})).unwrap();
+    h.state_mut().run("brush.preset.export", json!({"name": "Ink pen", "path": named})).unwrap();
+    h.state_mut().run("brush.preset.delete", json!({"name": "Ink pen"})).unwrap();
+    h.state_mut().run("brush.preset.save", json!({"path": loose})).unwrap();
+
+    invoke(&mut h);
+    add(&mut h, &[named]);
+    h.input_mut().dropped_files = vec![dropped_path::handle(loose)];
+    h.run_steps(3);
+    assert!(row(&h, "export.TCBRUSH").is_some() && row(&h, "Loose.tcbrush").is_some());
+    assert!(h.state().session.brush_presets.list.is_empty());
+
+    click(&mut h, "Import");
+
+    assert!(!is_open(&h));
+    assert!(resources(&h).is_empty());
+    let presets = &h.state().session.brush_presets;
+    assert!(presets.find("Ink pen").is_some() && presets.find("Loose").is_some());
+    assert!(library.join("Ink_pen.tcbrush").is_file() && library.join("Loose.tcbrush").is_file());
+}
+
+#[test]
+fn a_brush_drop_without_a_project_still_requires_confirmation() {
+    let dir = TempDir::new("drop-brush-no-project");
+    let file = dir.join("Loose.tcbrush");
+    let mut h = app();
+    h.state_mut().session.load_brush_presets(dir.join("library"));
+    h.state_mut().run("brush.preset.save", json!({"path": file})).unwrap();
+    h.state_mut().run("file.close", json!({})).unwrap();
+    h.run_steps(3);
+
+    h.input_mut().dropped_files = vec![dropped_path::handle(file)];
+    h.run_steps(3);
+    assert!(row(&h, "Loose.tcbrush").is_some());
+    assert!(h.state().session.brush_presets.list.is_empty());
+    click(&mut h, "Import");
+
+    assert!(!h.state().session.project_open);
+    assert!(h.state().session.brush_presets.find("Loose").is_some());
+}
+
+#[test]
 fn dropped_images_wait_for_a_usage_and_merge_into_the_open_dialog() {
     let dir = TempDir::new("import-resources-drop");
     let alpha = png(&dir, "brush.PNG");
