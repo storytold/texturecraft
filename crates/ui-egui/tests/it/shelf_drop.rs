@@ -120,6 +120,37 @@ fn material_part_drop_tracks_ctrl_until_release_and_undo_removes_the_layer() {
     assert_eq!(stack_sizes(&h), before);
 }
 
+/// Drags copper over the Base and releases it with `at_release` held; the keys change to `at_delivery` only after the
+/// release frame, when the view takes the drop. Returns the new top-level layer of the Base's stack.
+fn drop_copper_on_base_as_keys_change(at_release: Modifiers, at_delivery: Modifiers) -> Option<Vec<String>> {
+    let mut h = sample_app();
+    let base = point_over(&h, Some(1));
+    let before: Vec<_> = h.state().session.doc.project.texture_sets[1].stack.clone();
+    start_drag(&mut h, Asset::Material("copper"), base);
+    h.event(Event::ModifiersChanged(at_release));
+    h.run_steps(2);
+    h.event(Event::PointerButton { pos: base, button: PointerButton::Primary, pressed: false, modifiers: at_release });
+    h.step();
+    assert_eq!(h.state().session.doc.project.texture_sets[1].stack, before, "the view takes the drop in the frame after the release");
+    h.event(Event::ModifiersChanged(at_delivery));
+    h.run_steps(2);
+
+    let s = &h.state().session;
+    let added: Vec<_> = s.doc.project.texture_sets[1].stack.iter().filter(|id| !before.contains(id)).copied().collect();
+    let [layer] = added[..] else { panic!("one new layer on the Base, got {added:?}") };
+    s.doc.project.layer(layer).unwrap().geometry_mask.clone()
+}
+
+#[test]
+fn ctrl_held_at_release_drops_on_the_part_even_if_let_go_before_delivery() {
+    assert_eq!(drop_copper_on_base_as_keys_change(Modifiers::CTRL, Modifiers::NONE), Some(vec!["Base".to_owned()]));
+}
+
+#[test]
+fn ctrl_pressed_after_a_plain_release_still_drops_on_the_whole_set() {
+    assert_eq!(drop_copper_on_base_as_keys_change(Modifiers::NONE, Modifiers::CTRL), None);
+}
+
 #[test]
 fn a_material_dropped_on_another_set_goes_to_that_set_and_selects_it() {
     let mut harness = sample_app();
