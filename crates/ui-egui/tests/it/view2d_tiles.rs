@@ -109,3 +109,19 @@ fn inspection_follows_the_channel_and_grid_in_the_view() {
     assert!(h.query_by_label("Height / Alpha (opacity)").is_some());
     assert!(h.get_by_label("Color by sign").accesskit_node().is_disabled());
 }
+
+#[test]
+fn display_settings_offers_the_unlit_switch_on_by_default() {
+    use texturecraft_engine::{ViewMode, core::Channel};
+    let label = "Display solo view without lighting (unlit)";
+    let mut h = display_settings_app();
+    assert!(h.state().session.doc.project.display.solo_unlit);
+    assert!(h.get_by_label(label).accesskit_node().is_disabled(), "the switch is for channel views");
+    h.state_mut().session.view = ViewMode::Channel(Channel::BaseColor);
+    h.run_steps(SETTLE_FRAMES);
+    h.get_by_label(label).scroll_to_me();
+    h.run_steps(SETTLE_FRAMES);
+    h.get_by_label(label).click();
+    h.run_steps(SETTLE_FRAMES);
+    assert!(!h.state().session.doc.project.display.solo_unlit, "the switch turns the lighting on for channel views");
+}
