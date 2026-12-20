@@ -283,6 +283,21 @@ fn extra_uv_budget_includes_the_second_layout_during_reopen_and_rebuild() {
 }
 
 #[test]
+fn embedded_mesh_report_needs_only_the_original_layout() {
+    let original = embedded_gltf();
+    let mut scene: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    for primitive in scene["meshes"][0]["primitives"].as_array_mut().unwrap() {
+        primitive["attributes"]["TEXCOORD_1"] = 2.into();
+    }
+    let bytes = serde_json::to_vec(&scene).unwrap();
+
+    let report = embedded_mesh_report("test.gltf", &bytes).unwrap();
+
+    assert_eq!(report, import_mesh_bytes("test.gltf", &original).unwrap().report);
+    assert!(embedded_mesh_report("test.gltf", &bytes[..bytes.len() / 2]).is_err());
+}
+
+#[test]
 fn extra_uv_budget_on_reopen_does_not_hide_invalid_mesh_or_layout_data() {
     let mut scene: serde_json::Value = serde_json::from_slice(&embedded_gltf()).unwrap();
     scene["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"] = 2.into();

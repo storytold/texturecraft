@@ -334,6 +334,12 @@ pub fn reopen_mesh_geometry(file_name: &str, bytes: &[u8], saved_layout: Option<
     Ok((mesh, omitted))
 }
 
+/// Report on the embedded file's original UV layout, including any automatic unwrap.
+/// The report needs only the first layout, so never allocate flattened secondary UV arrays.
+pub fn embedded_mesh_report(file_name: &str, bytes: &[u8]) -> Result<MeshReport> {
+    Ok(finish(read(file_name, bytes, MeshUse::Reopen(0))?, false)?.report)
+}
+
 /// The UV of every triangle corner, in index order: a layout that [`import_mesh_bytes_with_layout`]
 /// applies to the same mesh file again.
 pub fn corner_uvs(mesh: &Mesh) -> Vec<Vec2> {

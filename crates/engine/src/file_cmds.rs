@@ -270,6 +270,15 @@ impl Session {
         }
     }
 
+    fn record_uv_set_omissions(&mut self, omitted_uv_sets: usize) {
+        self.omitted_uv_sets = omitted_uv_sets;
+        if omitted_uv_sets > 0 {
+            self.log.warn("Importer", "Additional glTF UV sets exceeded the file work memory budget. Only the working UV layout was loaded. The embedded mesh still contains the other layouts.");
+        }
+
+        self.log.warnings("Importer", self.uv_set_limit_warning());
+    }
+
     fn from_mesh_source(file_name: &str, bytes: Cow<'_, [u8]>, resolution: u32, name: &str, uv_tiles: Option<bool>, rebuild_uvs: bool) -> Result<Session> {
         let imported = texturecraft_formats::mesh_import::import_mesh_bytes_with_uvs(file_name, &bytes, rebuild_uvs).map_err(fe)?;
         let extension = ext_of(file_name);
@@ -359,11 +368,7 @@ impl Session {
         session.sync_images();
         session.load_bake_meshes(project_file.high_poly, project_file.cage);
         session.load_bake_paint(project_file.bake_paint);
-        session.omitted_uv_sets = omitted_uv_sets;
-        if omitted_uv_sets > 0 {
-            session.log.warn("Importer", "Additional glTF UV sets exceeded the file work memory budget. Only the working UV layout was loaded. The embedded mesh still contains the other layouts.");
-        }
-        session.log.warnings("Importer", session.uv_set_limit_warning());
+        session.record_uv_set_omissions(omitted_uv_sets);
         session.log.performance(format!(
             "CPU project setup: mesh {} ms, UV and mesh indexes {} ms, resources {} ms ({} texture sets)",
             mesh_time.duration_since(start).as_millis(),
@@ -908,7 +913,7 @@ fn reimport(s: &mut Session, p: &Value) -> Result<Value> {
 fn change_mesh(s: &mut Session, p: &Value) -> Result<Value> {
     let path = native::path_param(p, "path", "file.changeMesh")?;
     let file = native::read_mesh("file.changeMesh", path)?;
-    let reply = s.replace_mesh(Some(file), crate::commands::boolp(p, "preserveStrokes").unwrap_or(true), false)?;
+    let reply = s.replace_mesh(Some(file), crate::commands::boolp(p, "preserveStrokes").unwrap_or(true), false, u64::MAX)?;
 
     // Keep following the original path if the swap fails
     s.doc.project.mesh_path = native::absolute(path);
@@ -927,21 +932,28 @@ impl Session {
     /// With `preserve_strokes`, painted pixels follow the surface. The reply includes
     /// `preserved` when preservation was requested.
     pub fn reimport_mesh(&mut self, file: Option<texturecraft_formats::MeshFile>, preserve_strokes: bool) -> Result<Value> {
-        self.replace_mesh(file, preserve_strokes, self.doc.project.mesh_rebuild_uvs)
+        self.replace_mesh(file, preserve_strokes, self.doc.project.mesh_rebuild_uvs, u64::MAX)
     }
 
-    fn replace_mesh(&mut self, file: Option<texturecraft_formats::MeshFile>, preserve_strokes: bool, rebuild_uvs: bool) -> Result<Value> {
-        let (mesh, replacement_source, warnings, mesh_file) = match file {
+    fn replace_mesh(
+        &mut self,
+        file: Option<texturecraft_formats::MeshFile>,
+        preserve_strokes: bool,
+        rebuild_uvs: bool,
+        max_extra_uv_bytes: u64,
+    ) -> Result<Value> {
+        let (mesh, omitted_uv_sets, replacement_source, warnings, mesh_file) = match file {
             Some(file) => {
                 let mesh = import_mesh_geometry(&file.name, &file.bytes, MeshUvSource::from_rebuild_setting(rebuild_uvs)).map_err(fe)?;
-                (mesh, Some((ext_of(&file.name), file.bytes)), file.warnings, leaf_of(&file.name))
+                (mesh, 0, Some((ext_of(&file.name), file.bytes)), file.warnings, leaf_of(&file.name))
             }
             None => match &self.mesh_source {
                 Some((ext, bytes)) => {
                     let layout = self.saved_uv_source().map(|source| texturecraft_formats::mesh_import::corner_uvs(source));
                     let name = stored_mesh_name(&self.doc.project, ext);
-                    let mesh = import_mesh_geometry(&name, bytes, layout.as_deref().map_or(MeshUvSource::FromFile, MeshUvSource::Saved)).map_err(fe)?;
-                    (mesh, None, Vec::new(), self.doc.project.mesh_file.clone())
+                    let (mesh, omitted) =
+                        texturecraft_formats::mesh_import::reopen_mesh_geometry(&name, bytes, layout.as_deref(), max_extra_uv_bytes).map_err(fe)?;
+                    (mesh, omitted, None, Vec::new(), self.doc.project.mesh_file.clone())
                 }
                 None => return Err(bad("file.reimportMesh", "built-in meshes can't be reimported; give `path`")),
             },
@@ -988,7 +1000,7 @@ impl Session {
         if next.mesh_source.is_none() {
             next.mesh_source = self.mesh_source.take();
         }
-        next.log.warnings("Importer", next.uv_set_limit_warning());
+        next.record_uv_set_omissions(omitted_uv_sets);
 
         self.switch_to(next);
 
@@ -2150,14 +2162,19 @@ f 1/1 2/2 3/3
         }
     }
 
-    #[test]
-    fn extra_uv_sets_over_budget_leave_the_saved_layout_and_stroke_replay_intact() {
+    fn painted_quad_with_rebuilt_uvs() -> Session {
         let glb = unnamed_quad_glb(true);
         let mut session = Session::from_mesh_bytes_with_uvs("quad.glb", &glb, 128, "quad", None, true).unwrap();
         assert_ne!(session.source.uvs, session.source.extra_uvs[0]);
         crate::execute(&mut session, "layer.add.paint", &json!({})).unwrap();
         let viewport = Vec2::splat(500.0);
         session.stroke_points(&[viewport * 0.5], viewport).unwrap();
+        session
+    }
+
+    #[test]
+    fn extra_uv_sets_over_budget_leave_the_saved_layout_and_stroke_replay_intact() {
+        let session = painted_quad_with_rebuilt_uvs();
         let bytes = session.to_project_bytes().unwrap();
         let saved = texturecraft_formats::load_project_bytes(&bytes).unwrap();
         assert!(saved.stroke_replay.is_some());
@@ -2180,6 +2197,28 @@ f 1/1 2/2 3/3
             assert_eq!(recovered.source.extra_uvs, session.source.extra_uvs);
             crate::execute(&mut reopened, "textureSet.resolution", &json!({"resolution": 256})).unwrap();
             assert!(reopened.log.iter().any(|entry| entry.message.contains("Replayed 1 recorded paint strokes")));
+        }
+    }
+
+    #[test]
+    fn extra_uv_sets_can_be_omitted_and_recovered_on_embedded_reimport() {
+        let session = painted_quad_with_rebuilt_uvs();
+        let first_copy = (session.source.indices.len() * size_of::<Vec2>()) as u64;
+        for budget in [0, first_copy] {
+            let mut reopened = Session::from_project_file_with_uv_budget(session.project_file(), budget).unwrap();
+
+            reopened.replace_mesh(None, false, reopened.doc.project.mesh_rebuild_uvs, budget).unwrap();
+
+            assert!(reopened.source.same_paint_geometry(&session.source));
+            assert!(reopened.source.extra_uvs.is_empty());
+            assert_eq!(crate::inspect::session(&reopened)["mesh"]["omittedUvSets"], 1);
+            assert!(reopened.log.iter().any(|entry| entry.message.contains("UV sets") && entry.message.contains("memory budget")));
+            assert!(reopened.project_file().stroke_replay.is_some());
+
+            reopened.reimport_mesh(None, false).unwrap();
+
+            assert_eq!(reopened.source.extra_uvs, session.source.extra_uvs);
+            assert_eq!(crate::inspect::session(&reopened)["mesh"]["omittedUvSets"], 0);
         }
     }
 
