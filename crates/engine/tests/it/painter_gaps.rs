@@ -1222,16 +1222,18 @@ fn a_saved_decal_with_an_out_of_range_axis_is_repaired_on_load_and_can_be_edited
 fn layer_list_rejects_an_unknown_texture_set() {
     let mut s = session();
 
-    assert!(execute(&mut s, "layer.list", &json!({"ts": 99})).is_err(), "an unknown set is an error, not a null stack");
+    let error = execute(&mut s, "layer.list", &json!({"ts": 99})).unwrap_err().to_string();
+    assert!(error.contains("layer.list") && error.contains("99"), "{error}");
     let stack = execute(&mut s, "layer.list", &json!({"ts": 0})).unwrap();
     assert!(stack.as_array().is_some_and(|layers| !layers.is_empty()), "the real stack still lists: {stack}");
 }
 
 #[test]
-fn layer_list_rejects_a_negative_texture_set() {
+fn layer_list_rejects_negative_and_string_indices() {
     let mut s = session();
 
     assert!(execute(&mut s, "layer.list", &json!({"ts": -1})).is_err(), "a negative set index is an error, not the active set");
+    assert!(execute(&mut s, "layer.list", &json!({"ts": "0"})).is_err(), "a string must not select a set");
     let stack = execute(&mut s, "layer.list", &Value::Null).unwrap();
     assert!(stack.as_array().is_some_and(|layers| !layers.is_empty()), "without `ts` the active stack still lists: {stack}");
 }
@@ -1243,4 +1245,19 @@ fn layer_list_rejects_a_texture_set_index_that_exceeds_wasm_usize() {
     let stack = execute(&mut s, "layer.list", &json!({"ts": 0})).unwrap();
     assert!(stack.as_array().is_some_and(|layers| !layers.is_empty()), "set zero exists: {stack}");
     assert!(execute(&mut s, "layer.list", &json!({"ts": 4_294_967_296u64})).is_err(), "overflow must not select set zero");
+}
+
+#[test]
+fn layer_list_reads_another_set_without_changing_the_active_set() {
+    let mut s = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+    execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
+
+    let other = execute(&mut s, "layer.list", &json!({"ts": 0})).unwrap();
+    let omitted = execute(&mut s, "layer.list", &json!({})).unwrap();
+    let null = execute(&mut s, "layer.list", &json!({"ts": null})).unwrap();
+
+    assert_eq!(s.ts(), 1);
+    assert_eq!(other[0]["id"], s.project().texture_sets[0].stack.last().unwrap().0);
+    assert_eq!(omitted[0]["id"], s.project().texture_sets[1].stack.last().unwrap().0);
+    assert_eq!(null, omitted);
 }
