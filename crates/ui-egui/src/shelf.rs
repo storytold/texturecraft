@@ -290,8 +290,11 @@ fn show(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery) {
     let saved = [Tab::Smart, Tab::Masks].map(|kind| in_user_library && crate::shelf_tabs::shows(tab, kind));
     let mut entries: Vec<_> = matching.into_iter().filter(|(entry, _)| crate::shelf_tabs::shows(tab, entry.tab())).collect();
 
-    // Favorites first, the most recently added first, then by name
-    entries.sort_by_cached_key(|(entry, rank)| (rank.unwrap_or(usize::MAX), entry.label().to_lowercase()));
+    // Favorites first, the most recently added first, then by name; baked mesh maps follow other assets so they do not crowd out user images
+    entries.sort_by_cached_key(|(entry, rank)| {
+        let baked = matches!(entry, ShelfEntry::Image(name) if app.session.is_baked_map_resource(name));
+        (rank.unwrap_or(usize::MAX), baked, entry.label().to_lowercase())
+    });
 
     let input = GridInput { entries: &entries, matcher: matcher.as_ref(), filter: query.filter.clone(), saved, show_user_brushes };
 
