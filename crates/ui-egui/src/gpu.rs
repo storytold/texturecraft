@@ -150,6 +150,7 @@ pub struct SceneSync {
     /// picked and the set composites on the GPU)
     prewarm_pickup: Option<usize>,
     composite_work: Option<CompositeWork>,
+    layer_failed: Option<Arc<AtomicBool>>,
     pub(crate) compositor_changed: bool,
     /// The GPU memory budget setting
     memory_budget: texturecraft_render::gpu_memory::GpuMemoryBudget,
@@ -370,6 +371,13 @@ impl SceneSync {
         for dab in &self.released_dabs {
             dab.acknowledge_upload();
         }
+
+        // Even a sync that submitted nothing can invalidate a later draw for this edit
+        if !errors.is_empty()
+            && let Some(failed) = &self.layer_failed
+        {
+            failed.store(true, Ordering::Release);
+        }
         (reset, errors, waiting)
     }
 }
@@ -529,6 +537,7 @@ pub struct GpuLink {
     gpu_composite_in_flight: Arc<AtomicUsize>,
     layer_revision: Option<(u64, u64)>,
     layer_completion: Option<Arc<OnceLock<String>>>,
+    layer_failed: Option<Arc<AtomicBool>>,
     cpu_composite_started: Option<f64>,
     cpu_padding_pending: bool,
     /// A set the GPU composites waits for its padding map to continue across UV seams
@@ -749,6 +758,7 @@ pub(crate) fn init(
         gpu_composite_in_flight: Arc::default(),
         layer_revision: None,
         layer_completion: None,
+        layer_failed: None,
         cpu_composite_started: None,
         cpu_padding_pending: false,
         seam_padding_pending: false,
@@ -944,6 +954,11 @@ impl GpuLink {
     /// Read after planning the current view so a late callback cannot replace a newer edit's status.
     pub(crate) fn record_layer_completion(&mut self, session: &mut Session) -> bool {
         let Some(message) = self.layer_completion.as_ref().and_then(|completion| completion.get()) else { return false };
+        if self.layer_failed.as_ref().is_some_and(|failed| failed.load(Ordering::Acquire)) {
+            self.layer_completion = None;
+            return false;
+        }
+
         session.log.performance(message.clone());
         self.layer_completion = None;
         true
@@ -1412,10 +1427,19 @@ impl GpuLink {
         let revision = (session.mesh_id, session.revision);
 
         // An edit can replace the whole material without changing the compositor backend
-        // Retain one destination through pipeline retries and detach it on a newer edit or brush preview
-        if self.layer_revision != Some(revision) || out.compositor_changed || session.stroke_active() {
+        // A preview detaches stale callbacks but does not consume an intervening edit's revision
+        if session.stroke_active() {
+            self.layer_completion = None;
+        } else if self.layer_revision != Some(revision) || out.compositor_changed {
+            // Backend changes replace the timing callback but cannot undo an earlier failure
+            if self.layer_revision != Some(revision) {
+                self.layer_failed = None;
+            }
             self.layer_revision = Some(revision);
-            self.layer_completion = (drawing && !session.stroke_active() && !session.displaying_released_stroke()).then(Arc::default);
+            self.layer_completion = (drawing && !session.displaying_released_stroke()).then(Arc::default);
+        }
+        if self.layer_completion.is_some() {
+            out.layer_failed = Some(self.layer_failed.get_or_insert_default().clone());
         }
 
         if drawing {
@@ -2301,6 +2325,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn cancelling_a_stroke_keeps_the_intervening_fill_eligible_for_layer_completion() {
+        let mut session = Session::new_project("Cancel", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let mut gpu = link();
+        gpu.gpu_composite_enabled = true;
+        session.begin_stroke_uv(Vec2::splat(0.5), 1.0).unwrap();
+        session.cancel_stroke();
+        assert!(session.displaying_released_stroke());
+
+        session.begin_stroke_uv(Vec2::splat(0.5), 1.0).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({"color": [0.0, 1.0, 0.0]})).unwrap();
+        session.cancel_stroke();
+        assert!(!session.displaying_released_stroke());
+
+        // A pending pipeline must still be able to finish the fill
+        let pending = gpu.sync(&mut session, None, None, 0, 0.0);
+        pending.composites[0].defer();
+        drop(pending);
+        assert!(!gpu.record_layer_completion(&mut session));
+
+        gpu.sync(&mut session, None, None, 0, 0.0).composite_work.unwrap().complete(crate::now_ms());
+        assert!(gpu.record_layer_completion(&mut session));
+    }
+
+    #[test]
     fn layer_completion_follows_fill_mask_undo_and_redo_without_reporting_dabs_or_superseded_edits() {
         let mut session = Session::new_project("Feedback", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
         let mut gpu = link();
@@ -2512,6 +2560,7 @@ pub(crate) mod tests {
             gpu_composite_in_flight: Arc::default(),
             layer_revision: None,
             layer_completion: None,
+            layer_failed: None,
             cpu_composite_started: None,
             cpu_padding_pending: false,
             seam_padding_pending: false,
@@ -3057,11 +3106,19 @@ pub(crate) mod tests {
     #[test]
     fn a_gpu_composite_error_is_reported_without_a_cpu_composite() {
         let Some(mut headless) = texturecraft_render::headless::Headless::for_required_tests() else { return };
-        let mut session = Session::new_project("plane", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
-        execute(&mut session, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0]})).unwrap();
+        let mut session = Session::new_project("Layers", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+        for ts in [1, 0] {
+            execute(&mut session, "textureSet.settings", &json!({"ts": ts, "uvPadding": "2d"})).unwrap();
+            execute(&mut session, "textureSet.select", &json!({"ts": ts})).unwrap();
+            execute(&mut session, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0]})).unwrap();
+        }
         let mut link = link();
         link.gpu_composite_enabled = true;
-        let scene = link.sync(&mut session, None, None, 0, 0.0);
+        let mut scene = link.sync(&mut session, None, None, 0, 0.0);
+
+        // The second set waits for its pipeline while the first fails on the device
+        assert_eq!(scene.composites.iter().map(|submission| submission.ts).collect::<Vec<_>>(), [0, 1]);
+        scene.composites.pop().unwrap().defer();
         headless.renderer.fail_next_gpu_attempts(2);
 
         let (_, errors, _) = scene.apply_display(&mut headless.renderer, &headless.device, &headless.queue);
@@ -3073,8 +3130,15 @@ pub(crate) mod tests {
         record_recreated_uploads(&mut recreated, &[0], &scene);
         assert_eq!(recreated.get(&0), Some(&BTreeSet::new()), "the failed composite wrote nothing");
         let next = link.sync(&mut session, None, None, 0, 0.0);
-        assert!(next.composites.is_empty(), "no automatic retry before the material changes");
+        assert_eq!(next.composites.iter().map(|submission| submission.ts).collect::<Vec<_>>(), [1], "only the deferred set retries");
         assert_ne!(link.compositor_status().0, "Layers: CPU", "the set does not move to the CPU");
+
+        next.composite_work.unwrap().complete(crate::now_ms());
+        assert!(!link.record_layer_completion(&mut session), "one successful set cannot complete the failed edit");
+
+        execute(&mut session, "layer.add.fill", &json!({"color": [0.0, 1.0, 0.0]})).unwrap();
+        link.sync(&mut session, None, None, 0, 0.0).composite_work.unwrap().complete(crate::now_ms());
+        assert!(link.record_layer_completion(&mut session), "the next edit can complete normally");
     }
 
     /// A live composite that fails on the device has taken its dirty tiles: the next live composite

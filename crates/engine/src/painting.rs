@@ -1221,7 +1221,8 @@ impl Session {
                 let revision = cache.material_revision;
                 self.display_stroke_end = Some(DisplayStrokeEnd {
                     id: st.display_id,
-                    document_revision: self.revision,
+                    // Cancellation owns no edits made while the stroke was active
+                    document_revision: st.start_revision,
                     ts: st.ts,
                     previous_revision: revision,
                     revision,
