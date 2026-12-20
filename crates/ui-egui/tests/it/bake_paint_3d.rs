@@ -49,6 +49,8 @@ fn with_mesh(target: BakePaintTarget, mesh: &[u8]) -> Harness<'static, TextureCr
     ui.bake_paint_brush.value = 0.25;
     h.run_steps(4);
     assert!(h.state().ui.bake_paint_brush.on);
+    // Turning the brush on keeps the 3D-only layout: the brush paints on the model
+    assert_eq!(h.state().ui.layout, ViewLayout::Only3D);
     h
 }
 
