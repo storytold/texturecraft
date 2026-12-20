@@ -20,7 +20,9 @@ const MENU_REACH: f32 = 60.0;
 /// The types' positions in the shelf's type row (its table is crate-private)
 const MATERIALS_TYPE: usize = 0;
 const SMART_MATERIALS_TYPE: usize = 1;
-const TEXTURES_TYPE: usize = 6;
+pub(super) const ALPHAS_TYPE: usize = 5;
+pub(super) const TEXTURES_TYPE: usize = 6;
+pub(super) const ENVIRONMENTS_TYPE: usize = 7;
 
 /// How far the pointer moves from the tile before it counts as a drag
 const DRAG_START: f32 = 24.0;
@@ -65,11 +67,15 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
         Asset::Texture(name) => (TEXTURES_TYPE, name.clone()),
         _ => panic!("the helper knows the tiles of materials and images only"),
     };
+    drop_tile(harness, tab, &label, position);
+}
+
+fn drop_tile(harness: &mut Harness<'_, TextureCraftApp>, tab: usize, label: &str, position: Pos2) {
     // Only this tile shows, so it is in view whatever the grid holds
     harness.state_mut().ui.shelf_tab = tab;
-    harness.state_mut().ui.shelf_filter = label.clone();
+    harness.state_mut().ui.shelf_filter = label.to_owned();
     harness.run_steps(3);
-    let tile = crate::shelf_tile(harness, &label).rect().center();
+    let tile = crate::shelf_tile(harness, label).rect().center();
 
     harness.hover_at(tile);
     harness.run_steps(1);
@@ -88,6 +94,33 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
 /// Top-level layer count of each texture set
 fn stack_sizes(harness: &Harness<'_, TextureCraftApp>) -> Vec<usize> {
     harness.state().session.doc.project.texture_sets.iter().map(|set| set.stack.len()).collect()
+}
+
+#[test]
+fn dropping_project_alphas_and_environments_applies_them_without_targeting_a_texture_set() {
+    let dir = super::temp_dir::TempDir::new("shelf-usage");
+    let mut h = sample_app();
+    h.state_mut().ui.prefs.language = "en".into();
+    h.state_mut().ui.layout = ViewLayout::Split;
+    h.run_steps(3);
+    let before = stack_sizes(&h);
+    let position = point_over(&h, Some(1));
+    for (usage, tab) in [("alpha", ALPHAS_TYPE), ("environment", ENVIRONMENTS_TYPE)] {
+        let path = dir.join(format!("imported-{usage}.png"));
+        image::RgbaImage::from_pixel(8, 4, image::Rgba([120, 60, 30, 255])).save(&path).unwrap();
+        let result = h.state_mut().run("resource.import", serde_json::json!({"path": path, "usage": usage})).unwrap();
+        drop_tile(&mut h, tab, result["name"].as_str().unwrap(), position);
+    }
+
+    assert_eq!(h.state().session.tool.brush.alpha_image.as_deref(), Some("imported-alpha.png"));
+    assert_eq!(h.state().session.project().display.environment_resource(), Some("imported-environment.png"));
+    assert_eq!(h.state().session.ts(), 0);
+    assert_eq!(stack_sizes(&h), before);
+
+    h.state_mut().run("tool.brush", serde_json::json!({"alpha": "Round"})).unwrap();
+    let uv = h.get_by_role_and_label(egui::accesskit::Role::Canvas, "2D view").rect().center();
+    drop_tile(&mut h, ALPHAS_TYPE, "imported-alpha.png", uv);
+    assert_eq!(h.state().session.tool.brush.alpha_image.as_deref(), Some("imported-alpha.png"));
 }
 
 #[test]

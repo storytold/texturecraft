@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use serde_json::json;
 use texturecraft_engine::Session;
 use texturecraft_engine::core::ProceduralKind;
+use texturecraft_engine::core::image_usage::ImageUsage;
 use texturecraft_engine::core::project::ENVIRONMENTS;
 use texturecraft_engine::filter_lib::{FILTERS, FilterDef};
 use texturecraft_engine::materials::{MATERIALS, SmartMaterial};
@@ -14,7 +15,7 @@ use texturecraft_engine::smart_masks::{SMART_MASKS, SmartMask};
 
 use crate::TextureCraftApp;
 use crate::i18n::{n_, tr};
-use crate::shelf::{Asset, Tab, apply};
+use crate::shelf::{Asset, ShelfDrag, Tab, apply};
 use crate::shelf_preview::ShelfPreview;
 use crate::thumbs::AppThumbKey;
 use craft::behavior::IconId;
@@ -56,16 +57,17 @@ impl ShelfKey {
         (self.kind, &self.id)
     }
 
-    /// The entry a drag of this key carries, found without the session: only the kinds that drag (`ShelfEntry::asset`) resolve
-    pub(crate) fn dragged(&self) -> Option<ShelfEntry> {
-        match self.kind {
+    /// Image slots take the resource by name. A view resolves its usage against the open project.
+    pub(crate) fn dragged(&self) -> Option<ShelfDrag> {
+        let entry = match self.kind {
             "material" => MATERIALS.iter().find(|material| material.id == self.id).map(ShelfEntry::Material),
             "mask" => SMART_MASKS.iter().find(|mask| mask.id == self.id).map(ShelfEntry::SmartMask),
             "filter" => FILTERS.iter().find(|filter| filter.id == self.id).map(ShelfEntry::Filter),
             "alpha" => alphas::library().iter().find(|alpha| alpha.id == self.id).map(ShelfEntry::Alpha),
-            "image" => Some(ShelfEntry::Image(self.id.clone())),
+            "image" => return Some(ShelfDrag { asset: Asset::Texture(self.id.clone()), label: self.id.clone() }),
             _ => None,
-        }
+        }?;
+        Some(ShelfDrag { asset: entry.asset()?, label: entry.label().to_owned() })
     }
 }
 
@@ -86,7 +88,7 @@ pub(crate) enum ShelfEntry {
     /// A built-in lighting environment, by name
     Environment(&'static str),
     /// An image resource of the project, by name
-    Image(String),
+    Image(String, Option<ImageUsage>),
 }
 
 impl ShelfEntry {
@@ -106,7 +108,10 @@ impl ShelfEntry {
             name: preset.name.clone(),
             index,
         });
-        let images = app.session.doc.resources.keys().filter(|name| app.session.images.contains_key(*name)).cloned().map(ShelfEntry::Image);
+        let images = app.session.doc.resources.keys().filter(|name| app.session.images.contains_key(*name)).map(|name| {
+            let usage = app.session.project().resource_sources.get(name).and_then(|source| source.usage);
+            ShelfEntry::Image(name.clone(), usage)
+        });
         built_in.chain(saved).chain(images).collect()
     }
 
@@ -118,10 +123,9 @@ impl ShelfEntry {
             ShelfEntry::SmartMask(_) => Tab::Masks,
             ShelfEntry::Filter(_) => Tab::Filters,
             ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } => Tab::Brushes,
-            ShelfEntry::Alpha(_) => Tab::Alphas,
-            ShelfEntry::Procedural(_) => Tab::Textures,
-            ShelfEntry::Environment(_) => Tab::Environments,
-            ShelfEntry::Image(_) => Tab::Textures,
+            ShelfEntry::Alpha(_) | ShelfEntry::Image(_, Some(ImageUsage::Alpha)) => Tab::Alphas,
+            ShelfEntry::Procedural(_) | ShelfEntry::Image(_, None) => Tab::Textures,
+            ShelfEntry::Environment(_) | ShelfEntry::Image(_, Some(ImageUsage::Environment)) => Tab::Environments,
         }
     }
 
@@ -136,7 +140,7 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => ("alpha", &alpha.id),
             ShelfEntry::Procedural(kind) => ("procedural", kind.label()),
             ShelfEntry::Environment(name) => ("environment", name),
-            ShelfEntry::Image(name) => ("image", name),
+            ShelfEntry::Image(name, _) => ("image", name),
         }
     }
 
@@ -152,7 +156,9 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => (STARTER, "Alphas", Some(alpha.category)),
             ShelfEntry::Procedural(_) => (STARTER, "Procedurals", None),
             ShelfEntry::Environment(_) => (STARTER, "Environments", None),
-            ShelfEntry::Image(_) => (PROJECT, "Textures", None),
+            ShelfEntry::Image(_, Some(ImageUsage::Alpha)) => (PROJECT, "Alphas", None),
+            ShelfEntry::Image(_, Some(ImageUsage::Environment)) => (PROJECT, "Environments", None),
+            ShelfEntry::Image(_, None) => (PROJECT, "Textures", None),
         };
         [library, folder].into_iter().chain(category).collect()
     }
@@ -171,10 +177,10 @@ impl ShelfEntry {
             ShelfEntry::SmartMask(_) => n_("smart mask"),
             ShelfEntry::Filter(_) => n_("filter"),
             ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } => n_("brush"),
-            ShelfEntry::Alpha(_) => n_("alpha"),
+            ShelfEntry::Alpha(_) | ShelfEntry::Image(_, Some(ImageUsage::Alpha)) => n_("alpha"),
             ShelfEntry::Procedural(_) => n_("procedural"),
-            ShelfEntry::Environment(_) => n_("environment"),
-            ShelfEntry::Image(_) => n_("texture"),
+            ShelfEntry::Environment(_) | ShelfEntry::Image(_, Some(ImageUsage::Environment)) => n_("environment"),
+            ShelfEntry::Image(_, None) => n_("texture"),
         }
     }
 
@@ -189,7 +195,7 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => &alpha.label,
             ShelfEntry::Procedural(kind) => tr(kind.label()),
             ShelfEntry::Environment(name) => name,
-            ShelfEntry::Image(name) => name,
+            ShelfEntry::Image(name, _) => name,
         }
     }
 
@@ -208,7 +214,7 @@ impl ShelfEntry {
             ShelfEntry::Brush(preset) => vec![preset.category, preset.id],
             ShelfEntry::Alpha(alpha) => vec![alpha.category, &alpha.id],
             ShelfEntry::Procedural(kind) => vec![kind.label()],
-            ShelfEntry::SavedBrush { .. } | ShelfEntry::Environment(_) | ShelfEntry::Image(_) => Vec::new(),
+            ShelfEntry::SavedBrush { .. } | ShelfEntry::Environment(_) | ShelfEntry::Image(..) => Vec::new(),
         };
         (self.label().to_owned(), names.join(" "))
     }
@@ -253,7 +259,7 @@ impl ShelfEntry {
             ShelfEntry::Alpha(alpha) => ShelfPreview::Alpha(alpha),
             ShelfEntry::Procedural(kind) => ShelfPreview::Procedural(*kind),
             ShelfEntry::Environment(name) => ShelfPreview::Environment(name),
-            ShelfEntry::Image(name) => ShelfPreview::Image(name.clone(), session.images.get(name).cloned()?),
+            ShelfEntry::Image(name, _) => ShelfPreview::Image(name.clone(), session.images.get(name).cloned()?),
         })
     }
 
@@ -264,12 +270,12 @@ impl ShelfEntry {
             ShelfEntry::SmartMask(mask) => Some(Asset::SmartMask(mask.id)),
             ShelfEntry::Filter(filter) => Some(Asset::Filter(filter.id)),
             ShelfEntry::Alpha(alpha) => Some(Asset::Alpha(&alpha.id)),
-            ShelfEntry::Image(name) => Some(Asset::Texture(name.clone())),
+            ShelfEntry::Image(name, _) => Some(Asset::Texture(name.clone())),
             ShelfEntry::Brush(_) | ShelfEntry::SavedBrush { .. } | ShelfEntry::Procedural(_) | ShelfEntry::Environment(_) => None,
         }
     }
 
-    /// Whether the tile is outlined as in use: the brush's library alpha, the shown environment
+    /// Whether the tile is outlined as the brush's alpha or the shown environment
     pub(crate) fn in_use(&self, app: &TextureCraftApp) -> bool {
         match self {
             ShelfEntry::Alpha(alpha) => {
@@ -277,6 +283,8 @@ impl ShelfEntry {
                 brush.alpha_image.is_none() && brush.alpha_library.as_deref() == Some(alpha.id.as_str())
             }
             ShelfEntry::Environment(name) => app.session.doc.project.display.environment == *name,
+            ShelfEntry::Image(name, Some(ImageUsage::Alpha)) => app.session.tool.brush.alpha_image.as_ref() == Some(name),
+            ShelfEntry::Image(name, Some(ImageUsage::Environment)) => app.session.project().display.environment_resource() == Some(name.as_str()),
             _ => false,
         }
     }
