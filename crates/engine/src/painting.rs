@@ -1381,10 +1381,11 @@ impl Session {
     }
 
     /// The active set's composited base colour at a point in the full 2D tile grid, before packing.
-    pub fn base_color_at_view_uv(&self, uv: Vec2) -> Option<[f32; 3]> {
+    /// On desktop an uncovered texel waits for seam padding, leaving the eyedropper armed.
+    pub fn base_color_at_view_uv(&mut self, uv: Vec2) -> Option<[f32; 3]> {
         let ts = self.ts();
         let set = self.doc.project.texture_sets.get(ts)?;
-        let cache = self.caches.get(ts)?;
+        let cache = self.caches.get_mut(ts)?;
         let [u, v] = cache.composite.block_scales.working_uv(uv.to_array(), cache.size)?;
 
         // An empty block between UDIM tiles has no colour to pick
@@ -1396,8 +1397,19 @@ impl Session {
         }
 
         let (width, height) = cache.size;
-        let (x, y) = ((u * width as f32) as u32, (v * height as f32) as u32);
-        self.document_sample(ts, x.min(width - 1), y.min(height - 1))?.get(&Channel::BaseColor).copied()
+        let x = ((u * width as f32) as u32).min(width - 1);
+        let y = ((v * height as f32) as u32).min(height - 1);
+
+        // Some views never request the dense seam map. A pick can start it but must not wait for it
+        #[cfg(not(target_arch = "wasm32"))]
+        if cache.dilation.needs_seam_padding() && !cache.dilation.is_ready() && !cache.gbuf.covered((y * width + x) as usize) {
+            if !crate::session::DisplayPadding::any_building() {
+                cache.dilation.prepare_on_worker();
+            }
+            return None;
+        }
+
+        self.document_sample(ts, x, y)?.get(&Channel::BaseColor).copied()
     }
 
     /// The stroke canvas alpha of the active stroke (for overlays and tests).

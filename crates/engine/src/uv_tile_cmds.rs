@@ -397,6 +397,37 @@ mod tests {
         assert!(session.base_color_at_view_uv(Vec2::new(1.0, 0.5)).is_none());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_2d_eyedropper_defers_only_uncovered_picks_that_need_a_seam_map() {
+        use texturecraft_geom::glam::Vec2;
+
+        let mut session = Session::new_project("seams", primitives::crate_scene(), "builtin:crate", None, 256).unwrap();
+        let cache = &session.caches[0];
+        let texel = |covered| {
+            let index = (0..cache.gbuf.tri.len()).find(|&i| cache.gbuf.covered(i) == covered).unwrap() as u32;
+            let width = cache.size.0;
+            (Vec2::new((index % width) as f32, (index / width) as f32) + Vec2::splat(0.5)) / width as f32
+        };
+        let (surface, gap) = (texel(true), texel(false));
+        assert!(session.base_color_at_view_uv(gap).is_some(), "flat padding is local");
+
+        execute(&mut session, "textureSet.settings", &json!({"uvPadding": "3d"})).unwrap();
+        assert!(session.caches[0].dilation.needs_seam_padding());
+        assert!(session.base_color_at_view_uv(surface).is_some());
+
+        // Keep the worker queued until the pick returns
+        let worker = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        worker.install(|| {
+            session.caches[0].dilation.prepare_on_worker();
+            assert!(session.base_color_at_view_uv(gap).is_none());
+            assert!(session.caches[0].dilation.is_building());
+        });
+
+        session.caches[0].dilation.maps();
+        assert!(session.base_color_at_view_uv(gap).is_some());
+    }
+
     #[test]
     fn mixed_tile_resolution_keeps_stored_path_handles_under_the_pointer() {
         let mut session = udim_session();

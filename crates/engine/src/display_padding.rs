@@ -66,6 +66,12 @@ impl DisplayPadding {
             return dense.source(across_seams, x, y);
         }
 
+        // A failed worker leaves the display unpadded. A pick needs no blank atlas to match it
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.worker_error().is_some() {
+            return None;
+        }
+
         let gbuf = self.mixed.as_ref()?;
         if across_seams && self.seam_geometry.is_some() {
             return self.maps().source(true, x, y);
@@ -261,6 +267,9 @@ mod tests {
 
         assert!(padding.worker_error().is_some_and(|reason| reason.contains("injected failure")));
         let uncovered = padding.mixed_coverage().and_then(|gbuf| (0..gbuf.tri.len()).find(|&index| gbuf.tri[index] == NO_TRI)).unwrap_or(0) as u32;
+        assert_eq!(padding.source_for_sample(false, uncovered % 64, uncovered / 64), None);
+        assert_eq!(padding.source_for_sample(true, uncovered % 64, uncovered / 64), None);
+        assert!(padding.dense.get().is_none());
         assert_eq!(padding.maps().source(false, uncovered % 64, uncovered / 64), None, "no padding after the failure");
     }
 }
