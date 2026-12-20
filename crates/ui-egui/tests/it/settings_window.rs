@@ -491,6 +491,13 @@ fn viewport_quality_tracks_follow_arrow_keys_and_ordered_accessibility_requests(
     h.run_steps(2);
     assert_eq!(count(&h), max as u32 - 1, "clamp each action in order");
 
+    // Two absolute values and a decrement in one frame: the older value stays in the event list, the last one wins
+    let requests =
+        [(Action::SetValue, Some(ActionData::NumericValue(2.0))), (Action::SetValue, Some(ActionData::NumericValue(5.0))), (Action::Decrement, None)];
+    h.input_mut().events.extend(requests.map(|(action, data)| Event::AccessKitActionRequest(ActionRequest { target_node, target_tree, action, data })));
+    h.run_steps(2);
+    assert_eq!(count(&h), 4, "the last absolute value applies before the decrement");
+
     h.get_by_role_and_label(Role::Slider, "Mip level bias").set_value_accesskit(-0.25);
     h.run_steps(2);
     let bias = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.display.mip_bias;
