@@ -96,6 +96,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let sizes: Vec<Entry<u32>> = resolutions().into_iter().map(|size| Entry::new(size, size.to_string())).collect();
     let ctx = ui.ctx().clone();
     let mut name_edit = ChannelNameEdit::load(&ctx, owner, ts).filter(|active| set.has_channel(active.channel));
+    let return_focus = ctx.data_mut(|data| data.remove_temp::<Option<Channel>>(focus_return_id(owner, ts))).flatten().is_some();
     let edits = {
         let app: &TextureCraftApp = app;
         let active_edit = name_edit.as_ref();
@@ -103,7 +104,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             .id_salt(("texture_set_settings", ts))
             .show(ui, |ui, _| {
                 let mut edits = Section::new(tr("General Properties")).show(ui, |ui, _| general(ui, ts, &set, tile, &sizes)).inner.unwrap_or_default();
-                edits.extend(Section::new(tr("Channels")).show(ui, |ui, _| channels(ui, app, owner, ts, &set, active_edit)).inner.unwrap_or_default());
+                edits.extend(
+                    Section::new(tr("Channels")).show(ui, |ui, _| channels(ui, app, owner, ts, &set, active_edit, return_focus)).inner.unwrap_or_default(),
+                );
                 edits.extend(Section::new(tr("Mesh Maps")).show(ui, |ui, _| mesh_maps(ui, app, ts, &set)).inner.unwrap_or_default());
                 edits
             })
@@ -276,12 +279,20 @@ fn size_pair(ui: &mut Ui, ts: usize, set: &TextureSet, sizes: &[Entry<u32>]) -> 
 }
 
 /// Add or remove channels, a row per channel (name, format and its menu, remove), then how they mix
-fn channels(ui: &mut Ui, app: &TextureCraftApp, owner: (u64, u64), ts: usize, set: &TextureSet, name_edit: Option<&ChannelNameEdit>) -> Vec<Edit> {
+fn channels(
+    ui: &mut Ui,
+    app: &TextureCraftApp,
+    owner: (u64, u64),
+    ts: usize,
+    set: &TextureSet,
+    name_edit: Option<&ChannelNameEdit>,
+    return_focus: bool,
+) -> Vec<Edit> {
     let mut edits = Vec::new();
     if Button::new(tr("Add or remove channels")).icon(IconId::new("list_plus")).show(ui).clicks > 0 {
         edits.push(Edit::Channels);
     }
-    edits.extend(channel_list(ui, owner, ts, set, name_edit));
+    edits.extend(channel_list(ui, owner, ts, set, name_edit, return_focus));
 
     let mixing = NormalMixing::ALL.map(|mixing| Entry::new(mixing, tr(if mixing == NormalMixing::Combine { "Combine" } else { "Replace" })));
     if let Some(picked) = select_row(ui, tr("Normal mixing"), set.normal_mixing, &mixing) {
@@ -348,13 +359,12 @@ fn channels(ui: &mut Ui, app: &TextureCraftApp, owner: (u64, u64), ts: usize, se
 
 /// The set's channels, a row each (name, editable inline for user channels, format, the gear whose menu lists the
 /// formats, and remove, which Base color lacks); returns format picks, renames and removals as edits
-fn channel_list(ui: &mut Ui, owner: (u64, u64), ts: usize, set: &TextureSet, name_edit: Option<&ChannelNameEdit>) -> Vec<Edit> {
+fn channel_list(ui: &mut Ui, owner: (u64, u64), ts: usize, set: &TextureSet, name_edit: Option<&ChannelNameEdit>, return_focus: bool) -> Vec<Edit> {
     let rows: Vec<(Channel, ChannelFormat)> = set.formats();
     let gears: RefCell<Vec<(Channel, ChannelFormat, egui::Response)>> = RefCell::new(Vec::new());
     let row_edits: RefCell<Vec<Edit>> = RefCell::new(Vec::new());
     let focused_user: RefCell<Option<Channel>> = RefCell::new(None);
     let source = keyed(&rows[..], |row: &(Channel, ChannelFormat)| row.0);
-    let return_focus = ui.data_mut(|data| data.remove_temp::<Option<Channel>>(focus_return_id(owner, ts))).flatten();
     // The row's closures outlive this item call: each owns its copies and a borrow of the collectors
     let (gear_sink, edit_sink, focus_sink) = (&gears, &row_edits, &focused_user);
     // Every channel row shows in the panel's own scroll
@@ -366,7 +376,7 @@ fn channel_list(ui: &mut Ui, owner: (u64, u64), ts: usize, set: &TextureSet, nam
         .columns(vec![ColumnSpec::new(CHANNEL_NAME, Label::Empty, ColumnWidth::fill(1.0))])
         .selection(Bind::kept())
         .natural_height(true);
-    if return_focus.is_some() {
+    if return_focus {
         list = list.request_focus(FocusRequest::Take);
     }
     let out = list.show_items(ui, &source, &mut |key: &Channel, icx| {
@@ -421,7 +431,8 @@ fn channel_list(ui: &mut Ui, owner: (u64, u64), ts: usize, set: &TextureSet, nam
     });
 
     let mut edits = row_edits.into_inner();
-    if name_edit.is_none()
+    if !ui.is_sizing_pass()
+        && name_edit.is_none()
         && let Some(channel) = focused_user.into_inner()
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F2))
     {
@@ -671,7 +682,12 @@ mod tests {
         harness.run_steps(3);
 
         // Open the inline editor for User0 and push it one character past the engine's 128-character limit
-        click(&mut harness, egui::Role::ListItem, "User0");
+        // A channel row's accessible name joins its display name and its format with ", "
+        let format = harness.state().session.doc.project.texture_sets[0]
+            .iter_formats()
+            .find_map(|(channel, format)| (channel == Channel::User0).then_some(format.label()))
+            .unwrap();
+        click(&mut harness, egui::Role::ListItem, &format!("User0, {format}"));
         harness.key_press(egui::Key::F2);
         harness.run_steps(3);
         harness.event(egui::Event::Text("a".repeat(124)));
