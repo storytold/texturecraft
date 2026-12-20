@@ -223,22 +223,20 @@ pub(crate) fn mouse_reference(keymap: &Keymap, platform: Platform) -> Vec<(Strin
 
 /// The shortcut reference's displayed bindings for one command after defaults and stored overrides resolve.
 pub(crate) fn resolved_shortcuts(map: &craft::keymap::Keymap, id: &str, platform: Platform) -> String {
-    let home = home_scope(id);
-    let bindings = map
-        .bindings(&CommandRef::new(id))
-        .into_iter()
-        .map(|binding| {
-            let trigger = &binding.trigger;
-            let display =
-                if trigger.single_chord().is_some() { display_for(&app_text(&trigger.to_string()), platform).into_owned() } else { trigger.display(platform) };
-            let scope = binding.scope_or(&home);
-            if scope == &home { display } else { format!("{scope}: {display}") }
-        })
-        .collect::<Vec<_>>();
+    let bindings = map.bindings(&CommandRef::new(id));
     if bindings.is_empty() {
         return tr("Unassigned").to_owned();
     }
-    bindings.join(", ")
+    bindings.iter().map(|binding| resolved_binding_text(id, binding, platform)).collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn resolved_binding_text(id: &str, binding: &craft::keymap::Binding, platform: Platform) -> String {
+    let home = home_scope(id);
+    let trigger = &binding.trigger;
+    let display =
+        if trigger.single_chord().is_some() { display_for(&app_text(&trigger.to_string()), platform).into_owned() } else { trigger.display(platform) };
+    let scope = binding.scope_or(&home);
+    if scope == &home { display } else { format!("{scope}: {display}") }
 }
 
 fn shortcut_for<'a>(keymap: &'a Keymap, b: &Binding, platform: Platform) -> Option<&'a str> {

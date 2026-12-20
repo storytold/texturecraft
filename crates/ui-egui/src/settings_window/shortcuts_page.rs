@@ -1,15 +1,15 @@
-//! Settings ▸ Shortcuts: the complete read-only reference stays on the page, and Edit Shortcuts…
-//! opens the framework's editor over the Settings window. The draft holds that dialog's state, so
-//! closing the Settings window ends a recording with it.
+//! Settings shortcuts, with inline keyboard edits and the full editor for advanced bindings.
 
-// PLAN: `mod shortcuts_page;` in settings_window.rs and the `PreferencesModel` calls (`custom_page` → `show`, `nested`, `nested_open`) are chrome-w10's, as is the draft's `shortcuts: Option<DialogState>` field; `craft-menu` joins ui-egui's Cargo.toml dependencies with them.
-
+use craft::behavior::IconId;
 #[cfg(test)]
 use craft::keymap::Platform;
-use craft::keymap::{CommandDef, Trigger};
-use craft::menu::shortcuts::{Area, ClickCells, ConflictMode, DialogState, FixedRow, Options, Outcome, ShortcutsDialog};
-use craft::ui::buttons::Button;
+use craft::keymap::{Binding, Chord, CommandDef, CommandRef, EditSession, Key, Keymap as ResolvedKeymap, MAX_BINDINGS, Policy, Trigger};
+use craft::menu::shortcuts::{Area, ChordRecorder, ClickCells, ConflictMode, DialogState, FixedRow, Options, Outcome, ShortcutsDialog};
+use craft::ui::buttons::{Button, IconButton};
 use craft::ui::contract::{Props as _, Show as _};
+use craft::ui::display::{Shade, Text};
+use craft::ui::primitives::Span;
+use craft::ui::style::TypeRole;
 
 use egui::Ui;
 
@@ -17,79 +17,147 @@ use super::settings_draft::SettingsDraft;
 use crate::i18n::{tr, trf};
 use crate::keymap;
 
-/// Draws the page. Returns whether it changed the draft this pass: Edit Shortcuts… opened the dialog.
-pub(crate) fn show(ui: &mut Ui, draft: &mut SettingsDraft) -> bool {
-    let opened = Button::new(tr("Edit Shortcuts...")).show(ui).clicked() && !nested_open(draft);
-    if opened {
-        open_on(draft);
-    }
-    ui.add_space(8.0);
-    show_list(ui, &draft.keymap);
-    opened
+/// The in-page editor uses the same Craft chord capture and transactional keymap model as the full dialog.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InlineEditor {
+    pub(super) target: Option<Target>,
+    history: Option<EditSession>,
+    error: Option<String>,
 }
 
-/// The reference list stays on the Settings page; editing remains in the framework dialog.
-fn show_list(ui: &mut Ui, stored: &keymap::Keymap) {
-    use craft::ui::display::{Shade, Text};
-    use craft::ui::primitives::Span;
-    use craft::ui::style::TypeRole;
+#[derive(Clone, Debug)]
+pub(super) struct Target {
+    command: &'static str,
+    previous: Option<Binding>,
+}
+
+struct ReferenceRow {
+    label: String,
+    keys: String,
+    command: Option<&'static str>,
+}
+
+enum RowAction {
+    Start(Target),
+    Record(Chord),
+}
+
+/// Returns whether the page changed the working keymap.
+pub(crate) fn show(ui: &mut Ui, draft: &mut SettingsDraft) -> bool {
+    if Button::new(tr("Edit Shortcuts...")).show(ui).clicked() && !nested_open(draft) {
+        open_on(draft);
+    }
 
     let platform = craft::keymap::egui::platform(ui.ctx());
-    let resolved = keymap::resolved(stored, platform);
-    let unassigned = tr("Unassigned");
-    let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
-    for binding in keymap::bindings() {
-        let group = tr(binding.group).to_owned();
-        let shortcut = keymap::resolved_shortcuts(&resolved, binding.id, platform);
-        if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| *name == group) {
-            entries.push((tr(binding.label).to_owned(), shortcut));
-        } else {
-            groups.push((group, vec![(tr(binding.label).to_owned(), shortcut)]));
+    let mut map = keymap::resolved(&draft.keymap, platform);
+    let editable = !nested_open(draft);
+    let editor = &mut draft.inline_shortcuts;
+    let mut changed = false;
+    if let Some(history) = &mut editor.history {
+        ui.horizontal(|ui| {
+            if Button::new(tr("Undo")).enabled(editable && editor.target.is_none() && history.can_undo()).show(ui).clicked() {
+                changed = history.undo(&mut map);
+            }
+            if Button::new(tr("Redo")).enabled(editable && editor.target.is_none() && history.can_redo()).show(ui).clicked() {
+                changed = history.redo(&mut map);
+            }
+        });
+    }
+    if let Some(message) = &editor.error {
+        Text::new(message.clone()).tone(craft::theme::variant::Tone::Bad).show(ui);
+    }
+    if let Some(action) = show_list(ui, &draft.keymap, &map, platform, editor.target.as_ref(), editable) {
+        match action {
+            RowAction::Start(target) => {
+                editor.target = Some(target);
+                editor.error = None;
+            }
+            RowAction::Record(chord) if chord == Chord::plain(Key::Escape) => {
+                editor.target = None;
+            }
+            RowAction::Record(chord) => {
+                if let Some(target) = editor.target.take() {
+                    let history = editor.history.get_or_insert_with(|| EditSession::begin(&map));
+                    match record_binding(history, &mut map, &target, chord) {
+                        Ok(()) => changed = true,
+                        Err(error) => editor.error = Some(error),
+                    }
+                }
+            }
         }
+    }
+    if changed {
+        keymap::stored_from(&map, &mut draft.keymap);
+    }
+    changed
+}
+
+fn record_binding(history: &mut EditSession, map: &mut ResolvedKeymap, target: &Target, chord: Chord) -> Result<(), String> {
+    let command = CommandRef::new(target.command);
+    let mut binding = Binding::new(Trigger::single(chord));
+    check_reserved(&binding)?;
+    let result = if let Some(previous) = &target.previous {
+        if !map.bindings(&command).contains(previous) {
+            return Err(tr("The shortcut changed while it was being recorded.").to_owned());
+        }
+        binding.scope = previous.scope.clone();
+        history.replace(map, &command, previous, binding, Policy::Steal)
+    } else {
+        history.assign(map, &command, binding, Policy::Steal)
+    };
+    result.map(|_| ()).map_err(|error| error.to_string())
+}
+
+fn show_list(
+    ui: &mut Ui,
+    stored: &keymap::Keymap,
+    resolved: &ResolvedKeymap,
+    platform: craft::keymap::Platform,
+    target: Option<&Target>,
+    editable: bool,
+) -> Option<RowAction> {
+    let unassigned = tr("Unassigned");
+    let mut groups: Vec<(String, Vec<ReferenceRow>)> = Vec::new();
+    let mut push = |group: &str, label: String, keys: String, command| {
+        let row = ReferenceRow { label, keys, command };
+        if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| name == group) {
+            entries.push(row);
+        } else {
+            groups.push((group.to_owned(), vec![row]));
+        }
+    };
+    for binding in keymap::bindings() {
+        let shortcut = keymap::resolved_shortcuts(resolved, binding.id, platform);
+        push(tr(binding.group), tr(binding.label).to_owned(), shortcut, Some(binding.id));
     }
     for (gesture, action) in keymap::fixed_gestures(stored, platform) {
-        let group = tr("Viewport and brush (fixed)").to_owned();
-        if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| *name == group) {
-            entries.push((action, gesture));
-        } else {
-            groups.push((group, vec![(action, gesture)]));
-        }
+        push(tr("Viewport and brush (fixed)"), action, gesture, None);
     }
     for (label, shortcut) in keymap::mouse_reference(stored, platform) {
-        let group = tr("Mouse").to_owned();
-        if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| *name == group) {
-            entries.push((label, shortcut));
-        } else {
-            groups.push((group, vec![(label, shortcut)]));
-        }
+        push(tr("Mouse"), label, shortcut, None);
     }
     for binding in keymap::REFERENCE_ACTIONS.iter().chain(keymap::NOT_AVAILABLE_ACTIONS.iter().map(|(_, binding)| binding)) {
-        let group = tr(binding.group).to_owned();
         let shortcut = binding.default.map(|key| keymap::display_for(key, platform).into_owned()).unwrap_or_else(|| unassigned.to_owned());
-        if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| *name == group) {
-            entries.push((tr(binding.label).to_owned(), shortcut));
-        } else {
-            groups.push((group, vec![(tr(binding.label).to_owned(), shortcut)]));
-        }
+        push(tr(binding.group), tr(binding.label).to_owned(), shortcut, None);
     }
 
+    let mut action = None;
     egui::ScrollArea::vertical().id_salt("settings_shortcuts_list").show(ui, |ui| {
         let action_width = ui.available_width() * 0.6;
         egui::Grid::new("settings_shortcut_columns").num_columns(2).max_col_width(action_width).spacing([12.0, 4.0]).show(ui, |ui| {
             for assigned in [true, false] {
                 for (group, entries) in &groups {
-                    let mut rows = entries.iter().filter(|(_, shortcut)| (shortcut.as_str() != unassigned) == assigned).peekable();
+                    let mut rows = entries.iter().filter(|row| (row.keys != unassigned) == assigned).peekable();
                     if rows.peek().is_none() {
                         continue;
                     }
                     Text::new(group.clone()).role(TypeRole::Heading).show(ui);
                     ui.end_row();
-                    for (label, shortcut) in rows {
-                        Text::new(label.clone()).show(ui);
-                        if assigned {
-                            Text::new(shortcut.clone()).show(ui);
-                        } else {
-                            Text::styled(vec![Span::new("—")]).label(unassigned).shade(Shade::Muted).show(ui).on_hover_text(unassigned);
+                    for row in rows {
+                        Text::new(row.label.clone()).show(ui);
+                        let result = ui.horizontal_wrapped(|ui| shortcut_cell(ui, row, resolved, platform, target, editable, assigned)).inner;
+                        if action.is_none() {
+                            action = result;
                         }
                         ui.end_row();
                     }
@@ -97,6 +165,57 @@ fn show_list(ui: &mut Ui, stored: &keymap::Keymap) {
             }
         });
     });
+    action
+}
+
+fn shortcut_cell(
+    ui: &mut Ui,
+    row: &ReferenceRow,
+    map: &ResolvedKeymap,
+    platform: craft::keymap::Platform,
+    target: Option<&Target>,
+    editable: bool,
+    assigned: bool,
+) -> Option<RowAction> {
+    if let Some(command) = row.command
+        && target.is_some_and(|target| target.command == command)
+    {
+        let label = trf("Record shortcut for {action}", &[("action", &row.label)]);
+        let input = ChordRecorder::new(label, true, tr("Press a shortcut")).id_salt(command).show(ui);
+        return input.chords.into_iter().next().map(RowAction::Record);
+    }
+    let command = row.command.filter(|_| editable);
+    if command.is_none() && assigned {
+        Text::new(row.keys.clone()).show(ui);
+        return None;
+    }
+    if !assigned {
+        let unassigned = tr("Unassigned");
+        Text::styled(vec![Span::new("—")]).label(unassigned).shade(Shade::Muted).show(ui).on_hover_text(unassigned);
+    }
+    let command = command?;
+    let keys = map.bindings(&CommandRef::new(command));
+    let keyboard_count = keys.iter().filter(|binding| binding.trigger.single_chord().is_some()).count();
+    for (index, previous) in keys.iter().enumerate() {
+        let key = keymap::resolved_binding_text(command, previous, platform);
+        Text::new(key.clone()).show(ui);
+        if previous.trigger.single_chord().is_none() {
+            continue;
+        }
+        let label = if keyboard_count == 1 {
+            trf("Edit shortcut for {action}", &[("action", &row.label)])
+        } else {
+            trf("Edit {key} shortcut for {action}", &[("action", &row.label), ("key", &key)])
+        };
+        if IconButton::new(IconId::new("pencil")).label(label.clone()).tooltip(label).id_salt((command, index)).show(ui).clicked() {
+            return Some(RowAction::Start(Target { command, previous: Some(previous.clone()) }));
+        }
+    }
+    let label = trf("Add shortcut for {action}", &[("action", &row.label)]);
+    if keys.len() < MAX_BINDINGS && IconButton::new(IconId::new("plus")).label(label.clone()).tooltip(label).id_salt((command, "add")).show(ui).clicked() {
+        return Some(RowAction::Start(Target { command, previous: None }));
+    }
+    None
 }
 
 /// Shows the shortcuts dialog while it is open, and writes what it changed into the draft's shortcuts.
@@ -120,7 +239,7 @@ pub(crate) fn nested(ui: &mut Ui, draft: &mut SettingsDraft) {
 
 /// Whether the shortcuts dialog is recording a key now: every key then belongs to the recorder, so no shortcut runs.
 pub(crate) fn recording(draft: &SettingsDraft) -> bool {
-    draft.shortcuts.as_ref().is_some_and(DialogState::is_recording)
+    draft.inline_shortcuts.target.is_some() || draft.shortcuts.as_ref().is_some_and(DialogState::is_recording)
 }
 
 /// Whether the shortcuts dialog is open over the Settings window.
@@ -132,6 +251,7 @@ pub(crate) fn nested_open(draft: &SettingsDraft) -> bool {
 /// open it this way too. An open dialog stays as it is.
 pub(crate) fn open_on(draft: &mut SettingsDraft) {
     if draft.shortcuts.is_none() {
+        draft.inline_shortcuts = InlineEditor::default();
         draft.shortcuts = Some(DialogState::new());
     }
 }
@@ -149,11 +269,15 @@ fn options(keymap: &keymap::Keymap, platform: craft::keymap::Platform) -> Option
         o.clicks = ClickCells::Column;
         o.cap_names = craft::menu::shortcuts::CapNames::Wrapped;
         o.fixed = fixed_rows(keymap, platform);
-        o.accept = Some(Box::new(|_: &CommandDef, binding: &craft::keymap::Binding| match binding.trigger.chord().and_then(keymap::reserved_by) {
-            Some(row) => Err(trf("Reserved for {action}", &[("action", &tr(row.label))])),
-            None => Ok(()),
-        }));
+        o.accept = Some(Box::new(|_: &CommandDef, binding: &Binding| check_reserved(binding)));
     })
+}
+
+fn check_reserved(binding: &Binding) -> Result<(), String> {
+    match binding.trigger.chord().and_then(keymap::reserved_by) {
+        Some(row) => Err(trf("Reserved for {action}", &[("action", &tr(row.label))])),
+        None => Ok(()),
+    }
 }
 
 /// The rows the dialog lists without editing them: the gestures of the views that are not clicks (the wheel, the

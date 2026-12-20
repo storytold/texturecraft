@@ -159,6 +159,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     let (ask_data_folder, ask_library_folder) = (host.ask_data_folder, host.ask_library_folder);
 
+    if state.selected != SettingsPage::Shortcuts.id() {
+        draft.inline_shortcuts.target = None;
+    }
     app.ui.windows.settings_state = state;
     if output.closed.is_some() {
         // OK has applied the working copy already (the window's apply); Cancel and the window's close drop it.

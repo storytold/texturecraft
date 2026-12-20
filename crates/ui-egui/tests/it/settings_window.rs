@@ -326,6 +326,36 @@ fn a_shortcut_edited_on_the_shortcuts_page_applies_on_ok() {
 }
 
 #[test]
+fn inline_shortcuts_replace_and_add_keys_then_persist_on_settings_ok() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    let bindings = texturecraft_ui_egui::keymap::bindings();
+    let save = bindings.iter().find(|binding| binding.id == "file.save").unwrap();
+    let about = bindings.iter().find(|binding| binding.id == "ui.about").unwrap();
+    h.state_mut().ui.keymap.insert(about.id.into(), String::new());
+
+    open_settings(&mut h);
+    open_page(&mut h, "Shortcuts");
+    click(&mut h, &format!("Edit shortcut for {}", save.label));
+    press(&mut h, Modifiers::NONE, Key::F7);
+    assert!(h.query_by_label("Keyboard Shortcuts").is_none(), "the edit stays on the Settings page");
+    let draft = h.state().ui.windows.settings_draft.as_ref().unwrap();
+    assert_eq!(draft.keymap.get(save.id).map(String::as_str), Some("F7"));
+    assert!(!h.state().ui.keymap.contains_key(save.id), "an inline edit is staged until Settings OK");
+
+    click(&mut h, &format!("Add shortcut for {}", about.label));
+    press(&mut h, Modifiers::SHIFT, Key::F7);
+    let draft = h.state().ui.windows.settings_draft.as_ref().unwrap();
+    assert_eq!(draft.keymap.get(about.id).map(String::as_str), Some("Shift+F7"));
+
+    click(&mut h, "OK");
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(h.state_mut(), &mut storage);
+    let restored: UiState = serde_json::from_str(&storage.values["ui.json"]).unwrap();
+    assert_eq!(restored.keymap.get(save.id).map(String::as_str), Some("F7"));
+    assert_eq!(restored.keymap.get(about.id).map(String::as_str), Some("Shift+F7"));
+}
+
+#[test]
 fn the_zoom_axis_is_committed_by_ok_and_restored_from_ui_storage() {
     let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
     open_settings(&mut h);
