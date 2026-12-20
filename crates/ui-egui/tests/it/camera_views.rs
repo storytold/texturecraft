@@ -629,6 +629,13 @@ fn preset_restore_returns_to_the_chosen_pose_after_an_orbit() {
     assert_eq!(h.state().session.camera.fov, 20.0);
     h.state_mut().run("camera.orbit", json!({"dx": 35})).unwrap();
     h.run_steps(4);
+    let orbited = h.state().session.camera.yaw;
+    // A click outside the open Display Settings panel only closes the panel, like any light-dismissed flyout
+    h.get_by_label("View changed · Restore camera").click();
+    h.run_steps(5);
+    assert!(h.query_by_role_and_label(egui::Role::Tab, "Camera settings").is_none(), "the first click closes the panel");
+    assert_eq!(h.state().session.camera.yaw, orbited);
+    // With the panel closed, the view's Restore returns to the chosen pose
     h.get_by_label("View changed · Restore camera").click();
     h.run_steps(5);
     assert!((h.state().session.camera.yaw - before.yaw).abs() < 0.0001);
