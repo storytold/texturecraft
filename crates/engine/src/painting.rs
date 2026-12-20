@@ -1380,6 +1380,26 @@ impl Session {
         self.document_sample(texture_set, x, y).ok_or_else(|| EngineError::Other("texture set not ready".into()))
     }
 
+    /// The active set's composited base colour at a point in the full 2D tile grid, before packing.
+    pub fn base_color_at_view_uv(&self, uv: Vec2) -> Option<[f32; 3]> {
+        let ts = self.ts();
+        let set = self.doc.project.texture_sets.get(ts)?;
+        let cache = self.caches.get(ts)?;
+        let [u, v] = cache.composite.block_scales.working_uv(uv.to_array(), cache.size)?;
+
+        // An empty block between UDIM tiles has no colour to pick
+        if let Some(grid) = set.tile_grid() {
+            let tile = grid.udim((uv.x * grid.cols as f32) as u32, (uv.y * grid.rows as f32) as u32);
+            if !set.uv_tiles.contains(&tile) {
+                return None;
+            }
+        }
+
+        let (width, height) = cache.size;
+        let (x, y) = ((u * width as f32) as u32, (v * height as f32) as u32);
+        self.document_sample(ts, x.min(width - 1), y.min(height - 1))?.get(&Channel::BaseColor).copied()
+    }
+
     /// The stroke canvas alpha of the active stroke (for overlays and tests).
     pub fn stroke_tiles(&self) -> usize {
         self.active_stroke_tiles().map_or(0, BTreeSet::len)

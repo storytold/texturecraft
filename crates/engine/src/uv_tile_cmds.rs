@@ -368,6 +368,36 @@ mod tests {
     }
 
     #[test]
+    fn the_2d_eyedropper_samples_the_smaller_tile_and_misses_empty_blocks() {
+        use texturecraft_geom::glam::Vec2;
+
+        // The second set has a gap between its two planes
+        let mut mesh = primitives::plane(1.0, 1);
+        let mut pair = primitives::udim_plane();
+        let right = pair.uvs.len() / 2;
+        for uv in &mut pair.uvs[right..] {
+            uv.x += 1.0;
+        }
+
+        mesh.append(&pair);
+        let mut session = Session::new_project("u", mesh, "test", None, 256).unwrap();
+        execute(&mut session, "textureSet.select", &json!({"ts": 1})).unwrap();
+        execute(&mut session, "textureSet.tile.resolution", &json!({"tile": 1003, "resolution": 128})).unwrap();
+        let set = &session.doc.project.texture_sets[1];
+        let image = session.doc.pixels.layer_mut(set.stack[0], Channel::BaseColor, set.size());
+        image.set(2 * 256 + 64, 64, &[u16::MAX, 0, 0, u16::MAX]);
+        session.caches[1].invalidate_all();
+
+        // The centre of texel (64, 64) in the 128-pixel tile displayed at full size
+        let local = 64.5 / 128.0;
+        let [red, green, _] = session.base_color_at_view_uv(Vec2::new((2.0 + local) / 3.0, local)).unwrap();
+
+        assert!(red > 0.9 && green < 0.1);
+        assert!(session.base_color_at_view_uv(Vec2::splat(0.5)).is_none());
+        assert!(session.base_color_at_view_uv(Vec2::new(1.0, 0.5)).is_none());
+    }
+
+    #[test]
     fn mixed_tile_resolution_keeps_stored_path_handles_under_the_pointer() {
         let mut session = udim_session();
         execute(&mut session, "tool.path", &json!({"uvPoints": [[0.75, 0.5], [0.875, 0.5]], "commit": true})).unwrap();
