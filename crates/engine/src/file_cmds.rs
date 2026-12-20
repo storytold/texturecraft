@@ -2162,19 +2162,19 @@ f 1/1 2/2 3/3
         }
     }
 
-    fn painted_quad_with_rebuilt_uvs() -> Session {
+    fn painted_quad_with_rebuilt_uvs() -> Result<Session> {
         let glb = unnamed_quad_glb(true);
-        let mut session = Session::from_mesh_bytes_with_uvs("quad.glb", &glb, 128, "quad", None, true).unwrap();
+        let mut session = Session::from_mesh_bytes_with_uvs("quad.glb", &glb, 128, "quad", None, true)?;
         assert_ne!(session.source.uvs, session.source.extra_uvs[0]);
-        crate::execute(&mut session, "layer.add.paint", &json!({})).unwrap();
+        crate::execute(&mut session, "layer.add.paint", &json!({}))?;
         let viewport = Vec2::splat(500.0);
-        session.stroke_points(&[viewport * 0.5], viewport).unwrap();
-        session
+        session.stroke_points(&[viewport * 0.5], viewport)?;
+        Ok(session)
     }
 
     #[test]
     fn extra_uv_sets_over_budget_leave_the_saved_layout_and_stroke_replay_intact() {
-        let session = painted_quad_with_rebuilt_uvs();
+        let session = painted_quad_with_rebuilt_uvs().unwrap();
         let bytes = session.to_project_bytes().unwrap();
         let saved = texturecraft_formats::load_project_bytes(&bytes).unwrap();
         assert!(saved.stroke_replay.is_some());
@@ -2202,7 +2202,7 @@ f 1/1 2/2 3/3
 
     #[test]
     fn extra_uv_sets_can_be_omitted_and_recovered_on_embedded_reimport() {
-        let session = painted_quad_with_rebuilt_uvs();
+        let session = painted_quad_with_rebuilt_uvs().unwrap();
         let first_copy = (session.source.indices.len() * size_of::<Vec2>()) as u64;
         for budget in [0, first_copy] {
             let mut reopened = Session::from_project_file_with_uv_budget(session.project_file(), budget).unwrap();
