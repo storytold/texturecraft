@@ -334,3 +334,34 @@ fn corner_button_toggles_the_selected_point_and_is_off_without_one() {
     h.run_steps(2);
     assert!(h.get_all_by_label(button).next().unwrap().accesskit_node().is_disabled());
 }
+
+#[test]
+fn reverse_path_from_the_top_bar_and_properties() {
+    use texturecraft_ui_egui::docking::Panel;
+
+    let mut h = harness();
+    h.set_size(egui::vec2(2400.0, 1500.0));
+    h.state_mut().ui.dock.focus(Panel::Properties);
+    h.run_steps(6);
+
+    let button = "Reverse path direction";
+    assert_eq!(h.get_all_by_label(button).count(), 2);
+    assert!(h.get_all_by_label(button).all(|node| node.accesskit_node().is_disabled()));
+
+    let points = [[0.2, 0.5], [0.8, 0.5]];
+    execute(&mut h.state_mut().session, "tool.path", &json!({"uvPoints": points, "closed": true})).unwrap();
+    h.run_steps(2);
+    assert!(h.get_all_by_label(button).all(|node| node.accesskit_node().is_disabled()), "a closed pair reads the same both ways");
+
+    execute(&mut h.state_mut().session, "tool.path", &json!({"closed": false})).unwrap();
+    h.run_steps(2);
+    let mut expected = h.state().session.tool.path.points.clone();
+    for index in 0..2 {
+        h.get_all_by_label(button).nth(index).unwrap().scroll_to_me();
+        h.run_steps(4);
+        h.get_all_by_label(button).nth(index).unwrap().click();
+        h.run_steps(2);
+        expected.reverse();
+        assert_eq!(h.state().session.tool.path.points, expected);
+    }
+}

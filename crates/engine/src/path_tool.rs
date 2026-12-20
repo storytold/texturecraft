@@ -110,6 +110,29 @@ impl PathState {
         true
     }
 
+    /// Compare mirrored pairs, keeping the starting point of a closed loop fixed
+    pub fn can_reverse(&self) -> bool {
+        let indices = usize::from(self.closed)..self.points.len();
+        let pairs = indices.clone().zip(indices.rev());
+        pairs.take_while(|(i, j)| i < j).any(|(i, j)| self.points[i] != self.points[j] || self.is_corner(i) != self.is_corner(j))
+    }
+
+    fn reversed(&self) -> Self {
+        let mut path = self.clone();
+        let start = usize::from(path.closed && !path.points.is_empty());
+        let count = path.points.len();
+        path.points[start..].reverse();
+
+        // Older curves can omit trailing smooth flags
+        if !path.corners.is_empty() {
+            path.corners.resize(count, false);
+            path.corners[start..].reverse();
+        }
+
+        path.selected = self.selected.filter(|&i| i < count).map(|i| if i < start { i } else { count - 1 - i + start });
+        path
+    }
+
     /// Insert a control point before point `at` (on the segment ending there) and select it; None when it can't
     pub fn insert(&mut self, at: usize, point: Vec3) -> Option<usize> {
         if at > self.points.len() {
@@ -311,6 +334,15 @@ pub fn specs() -> Vec<CommandSpec> {
             path_corner
         ),
         cmd!(
+            "path.reverse",
+            "Reverse path direction",
+            ["Tools"],
+            None,
+            "{} — reverse the active curve and repaint it as one undoable edit. A closed path keeps its start. Returns reversed: false if the curve is unchanged",
+            always,
+            path_reverse
+        ),
+        cmd!(
             "path.removePoint",
             "Remove path point",
             ["Tools"],
@@ -426,6 +458,44 @@ fn path_corner(s: &mut Session, p: &Value) -> Result<Value> {
         s.update();
     }
     Ok(json!({ "index": index, "corner": s.tool.path.is_corner(index) }))
+}
+
+fn path_reverse(s: &mut Session, _p: &Value) -> Result<Value> {
+    const CMD: &str = "path.reverse";
+    let path = &s.tool.path;
+    let count = path.points.len();
+    if !path.can_reverse() {
+        return Ok(json!({ "reversed": false, "points": count }));
+    }
+
+    if s.tool.tool != Tool::Path || s.quick_mask.editing || s.stroke_active() {
+        return Err(bad(CMD, "finish painting or editing the quick mask and select the Path tool first"));
+    }
+
+    // A normal frame drops a stale edit, but a refused command must leave it alone
+    if let Some((effect, index)) = path.editing
+        && s.paths(effect).and_then(|paths| paths.get(index)).is_none()
+    {
+        return Err(bad(CMD, "the edited path no longer exists"));
+    }
+
+    // Repainting restores the document on failure, but earlier stamps may have marked it modified
+    let marks = (s.revision, s.modified, s.save_revision);
+    let reversed = path.reversed();
+    let previous = std::mem::replace(&mut s.tool.path, reversed);
+    let error = match s.path_live() {
+        Ok(true) => {
+            s.push_path_checkpoint(previous);
+            s.update();
+            return Ok(json!({ "reversed": true, "points": count }));
+        }
+        Ok(false) => bad(CMD, "the path could not be repainted"),
+        Err(error) => error,
+    };
+
+    s.tool.path = previous;
+    (s.revision, s.modified, s.save_revision) = marks;
+    Err(error)
 }
 
 /// Remove a control point (the selected one, or `index` selected first) as one undoable point edit
@@ -837,13 +907,17 @@ impl Session {
     /// Remember the curve before a point change from a view, so undo steps back through those changes while the path is edited
     pub fn path_checkpoint(&mut self) {
         if !self.path_steps.0.back().is_some_and(|s| s.same_curve(&self.tool.path)) {
-            self.path_steps.0.push_back(self.tool.path.clone());
-
-            // Point history follows the undo history length like document history
-            let excess = crate::history_limit::excess_steps(self.path_steps.0.len());
-            self.path_steps.0.drain(..excess);
-            self.path_steps.1.clear();
+            self.push_path_checkpoint(self.tool.path.clone());
         }
+    }
+
+    fn push_path_checkpoint(&mut self, previous: PathState) {
+        self.path_steps.0.push_back(previous);
+
+        // Point history follows the undo history length like document history
+        let excess = crate::history_limit::excess_steps(self.path_steps.0.len());
+        self.path_steps.0.drain(..excess);
+        self.path_steps.1.clear();
     }
 
     /// Select a point without changing its geometry or clearing redo
