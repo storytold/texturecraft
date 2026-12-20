@@ -815,6 +815,65 @@ fn reversing_a_path_repaints_the_stroke_from_its_other_end() {
     assert_eq!(at(&s, [0.2, 0.8]), [false, true]);
 }
 
+#[test]
+fn reversing_live_points_back_to_the_stored_curve_needs_only_a_point_checkpoint() {
+    let mut s = session(wall());
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
+    let stored = s.paths(effect).unwrap()[0].clone();
+    let points = s.tool.path.points.clone();
+    let pixels = s.doc.pixels.clone();
+    let history = s.history_labels();
+
+    // Both handles moved before the next preview frame
+    assert!(s.move_path_point(0, points[1], true));
+    assert!(s.move_path_point(1, points[0], false));
+    let live = s.tool.path.points.clone();
+    let (revision, saved) = (s.revision, s.saved_data_revision());
+    let result = execute(&mut s, "path.reverse", &Value::Null).unwrap();
+
+    assert_eq!(result["reversed"], true);
+    assert_ne!(s.revision, revision);
+    assert_eq!(s.saved_data_revision(), saved);
+    assert_eq!(s.tool.path.points, points);
+    assert_eq!(s.tool.path.selected, Some(1));
+    assert_eq!(s.paths(effect).unwrap()[0], stored);
+    assert_eq!(s.doc.pixels.layers, pixels.layers);
+    assert_eq!(s.history_labels(), history);
+
+    s.undo().unwrap();
+    assert_eq!(s.tool.path.points, live);
+    assert_eq!(s.tool.path.selected, Some(0));
+    s.redo().unwrap();
+    assert_eq!(s.tool.path.points, points);
+    assert_eq!(s.tool.path.selected, Some(1));
+}
+
+#[test]
+fn reversing_past_an_unprojectable_control_preserves_the_adjacent_visible_segment() {
+    const PICK_TOLERANCE: f32 = 1e-4;
+    let mut s = session(wall());
+    s.camera.ortho = false;
+    let behind = s.camera.eye() - s.camera.forward();
+    assert!(s.camera.project(behind, 1.0).is_none());
+    let a = Vec3::new(-0.6, -0.4, 0.0);
+    let b = Vec3::new(-0.3, 0.3, 0.0);
+    let c = Vec3::new(0.5, 0.3, 0.0);
+
+    // Compare the screen samples from b to c and back, including a missing projection at the loop join
+    for (closed, mut points, forward, backward) in [(false, [a, behind, b, c], 2, 0), (true, [behind, b, c, a], 1, 2)] {
+        let original = s.path_surface(&points, closed, s.camera, s.viewport);
+        points[usize::from(closed)..].reverse();
+        let reversed = s.path_surface(&points, closed, s.camera, s.viewport);
+        let (out, back) = (&original[forward], &reversed[backward]);
+
+        assert!(out.len() > 2);
+        assert_eq!(out.len(), back.len());
+        for (first, second) in out.iter().zip(back.iter().rev()) {
+            assert!(first.unwrap().distance(second.unwrap()) < PICK_TOLERANCE, "{first:?} vs {second:?}");
+        }
+    }
+}
+
 /// A repaint error must not leave the curve reversed: no point change, no checkpoint, and a retry reverses once
 #[test]
 fn a_failed_reversal_leaves_the_curve_history_and_revision_unchanged() {

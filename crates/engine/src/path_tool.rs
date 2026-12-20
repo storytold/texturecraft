@@ -484,12 +484,17 @@ fn path_reverse(s: &mut Session, _p: &Value) -> Result<Value> {
     let reversed = path.reversed();
     let previous = std::mem::replace(&mut s.tool.path, reversed);
     let error = match s.path_live() {
-        Ok(true) => {
+        Ok(repainted) if repainted || s.matching_stored_path().is_some() => {
             s.push_path_checkpoint(previous);
-            s.update();
+            if repainted {
+                s.update();
+            } else {
+                // Only the live curve changed. Its pixels and saved revision are already current
+                s.revision = s.revision.wrapping_add(1);
+            }
             return Ok(json!({ "reversed": true, "points": count }));
         }
-        Ok(false) => bad(CMD, "the path could not be repainted"),
+        Ok(_) => bad(CMD, "the path could not be repainted"),
         Err(error) => error,
     };
 
@@ -732,9 +737,7 @@ impl Session {
             return Err(EngineError::Other("paths can't edit the quick mask: stop editing it first".into()));
         }
 
-        if let Some((effect, index)) = self.tool.path.editing
-            && self.paths(effect).and_then(|paths| paths.get(index)).is_some_and(|stored| self.same_as_stored(stored))
-        {
+        if let Some((effect, index)) = self.matching_stored_path() {
             // Camera navigation alone must not replace the pixels the user just previewed
             let mut report = match self.path_draft.take() {
                 Some(draft) => {
@@ -794,6 +797,11 @@ impl Session {
         }
 
         StrokeView::hidden_materials(&self.doc.project.texture_sets)
+    }
+
+    fn matching_stored_path(&self) -> Option<(LayerId, usize)> {
+        let (effect, index) = self.tool.path.editing?;
+        self.same_as_stored(self.paths(effect)?.get(index)?).then_some((effect, index))
     }
 
     /// Compare curve and typed paint settings through the stored camera and viewport
