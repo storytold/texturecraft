@@ -1248,6 +1248,21 @@ fn layer_list_rejects_a_texture_set_index_that_exceeds_wasm_usize() {
 }
 
 #[test]
+fn layer_list_rejects_fractions_between_two_existing_texture_sets() {
+    let mut s = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+    let stack = execute(&mut s, "layer.list", &json!({"ts": 1.0})).unwrap();
+    assert_eq!(stack[0]["id"], s.project().texture_sets[1].stack.last().unwrap().0);
+
+    for ts in [0.4, 0.6] {
+        for command in ["layer.list", "textureSet.select"] {
+            let error = execute(&mut s, command, &json!({"ts": ts})).unwrap_err().to_string();
+            assert!(error.contains(command) && error.contains("valid `ts` index required"), "{error}");
+        }
+    }
+    assert_eq!(s.ts(), 0);
+}
+
+#[test]
 fn layer_list_reads_another_set_without_changing_the_active_set() {
     let mut s = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
     execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
