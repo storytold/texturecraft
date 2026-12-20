@@ -891,6 +891,7 @@ impl TextureCraftApp {
         self.discard_resize();
         #[cfg(not(target_arch = "wasm32"))]
         {
+            import_resources::project_replaced(self);
             self.link_imports.clear();
             jobs::drop_key(&self.link_jobs, &LinkKey::Import);
         }

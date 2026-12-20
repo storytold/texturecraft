@@ -113,6 +113,11 @@ impl Agents {
         self.switch.allows(self.connect_agents)
     }
 
+    /// Include the interval between changing consent and syncing the link on the next frame.
+    pub(crate) fn can_supply_input(&self) -> bool {
+        self.channel.is_some() || (self.link.is_some() && self.allowed())
+    }
+
     /// Saves `settings` and the consent `connect_agents`, and applies them on the next [`Self::sync`].
     pub fn set(&mut self, settings: AgentSettings, connect_agents: bool) -> Result<(), String> {
         (self.save)(&settings, connect_agents)?;
@@ -265,9 +270,12 @@ mod tests {
         let mut off = agents(&dir, AgentSwitch::fixed(false, true));
         off.sync(&ctx);
         assert_eq!(off.status().port, None);
+        assert!(!off.can_supply_input());
+        assert!(agents(&dir, AgentSwitch::fixed(true, true)).can_supply_input());
         let mut control = agents(&dir, AgentSwitch::fixed(true, true)).launched_with_control(7);
         control.sync(&ctx);
         assert!(control.status().launch_flags);
+        assert!(!control.can_supply_input());
         assert!(!dir.join(CONNECTION_FILE).exists());
         let _ = std::fs::remove_dir_all(dir);
     }

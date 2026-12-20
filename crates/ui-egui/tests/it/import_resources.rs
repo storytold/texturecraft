@@ -525,6 +525,43 @@ fn a_project_dropped_with_an_image_waits_for_the_running_bake_decision() {
 }
 
 #[test]
+fn a_project_drop_keeps_brushes_on_both_sides_but_only_the_new_projects_images() {
+    let dir = TempDir::new("drop-project-brushes");
+    let mut h = app();
+    let library = dir.join("library");
+    h.state_mut().session.load_brush_presets(library.clone());
+    let before = dir.join("Before.tcbrush");
+    let after = dir.join("After.tcbrush");
+    for path in [&before, &after] {
+        h.state_mut().run("brush.preset.save", json!({"path": path})).unwrap();
+    }
+    let project = dir.join("replacement.tcraft");
+    std::fs::write(&project, h.state().session.to_project_bytes().unwrap()).unwrap();
+    h.state_mut().session.modified = false;
+    let previous = h.state().session.project_id;
+
+    let files = [before, png(&dir, "previous.png"), project, after, png(&dir, "current.png")];
+    h.input_mut().dropped_files = files.map(dropped_path::handle).into();
+    listen(&mut h);
+
+    assert_ne!(h.state().session.project_id, previous);
+    assert!(row(&h, "Before.tcbrush").is_some() && row(&h, "After.tcbrush").is_some());
+    assert!(row(&h, "previous.png").is_none() && row(&h, "current.png").is_some());
+    assert!(h.state().session.brush_presets.list.is_empty());
+
+    h.state_mut().control_confined = true;
+    click(&mut h, "Import");
+    assert_eq!(resources(&h), ["current.png"]);
+    assert!(h.state().session.brush_presets.list.is_empty());
+    assert!(!library.join("Before.tcbrush").exists() && !library.join("After.tcbrush").exists());
+
+    h.state_mut().control_confined = false;
+    click(&mut h, "Import");
+    assert!(!is_open(&h));
+    assert!(library.join("Before.tcbrush").is_file() && library.join("After.tcbrush").is_file());
+}
+
+#[test]
 fn dropped_images_belong_to_the_project_open_at_their_position_in_the_drop() {
     let dir = TempDir::new("import-resources-drop-project-switch");
     let first = png(&dir, "previous.png");

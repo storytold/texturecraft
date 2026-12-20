@@ -45,6 +45,41 @@ impl UserBrushes {
         self.dir.as_ref().map(|directory| directory.join(format!("{}.{BRUSH_EXT}", sanitize_library_stem(name.trim()))))
     }
 
+    /// Another window may have added a file since this library was loaded.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn taken_on_disk(&self, name: &str) -> std::result::Result<bool, String> {
+        let Some(dir) = &self.dir else { return Ok(false) };
+        let failure = |error| format!("cannot check {}: {error}", dir.display());
+        let entries = match std::fs::read_dir(dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            result => result.map_err(failure)?,
+        };
+        let key = file_key(name);
+        let loaded: std::collections::HashSet<_> = self.list.iter().filter_map(|preset| preset.file.as_ref()).collect();
+        for entry in entries {
+            let entry = entry.map_err(failure)?;
+            let path = entry.path();
+            if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(BRUSH_EXT)) {
+                continue;
+            }
+
+            // Reserve the actual filename even when the file is malformed or carries a different name
+            if path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(key.as_str())) {
+                return Ok(true);
+            }
+
+            // A named export can live under any filename. Check its reload identity too
+            if !loaded.contains(&path)
+                && entry.file_type().map_err(failure)?.is_file()
+                && let Ok(other) = super::read_preset(&path)
+                && file_key(&super::library_name(&other.name)) == key
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The file user preset `name` is mirrored to (None: no such preset, or the presets live in memory only)
     pub fn file_for(&self, name: &str) -> Option<std::path::PathBuf> {
         let preset = self.list.get(self.find(name)?)?;

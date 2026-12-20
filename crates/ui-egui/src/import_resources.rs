@@ -74,6 +74,15 @@ fn dialog_for_project(app: &mut TextureCraftApp) -> &mut ImportResources {
     dialog.get_or_insert_with(|| ImportResources { project, opening_id: NEXT_OPENING_ID.fetch_add(1, Ordering::Relaxed), ..ImportResources::default() })
 }
 
+/// Only the brush library survives a project switch. A fresh opening rejects old picker replies.
+pub(crate) fn project_replaced(app: &mut TextureCraftApp) {
+    let Some(previous) = app.ui.windows.import_resources.take() else { return };
+    let brushes: Vec<_> = previous.rows.into_iter().map(|row| row.path).filter(|path| is_brush(path)).collect();
+    if !brushes.is_empty() {
+        add_paths(dialog_for_project(app), brushes, ResourceUsage::Undefined);
+    }
+}
+
 /// Queue desktop images and brushes, announcing at most one rejection across the drop's image groups
 pub(crate) fn queue_dropped_resources(app: &mut TextureCraftApp, mut paths: Vec<PathBuf>, rejection_announced: &mut bool) {
     if !app.session.project_open {
@@ -367,6 +376,12 @@ fn import_row(app: &mut TextureCraftApp, row: &ImportRow) -> bool {
     };
 
     if is_brush(&row.path) {
+        // The dialog's accept action cannot distinguish a person's click from injected input
+        if app.session.brush_presets.dir.is_some() && (app.control_confined || app.agents.as_ref().is_some_and(crate::agents::Agents::can_supply_input)) {
+            app.toast(tr("Cannot import brushes while agent access or restricted automation is active."), true);
+            return false;
+        }
+
         let Some(result) = app.run("brush.preset.import", json!({ "path": path })) else { return false };
         let name = result["name"].as_str().unwrap_or_default();
         app.toast(trf("Imported {name}", &[("name", &name)]), false);

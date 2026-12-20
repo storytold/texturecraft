@@ -48,6 +48,11 @@ fn read_preset(path: &std::path::Path) -> std::result::Result<UserBrush, String>
         .map_err(|error| format!("{} is not a brush preset: {error}", path.display()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn library_name(name: &str) -> String {
+    name.trim().chars().take(MAX_NAME).collect()
+}
+
 impl Session {
     /// Use `dir` as the user brush folder: read its `*.tcbrush` files (replacing the list) and
     /// mirror later changes there. Returns a warning per file that was skipped. Files holding a
@@ -82,7 +87,7 @@ impl Session {
         for path in files {
             match read_preset(&path) {
                 Ok(mut preset) => {
-                    preset.name = preset.name.trim().chars().take(MAX_NAME).collect();
+                    preset.name = library_name(&preset.name);
                     preset.brush = preset.brush.sanitized();
                     preset.file = Some(path.clone());
                     if preset.name.is_empty() || preset.name.chars().any(char::is_control) || library.taken(&preset.name, None) {
@@ -322,7 +327,7 @@ fn import(session: &mut Session, params: &Value) -> Result<Value> {
     let mut preset = read_preset(std::path::Path::new(path)).map_err(|error| bad(CMD, error))?;
     preset.name = checked_name(Some(&preset.name), "name", CMD)?;
     let library = &mut session.brush_presets;
-    if library.taken(&preset.name, None) {
+    if library.taken(&preset.name, None) || library.taken_on_disk(&preset.name).map_err(|error| bad(CMD, error))? {
         return Err(bad(CMD, format!("A preset already uses the name or file for \"{}\"", preset.name)));
     }
 
@@ -472,6 +477,30 @@ mod tests {
             "built-ins are not exported"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn import_respects_both_names_of_a_brush_added_since_loading() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        let mut target = session();
+        target.load_brush_presets(library.clone());
+        std::fs::create_dir(&library).unwrap();
+        let existing = library.join("INK.TCBRUSH");
+        let bytes = serde_json::to_vec(&json!({"name": "Soft pen", "brush": target.tool.brush})).unwrap();
+        std::fs::write(&existing, &bytes).unwrap();
+
+        for name in ["ink", "soft_pen"] {
+            let path = dir.path().join(format!("{name}.tcbrush"));
+            run(&mut target, "brush.preset.save", json!({"path": path})).unwrap();
+            assert!(run(&mut target, "brush.preset.import", json!({"path": path})).is_err(), "{name}");
+        }
+
+        assert!(target.brush_presets.list.is_empty());
+        assert_eq!(std::fs::read(existing).unwrap(), bytes);
+        assert!(target.load_brush_presets(library).is_empty());
+        assert_eq!(names(&target), ["Soft pen"]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
