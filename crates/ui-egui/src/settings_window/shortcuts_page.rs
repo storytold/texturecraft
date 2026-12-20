@@ -142,28 +142,27 @@ fn show_list(
     }
 
     let mut action = None;
-    egui::ScrollArea::vertical().id_salt("settings_shortcuts_list").show(ui, |ui| {
-        let action_width = ui.available_width() * 0.6;
-        egui::Grid::new("settings_shortcut_columns").num_columns(2).max_col_width(action_width).spacing([12.0, 4.0]).show(ui, |ui| {
-            for assigned in [true, false] {
-                for (group, entries) in &groups {
-                    let mut rows = entries.iter().filter(|row| (row.keys != unassigned) == assigned).peekable();
-                    if rows.peek().is_none() {
-                        continue;
+    // The Settings page already owns scrolling and its clip region.
+    let action_width = ui.available_width() * 0.6;
+    egui::Grid::new("settings_shortcut_columns").num_columns(2).max_col_width(action_width).spacing([12.0, 4.0]).show(ui, |ui| {
+        for assigned in [true, false] {
+            for (group, entries) in &groups {
+                let mut rows = entries.iter().filter(|row| (row.keys != unassigned) == assigned).peekable();
+                if rows.peek().is_none() {
+                    continue;
+                }
+                Text::new(group.clone()).role(TypeRole::Heading).show(ui);
+                ui.end_row();
+                for row in rows {
+                    Text::new(row.label.clone()).show(ui);
+                    let result = ui.horizontal_wrapped(|ui| shortcut_cell(ui, row, resolved, platform, target, editable, assigned)).inner;
+                    if action.is_none() {
+                        action = result;
                     }
-                    Text::new(group.clone()).role(TypeRole::Heading).show(ui);
                     ui.end_row();
-                    for row in rows {
-                        Text::new(row.label.clone()).show(ui);
-                        let result = ui.horizontal_wrapped(|ui| shortcut_cell(ui, row, resolved, platform, target, editable, assigned)).inner;
-                        if action.is_none() {
-                            action = result;
-                        }
-                        ui.end_row();
-                    }
                 }
             }
-        });
+        }
     });
     action
 }

@@ -84,7 +84,14 @@ fn the_settings_reference_lists_all_effective_bindings() {
     h.get_by_role_and_label(Role::ListItem, "Shortcuts").click();
     h.run_steps(4);
 
-    assert!(h.query_by_label("F7, F8").is_some(), "both effective shortcuts appear on the reference");
+    let row = h.get_by_label("Save project").rect();
+    let key = |binding| {
+        h.query_all_by_label(binding)
+            .map(|node| node.rect())
+            .find(|key| row.y_range().intersects(key.y_range()) && key.left() > row.right())
+            .unwrap_or_else(|| panic!("{binding} belongs to the Save project row"))
+    };
+    assert!(key("F7").right() <= key("F8").left(), "the two effective bindings appear in order");
     assert!(h.query_by_label("Ctrl+1").is_some(), "fixed reference rows keep their documented key");
 }
 

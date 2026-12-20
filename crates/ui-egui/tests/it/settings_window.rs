@@ -337,6 +337,7 @@ fn inline_shortcuts_replace_and_add_keys_then_persist_on_settings_ok() {
     open_page(&mut h, "Shortcuts");
     click(&mut h, &format!("Edit shortcut for {}", save.label));
     press(&mut h, Modifiers::NONE, Key::F7);
+    h.event(Event::Key { key: Key::F7, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
     assert!(h.query_by_label("Keyboard Shortcuts").is_none(), "the edit stays on the Settings page");
     let draft = h.state().ui.windows.settings_draft.as_ref().unwrap();
     assert_eq!(draft.keymap.get(save.id).map(String::as_str), Some("F7"));
