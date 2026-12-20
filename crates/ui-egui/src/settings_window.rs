@@ -388,7 +388,7 @@ fn cpu_count_row(ui: &mut Ui, label: &'static str, value: u32, range: std::ops::
                 .whole_steps()
                 .select_on_focus()
                 .show(ui);
-            Text::new(total).shade(Shade::Muted).show(ui);
+            Text::new(total.to_owned()).shade(Shade::Muted).show(ui);
             field.edit.events.landed().map(|count| count.round() as u32)
         })
         .inner

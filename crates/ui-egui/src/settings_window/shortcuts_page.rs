@@ -82,12 +82,12 @@ fn show_list(ui: &mut Ui, stored: &keymap::Keymap) {
                     if rows.peek().is_none() {
                         continue;
                     }
-                    Text::new(group.as_str()).role(TypeRole::Heading).show(ui);
+                    Text::new(group.clone()).role(TypeRole::Heading).show(ui);
                     ui.end_row();
                     for (label, shortcut) in rows {
-                        Text::new(label.as_str()).show(ui);
+                        Text::new(label.clone()).show(ui);
                         if assigned {
-                            Text::new(shortcut.as_str()).show(ui);
+                            Text::new(shortcut.clone()).show(ui);
                         } else {
                             Text::styled(vec![Span::new("—")]).label(unassigned).shade(Shade::Muted).show(ui).on_hover_text(unassigned);
                         }
