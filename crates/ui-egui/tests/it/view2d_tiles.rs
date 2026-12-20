@@ -1,4 +1,5 @@
-//! The 2D view of a UV tile project: the tile info toggle exists only there and flips the saved flag
+//! The 2D view of a UV tile project (the tile info toggle exists only there and flips the saved flag)
+//! and the Display Settings Visualization controls that inspect it
 
 use egui::Role;
 use egui::accesskit::Toggled;
