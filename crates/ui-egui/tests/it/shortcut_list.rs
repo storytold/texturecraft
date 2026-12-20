@@ -92,6 +92,7 @@ fn the_settings_reference_lists_all_effective_bindings() {
 fn the_settings_reference_keeps_an_accessible_compact_unassigned_cell() {
     let mut h = harness();
     h.state_mut().ui.keymap.insert("edit.undo".into(), String::new());
+    h.state_mut().ui.keymap.insert("edit.redo".into(), "F7".into());
     open_settings(&mut h);
     h.get_by_role_and_label(Role::ListItem, "Shortcuts").click();
     h.run_steps(4);
@@ -107,6 +108,12 @@ fn the_settings_reference_keeps_an_accessible_compact_unassigned_cell() {
         })
         .expect("the empty Undo shortcut is still exposed as Unassigned");
     assert!(key.width() < action.width(), "the unassigned cell displays a compact placeholder: {key:?}");
+    let redo = h
+        .query_all_by_label("Redo")
+        .map(|node| node.rect())
+        .find(|row| h.query_all_by_label("F7").any(|node| row.y_range().intersects(node.rect().y_range()) && node.rect().left() > row.right()))
+        .expect("the assigned Redo shortcut remains paired with its action");
+    assert!(redo.bottom() <= action.top(), "the assigned Redo action precedes unassigned Undo");
 }
 
 #[test]

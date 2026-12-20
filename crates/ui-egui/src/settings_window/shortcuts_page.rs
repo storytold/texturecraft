@@ -65,7 +65,7 @@ fn show_list(ui: &mut Ui, stored: &keymap::Keymap) {
     }
     for binding in keymap::REFERENCE_ACTIONS.iter().chain(keymap::NOT_AVAILABLE_ACTIONS.iter().map(|(_, binding)| binding)) {
         let group = tr(binding.group).to_owned();
-        let shortcut = binding.default.map(|key| keymap::display_for(key, platform).into_owned()).unwrap_or_else(|| tr("Unassigned").to_owned());
+        let shortcut = binding.default.map(|key| keymap::display_for(key, platform).into_owned()).unwrap_or_else(|| unassigned.to_owned());
         if let Some((_, entries)) = groups.iter_mut().find(|(name, _)| *name == group) {
             entries.push((tr(binding.label).to_owned(), shortcut));
         } else {
@@ -76,17 +76,23 @@ fn show_list(ui: &mut Ui, stored: &keymap::Keymap) {
     egui::ScrollArea::vertical().id_salt("settings_shortcuts_list").show(ui, |ui| {
         let action_width = ui.available_width() * 0.6;
         egui::Grid::new("settings_shortcut_columns").num_columns(2).max_col_width(action_width).spacing([12.0, 4.0]).show(ui, |ui| {
-            for (group, entries) in groups {
-                Text::new(group).role(TypeRole::Heading).show(ui);
-                ui.end_row();
-                for (label, shortcut) in entries {
-                    Text::new(label).show(ui);
-                    if shortcut == unassigned {
-                        Text::styled(vec![Span::new("—")]).label(unassigned).shade(Shade::Muted).show(ui).on_hover_text(unassigned);
-                    } else {
-                        Text::new(shortcut).show(ui);
+            for assigned in [true, false] {
+                for (group, entries) in &groups {
+                    let mut rows = entries.iter().filter(|(_, shortcut)| (shortcut.as_str() != unassigned) == assigned).peekable();
+                    if rows.peek().is_none() {
+                        continue;
                     }
+                    Text::new(group.as_str()).role(TypeRole::Heading).show(ui);
                     ui.end_row();
+                    for (label, shortcut) in rows {
+                        Text::new(label.as_str()).show(ui);
+                        if assigned {
+                            Text::new(shortcut.as_str()).show(ui);
+                        } else {
+                            Text::styled(vec![Span::new("—")]).label(unassigned).shade(Shade::Muted).show(ui).on_hover_text(unassigned);
+                        }
+                        ui.end_row();
+                    }
                 }
             }
         });

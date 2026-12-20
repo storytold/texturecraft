@@ -371,6 +371,30 @@ fn cores_in_total(cores: u32) -> String {
     trf("{count} cores in total", &[("count", &cores)])
 }
 
+/// Edit a whole CPU count while keeping the total outside the value box.
+#[cfg(not(target_arch = "wasm32"))]
+fn cpu_count_row(ui: &mut Ui, label: &'static str, value: u32, range: std::ops::RangeInclusive<u32>, total: &str) -> Option<u32> {
+    use craft::ui::display::{Shade, Text};
+    use craft::ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
+
+    let range = f64::from(*range.start())..=f64::from(*range.end());
+    Row::new()
+        .show(ui, |ui, _| {
+            let field = SliderField::new(label, Bind::given(f64::from(value)), range.clone())
+                .layout(SliderFieldLayout::Inline)
+                .short(true)
+                .step(1.0)
+                .field_decimals(FieldDecimals::Fixed(0))
+                .whole_steps()
+                .select_on_focus()
+                .show(ui);
+            Text::new(total).shade(Shade::Muted).show(ui);
+            field.edit.events.landed().map(|count| count.round() as u32)
+        })
+        .inner
+        .flatten()
+}
+
 /// A budget in MiB as a whole-number field gives it: empty is Auto (`None`), a typed size is held to
 /// `1..=u32::MAX`.
 fn budget_mib(value: Option<f64>) -> Option<u32> {
@@ -659,49 +683,19 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
     match key {
         #[cfg(not(target_arch = "wasm32"))]
         key::WORK_THREADS => {
-            use craft::ui::display::Shade;
-            use craft::ui::display::Text;
-            use craft::ui::value_drag::Slider;
-
             let cores = host.shown.cores.max(1);
-            let mut threads = f64::from(work_threads_shown(host.draft.prefs.work_threads, cores));
-            let changed = Row::new()
-                .show(ui, |ui, _| {
-                    let response = Slider::new(Bind::bound(&mut threads), 1.0..=f64::from(cores)).step(1.0).label(tr("Max CPU threads for work")).show(ui);
-                    let selected = threads.round() as u32;
-                    Text::new(selected.to_string()).show(ui);
-                    Text::new(host.shown.cores_note.clone()).shade(Shade::Muted).show(ui);
-                    response.events.landed().is_some()
-                })
-                .inner
-                .unwrap_or(false);
-            if changed {
-                host.draft.prefs.work_threads = work_threads_stored(threads.round() as u32, cores);
-            }
-            changed
+            let shown = work_threads_shown(host.draft.prefs.work_threads, cores);
+            let Some(threads) = cpu_count_row(ui, tr("Max CPU threads for work"), shown, 1..=cores, &host.shown.cores_note) else { return false };
+            host.draft.prefs.work_threads = work_threads_stored(threads, cores);
+            true
         }
         #[cfg(not(target_arch = "wasm32"))]
         key::RESERVED_CORES => {
-            use craft::ui::display::Shade;
-            use craft::ui::display::Text;
-            use craft::ui::value_drag::Slider;
-
             let cores = host.shown.cores.max(1);
-            let mut reserved = f64::from(host.draft.prefs.reserved_cores.min(cores));
-            let changed = Row::new()
-                .show(ui, |ui, _| {
-                    let response = Slider::new(Bind::bound(&mut reserved), 0.0..=f64::from(cores)).step(1.0).label(tr("Cores kept for the UI")).show(ui);
-                    let selected = reserved.round() as u32;
-                    Text::new(selected.to_string()).show(ui);
-                    Text::new(host.shown.cores_note.clone()).shade(Shade::Muted).show(ui);
-                    response.events.landed().is_some()
-                })
-                .inner
-                .unwrap_or(false);
-            if changed {
-                host.draft.prefs.reserved_cores = reserved.round() as u32;
-            }
-            changed
+            let shown = host.draft.prefs.reserved_cores.min(cores);
+            let Some(reserved) = cpu_count_row(ui, tr("Cores kept for the UI"), shown, 0..=cores, &host.shown.cores_note) else { return false };
+            host.draft.prefs.reserved_cores = reserved;
+            true
         }
         key::BACKGROUND => background_row(host, ui),
         key::GPU_BUDGET => {

@@ -241,7 +241,7 @@ fn cancel_drops_the_changes_and_ok_applies_and_keeps_them() {
 }
 
 #[test]
-fn resource_cpu_preferences_are_sliders_with_separate_core_notes() {
+fn resource_cpu_preferences_have_sliders_integer_editors_and_separate_core_notes() {
     let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
     let cores = texturecraft_engine::formats::available_save_resources().0.max(1);
     let selected_threads = cores.min(3) as u32;
@@ -257,11 +257,10 @@ fn resource_cpu_preferences_are_sliders_with_separate_core_notes() {
         let slider = h.get_by_role_and_label(Role::Slider, label);
         assert_eq!(slider.accesskit_node().numeric_value(), Some(f64::from(value)));
         let row = slider.rect();
-        let value = h
-            .query_all_by_label(&value.to_string())
-            .map(|node| node.rect())
-            .find(|rect| row.y_range().intersects(rect.y_range()) && rect.left() >= row.right())
-            .expect("the bare CPU value is beside its own slider");
+        let editor = h.get_by_role_and_label(Role::SpinButton, label);
+        assert_eq!(editor.accesskit_node().numeric_value(), Some(f64::from(value)));
+        let value = editor.rect();
+        assert!(row.y_range().intersects(value.y_range()) && value.left() >= row.right(), "the CPU editor has its own box beside the slider");
         assert!(
             h.query_all_by_label(&total_note).any(|node| {
                 let note = node.rect();
@@ -271,9 +270,18 @@ fn resource_cpu_preferences_are_sliders_with_separate_core_notes() {
         );
     }
 
-    h.get_by_role_and_label(Role::Slider, "Cores kept for the UI").set_value_accesskit(2.0_f64.min(cores));
+    h.get_by_role_and_label(Role::SpinButton, "Cores kept for the UI").set_value_accesskit(2.0_f64.min(cores));
     h.run_steps(2);
     assert_eq!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.reserved_cores, 2_u32.min(cores as u32));
+
+    if cores > 1.0 {
+        h.get_by_role_and_label(Role::SpinButton, "Max CPU threads for work").set_value_accesskit(1.0);
+        h.run_steps(2);
+        assert_eq!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.work_threads, 1);
+        h.get_by_role_and_label(Role::SpinButton, "Max CPU threads for work").set_value_accesskit(cores);
+        h.run_steps(2);
+        assert_eq!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.work_threads, 0, "typing the maximum keeps the all-threads sentinel");
+    }
 }
 
 #[test]
