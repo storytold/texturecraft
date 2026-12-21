@@ -74,9 +74,11 @@ pub(crate) fn images_used(project: &Project, id: LayerId, out: &mut Vec<String>,
 pub(crate) fn one_set_document(src_set: &TextureSet, name: &str) -> Document {
     let mut project = Project::new(name, "builtin:none");
     let mut set = TextureSet::new(name, 0, src_set.resolution);
+    set.resolution_height = src_set.resolution_height;
     set.uv_tiles = src_set.uv_tiles.clone();
     set.tile_resolutions = src_set.tile_resolutions.clone();
     set.channels = src_set.channels.clone();
+    set.format_precision = src_set.format_precision;
     project.texture_sets.push(set);
 
     Document {
@@ -84,6 +86,7 @@ pub(crate) fn one_set_document(src_set: &TextureSet, name: &str) -> Document {
         bake_paint: BTreeMap::new(),
         project,
         pixels: PixelStore::default(),
+        stroke_replays: Default::default(),
         baked: BTreeMap::new(),
         resources: BTreeMap::new(),
         painted_regions: Default::default(),
@@ -112,6 +115,7 @@ impl Session {
         let snapshot = texturecraft_formats::ProjectFile::<Arc<Vec<u8>>> {
             project: mini.project,
             pixels: mini.pixels,
+            stroke_replay: None,
             baked: BTreeMap::new(),
             mesh: None,
             mesh_uvs: None,
@@ -154,6 +158,7 @@ impl Session {
             bake_paint: BTreeMap::new(),
             project: project_file.project,
             pixels: project_file.pixels,
+            stroke_replays: Default::default(),
             baked: BTreeMap::new(),
             painted_regions: Default::default(),
             resources,
@@ -216,7 +221,8 @@ fn load(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         let set = s.ts();
         let resolution = s.doc.project.texture_set(set)?.resolution;
-        let (source, cooked) = crate::link_cmds::cook_link_file(source, resolution, s.baked(set).cloned(), s.link_memory_budget(), Arc::default())?;
+        let (source, cooked) =
+            crate::link_cmds::cook_link_file(source, resolution, s.baked(set).cloned(), s.link_memory_budget(), &std::sync::atomic::AtomicBool::new(false))?;
         s.add_cooked_material(&cooked, source.package, source.source_ext, place)?
     };
     Ok(json!({ "layer": id.0 }))

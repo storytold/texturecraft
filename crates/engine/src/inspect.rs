@@ -28,6 +28,8 @@ fn source_json(source: &Source) -> Value {
         }
         Source::Image { name, normal_format: NormalFormat::OpenGl } => json!({ "image": name }),
         Source::Image { name, normal_format: NormalFormat::DirectX } => json!({ "image": name, "normalFormat": "directX" }),
+        Source::ImageTiles { tiles, normal_format: NormalFormat::OpenGl } => json!({ "imageTiles": tiles }),
+        Source::ImageTiles { tiles, normal_format: NormalFormat::DirectX } => json!({ "imageTiles": tiles, "normalFormat": "directX" }),
         Source::Anchor { anchor, channel, ramp } => with_ramp(json!({ "anchor": anchor.0, "channel": channel.id() }), ramp),
     }
 }
@@ -89,6 +91,11 @@ fn effect_json(session: &Session, effect: &Effect, content: bool) -> Value {
             out["levels"] = json!([levels.in_low, levels.in_high, levels.gamma, levels.out_low, levels.out_high]);
             out["affects"] = levels.affects.map_or(json!("all"), |channel| json!(channel.id()));
             out["clamp"] = json!(levels.clamp);
+            if content {
+                out["rgb"] = Value::Object(
+                    texturecraft_core::Levels::RGB_COMPONENTS.into_iter().zip(levels.rgb).map(|(name, curve)| (name.to_owned(), json!(curve))).collect(),
+                );
+            }
         }
         EffectKind::ColorSelection(selection) => {
             out["colors"] = json!(selection.colors);
@@ -271,29 +278,42 @@ pub fn texture_set(session: &Session, index: usize) -> Value {
     json!({
         "index": index,
         "name": texture_set.name,
+        "originalName": session.original_set_name(index),
+        "description": texture_set.description,
         "resolution": texture_set.resolution,
+        "height": texture_set.height(),
         "size": texture_set.size(),
         "blockResolution": texture_set.block_resolution(),
         "uvTiles": texture_set.uv_tiles,
         "tiles": tiles,
-        "channels": texture_set.channels.iter().map(|(channel, format)| json!({ "channel": channel.id(), "format": format.label() })).collect::<Vec<_>>(),
+        "channels": texture_set.formats().iter().map(|(channel, format)| json!({ "channel": channel.id(), "format": format.label(), "shaded": channel.is_shaded() })).collect::<Vec<_>>(),
         "layers": session.doc.project.walk(index).len(),
         "parts": crate::set_cmds::parts(session, index),
         "baked": crate::project_cmds::baked_json(session.doc.baked.get(&index)),
         "outOfDate": out_of_date,
         "autoRebake": texture_set.auto_rebake.map(texturecraft_core::BakedMap::id),
         "visible": texture_set.visible,
+        "normalMixing": texture_set.normal_mixing.id(),
+        "aoMixing": texture_set.ao_mixing.id(),
+        "heightToNormal": texture_set.height_to_normal.id(),
+        "uvPadding": texture_set.uv_padding.id(),
         "active": index == session.ts(),
     })
 }
 
 /// The whole session
 pub fn session(session: &Session) -> Value {
+    let memory = session.memory();
     let texture_set = session.ts();
     json!({
         "projectOpen": session.project_open,
         "project": session.doc.project.name,
-        "mesh": { "source": session.doc.project.mesh, "triangles": session.mesh.triangle_count(), "vertices": session.mesh.vertex_count(), "materials": session.mesh.materials },
+        "mesh": {
+            "source": session.doc.project.mesh, "triangles": session.mesh.triangle_count(), "vertices": session.mesh.vertex_count(),
+            "materials": session.mesh.materials, "uvSets": session.source.uv_set_count(),
+            "uvSetLimitReached": session.uv_set_limit_warning().is_some(),
+            "omittedUvSets": session.omitted_uv_sets,
+        },
         "path": session.path,
         "modified": session.modified,
         "textureSets": texture_sets(session),
@@ -311,7 +331,8 @@ pub fn session(session: &Session) -> Value {
         "display": session.doc.project.display,
         "swatches": session.doc.project.swatches,
         "history": { "undo": session.undo_label(), "redo": session.redo_label(), "depth": session.history_labels().len() },
-        "memoryBytes": session.memory().total(),
+        "memoryBytes": memory.total(),
+        "geometryBytes": memory.geometry,
         "pendingTiles": session.pending_tiles(),
     })
 }

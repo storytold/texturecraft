@@ -66,10 +66,10 @@ fn identifier(name: &str) -> String {
 
 /// The binary USD file read back: per mesh material, the inputs of its UsdPreviewSurface that read a texture, and the number of texture shaders
 fn materials(bytes: &[u8], mesh_materials: &[String]) -> Vec<(BTreeMap<String, Read>, usize)> {
-    use craft_usd::scene::Val;
-    let layer = craft_usd::scene::read_layer(bytes).unwrap();
+    use craft::usd::scene::Val;
+    let layer = craft::usd::scene::read_layer(bytes).unwrap();
     let prim = |path: &str| layer.prims.iter().find(|p| p.path == path).unwrap_or_else(|| panic!("no prim {path}"));
-    let first = |prop: Option<&craft_usd::scene::Prop>| match prop.and_then(|p| p.value.as_ref()) {
+    let first = |prop: Option<&craft::usd::scene::Prop>| match prop.and_then(|p| p.value.as_ref()) {
         Some(Val::Tok(values)) => values.first().cloned().unwrap_or_default(),
         other => panic!("not a token or an asset: {other:?}"),
     };
@@ -410,14 +410,14 @@ fn a_mesh_without_materials_gets_a_material_bound_to_the_default_texture_set() {
 
 #[test]
 fn a_psd_of_layers_is_left_out_of_the_materials_and_said_so() {
-    let mut s = ball();
+    let mut session = ball();
     let dir = temp("psd");
 
-    let r = export(&mut s, &dir, json!({"ts": 0, "format": "psd", "usdAsset": true}));
+    let result = export(&mut session, &dir, json!({"ts": 0, "format": "psd", "usdAsset": true}));
 
-    assert!(files(&r).iter().any(|f| f.ends_with(".psd")), "{r}");
-    let materials = read_back(&s, &dir);
+    assert!(files(&result).iter().any(|f| f.ends_with(".psd")), "{result}");
+    let materials = read_back(&session, &dir);
 
-    assert!(materials[material_of(&s, 0)].0.is_empty(), "no input reads the PSD's merged image: {:?}", materials[material_of(&s, 0)]);
-    assert!(r["warnings"].to_string().contains("doesn't read PSD files"), "{r}");
+    assert!(materials[material_of(&session, 0)].0.is_empty(), "no input reads the PSD's merged image: {:?}", materials[material_of(&session, 0)]);
+    assert!(result["warnings"].to_string().contains("doesn't read PSD files"), "{result}");
 }

@@ -1,13 +1,13 @@
 //! A texture set's PSD: each output map a layer, a `/` in its name a layer group
 
-use craft_psd::{Compression, GroupSpec, LayerSpec, PixelData, PsdBuilder};
+use craft::psd::{Compression, GroupSpec, LayerSpec, PixelData, PsdBuilder};
 use texturecraft_core::TextureSet;
 use texturecraft_texel::linear_to_srgb;
 
 use super::encoding::Encoding;
 use super::map_renderer::MapRenderer;
 use super::{
-    ExportOptions, ExportedFile, FileFormat, PSD_MAX_FILE_BYTES, PSD_RGBA_PLANES, Padding, PlannedFile, PlannedLayer, check_psd_size, psd_size,
+    ExportOptions, ExportedFile, FileFormat, PSD_MAX_FILE_BYTES, PSD_RGBA_PLANES, Padding, PlannedFile, PlannedLayer, check_psd_size, output_dimensions,
     quantize_integer, quantize_u8, quantize_u16,
 };
 use crate::{FormatError, Result};
@@ -15,7 +15,7 @@ use crate::{FormatError, Result};
 /// Where alpha sits in an RGBA texel
 const ALPHA_INDEX: usize = 3;
 
-/// Check the file limits and the working memory against `working_limit` (None: unlimited), returning the canvas size and estimated encoded bytes
+/// Check the file limits and the working memory against `working_limit` (None: unlimited), returning the canvas size, estimated encoded bytes and estimated peak working bytes
 pub(super) fn preflight<'a>(
     set: &TextureSet,
     options: &ExportOptions,
@@ -23,7 +23,7 @@ pub(super) fn preflight<'a>(
     depth: u8,
     layers: impl Iterator<Item = &'a PlannedLayer> + Clone,
     working_limit: Option<u64>,
-) -> Result<((u32, u32), u64)> {
+) -> Result<((u32, u32), u64, u64)> {
     let (canvas, file_bytes, working_bytes) = working_set(set, options, tile, depth, layers)?;
     if working_limit.is_some_and(|limit| working_bytes >= limit) {
         let (width, height) = canvas;
@@ -32,7 +32,7 @@ pub(super) fn preflight<'a>(
         )));
     }
 
-    Ok((canvas, file_bytes))
+    Ok((canvas, file_bytes, working_bytes))
 }
 
 /// The canvas size, estimated encoded bytes and peak working bytes of one PSD, after checking the file limits
@@ -45,10 +45,10 @@ fn working_set<'a>(
 ) -> Result<((u32, u32), u64, u64)> {
     let texels = |(width, height)| u64::from(width) * u64::from(height);
     let folder_count = layers.clone().map(|layer| layer.name.matches('/').count()).sum();
-    let sizes = layers.map(|layer| psd_size(set, tile, options.map_size(layer.map)));
+    let sizes = layers.map(|layer| output_dimensions(set, tile, options.map_size(layer.map)));
     let (canvas, file_bytes) = check_psd_size(sizes.clone(), folder_count, depth)?;
     let float_bytes_per_texel = (PSD_RGBA_PLANES * size_of::<f32>()) as u64;
-    let source_bytes = texels(psd_size(set, tile, None)).saturating_mul(float_bytes_per_texel);
+    let source_bytes = texels(output_dimensions(set, tile, None)).saturating_mul(float_bytes_per_texel);
     let largest_layer_bytes = sizes.map(texels).max().unwrap_or(0) * float_bytes_per_texel;
 
     // The merged image is built a row at a time: a canvas row and a layer row in floating point
@@ -71,7 +71,7 @@ fn working_set<'a>(
         padding_peak = padding_bytes.saturating_add(atlas_texels.saturating_mul((4 * size_of::<usize>()) as u64));
     }
 
-    // The quantized layers kept so far and the merged image are part of the file; the encoder can hold staged pixels, planes and the output at once
+    // Budget for the retained layers and merged image alongside encoder planes, staging and output
     let rendering = scratch_bytes.max(merge_bytes).saturating_add(file_bytes);
     let encoding = 3 * file_bytes;
     let working_bytes = padding_bytes.saturating_add(rendering.max(encoding)).max(padding_peak);
@@ -213,7 +213,7 @@ pub(super) fn write_layers(
     depth: u8,
     layers: Vec<(&str, (u32, u32), PixelData)>,
     composite: PixelData,
-) -> craft_psd::Result<Vec<u8>> {
+) -> craft::psd::Result<Vec<u8>> {
     let mut builder = PsdBuilder::new(width, height).depth(u16::from(depth)).compression(Compression::Raw);
 
     // The builder stacks bottom up, so the groups open and close in that order too

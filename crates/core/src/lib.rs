@@ -18,6 +18,7 @@ pub mod bevel_smooth;
 pub mod blend;
 mod block_scales;
 pub mod channel;
+pub mod channel_group;
 pub mod color_match;
 pub mod color_selection;
 pub mod compare_source;
@@ -34,9 +35,11 @@ pub mod gradient_input;
 pub mod grayscale_conversion;
 pub mod grayscale_mode;
 pub mod height_to_normal;
+mod height_to_normal_method;
 pub mod highpass_space;
 pub mod image_input;
 pub mod layer;
+mod levels_curve;
 pub mod lighting_output;
 pub mod mask_outline;
 pub mod mesh_map_slot;
@@ -70,6 +73,7 @@ pub mod target_color_mode;
 pub mod threshold_mode;
 pub mod tile_transform;
 pub mod unit_value;
+mod uv_padding_mode;
 pub mod validation_mode;
 pub mod warp_blending;
 pub mod warp_mode;
@@ -96,6 +100,7 @@ pub use bevel_direction::BevelDirection;
 pub use bevel_smooth::BevelSmooth;
 pub use blend::{BlendMode, blend1, blend3, lum, mix3};
 pub use channel::{Channel, ChannelFormat, ChannelKind};
+pub use channel_group::ChannelGroup;
 pub use color_match::ColorMatch;
 pub use color_selection::ColorSelection;
 pub use compare_source::CompareSource;
@@ -111,6 +116,7 @@ pub use gradient_input::GradientInput;
 pub use grayscale_conversion::GrayscaleConversion;
 pub use grayscale_mode::GrayscaleMode;
 pub use height_to_normal::HeightToNormal;
+pub use height_to_normal_method::HeightToNormalMethod;
 pub use highpass_space::HighpassSpace;
 pub use image_input::ImageInput;
 pub use layer::{
@@ -122,6 +128,7 @@ pub use layer::{
     TileBlending, TileGenerator, TileInputDistribution, TileShape, TileSizeMode, TileSymmetry, UvCheckerParameters, UvRandomColorParameters, UvTransform,
     UvWrap, WearParameters, gradient, hsl_adjust, per_unit, posterize,
 };
+pub use levels_curve::LevelsCurve;
 pub use lighting_output::LightingOutput;
 pub use mask_outline::MaskOutline;
 pub use mesh_map_slot::MeshMapSlot;
@@ -133,8 +140,8 @@ pub use pbr_validate::PbrValidate;
 pub use prepared_color_match::PreparedColorMatch;
 pub use prepared_gradient::PreparedGradient;
 pub use project::{
-    AoMixing, BlockScales, Camera, DepthOfField, DisplaySettings, EnvAlignment, FORMAT_VERSION, MAX_RESOLUTION, MAX_SWATCHES, MIN_RESOLUTION, NormalFormat,
-    NormalMixing, Project, ShadowMode, TANGENT_BENT_NORMAL_VERSION, TextureSet, TileGrid, ToneMapping, UDIM_RANGE, udim_at,
+    AoMixing, BlockScales, Camera, DepthOfField, DisplaySettings, EnvAlignment, FORMAT_VERSION, MAX_RESOLUTION, MIN_RESOLUTION, NormalFormat, NormalMixing,
+    Project, ShadowMode, TANGENT_BENT_NORMAL_VERSION, TextureSet, TileGrid, ToneMapping, UDIM_RANGE, udim_at,
 };
 pub use projector::Projector;
 pub use ramp_curve::RampCurve;
@@ -154,6 +161,7 @@ pub use target_color_mode::TargetColorMode;
 pub use threshold_mode::ThresholdMode;
 pub use tile_transform::{FlipMode, RepeatMode, TileTransform};
 pub use unit_value::{at_or_above_threshold, finite_unit};
+pub use uv_padding_mode::UvPaddingMode;
 pub use validation_mode::ValidationMode;
 pub use warp_blending::WarpBlending;
 pub use warp_mode::WarpMode;

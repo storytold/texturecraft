@@ -670,6 +670,61 @@ fn content_levels_remap_the_channel_they_affect() {
     assert!(execute(&mut s, "effect.set", &json!({"effect": mask_levels, "affects": "roughness"})).is_err());
 }
 
+#[test]
+fn rgb_levels_commands_edit_components_before_the_combined_curve() {
+    let mut session = session();
+    execute(&mut session, "layer.add.fill", &json!({"color": [0.25, 0.5, 0.75], "roughness": 0.8})).unwrap();
+    let effect = id(execute(&mut session, "effect.add.levels", &json!({"target": "content", "rgb": {"red": {"gamma": 2.0}}})).unwrap(), "effect");
+
+    assert!(close(center(&mut session, Channel::BaseColor), [0.5, 0.5, 0.75]), "the red curve leaves green and blue alone");
+    assert!(close(center(&mut session, Channel::Roughness), [0.8; 3]));
+
+    execute(&mut session, "effect.set", &json!({"effect": effect, "outHigh": 0.5, "rgb": {"blue": {"outLow": 0.25}}})).unwrap();
+
+    assert!(close(center(&mut session, Channel::BaseColor), [0.25, 0.25, 0.40625]), "the combined curve reads the component results");
+
+    let report = execute(&mut session, "project.inspect", &Value::Null).unwrap();
+    let reported = &report["layers"][0]["contentEffects"][0];
+    assert_eq!(reported["rgb"]["red"]["gamma"], 2.0);
+    assert_eq!(reported["rgb"]["blue"]["outLow"], 0.25);
+    assert_eq!(reported["levels"][4], 0.5);
+
+    execute(&mut session, "effect.set", &json!({"effect": effect, "affects": "roughness"})).unwrap();
+
+    assert!(close(center(&mut session, Channel::BaseColor), [0.25, 0.5, 0.75]));
+    assert!(close(center(&mut session, Channel::Roughness), [0.4; 3]), "the scalar channel only uses the combined curve");
+
+    execute(&mut session, "effect.set", &json!({"effect": effect, "affects": "baseColor"})).unwrap();
+
+    assert!(close(center(&mut session, Channel::BaseColor), [0.25, 0.25, 0.40625]), "switching back restores the saved RGB curves");
+
+    execute(&mut session, "effect.set", &json!({"effect": effect, "rgb": {"red": null}})).unwrap();
+
+    assert!(close(center(&mut session, Channel::BaseColor), [0.125, 0.25, 0.40625]), "a reset preserves the other curves");
+}
+
+#[test]
+fn rgb_levels_commands_reject_invalid_edits_without_changing_the_effect() {
+    let mut session = session();
+    execute(&mut session, "layer.add.fill", &json!({"color": [0.25, 0.5, 0.75]})).unwrap();
+    let effect = id(execute(&mut session, "effect.add.levels", &json!({"target": "content"})).unwrap(), "effect");
+    let before = session.doc.project.effect(LayerId(effect)).unwrap().1.kind.clone();
+
+    for params in [
+        json!({"effect": effect, "outHigh": 0.5, "rgb": {"red": {"gamma": "invalid"}}}),
+        json!({"effect": effect, "rgb": {"orange": {"gamma": 2.0}}}),
+        json!({"effect": effect, "affects": "roughness", "rgb": {"red": {"gamma": 2.0}}}),
+    ] {
+        assert!(execute(&mut session, "effect.set", &params).is_err(), "{params}");
+        assert_eq!(session.doc.project.effect(LayerId(effect)).unwrap().1.kind, before, "{params}");
+    }
+
+    for mut args in [json!({"target": "mask"}), json!({"target": "content", "affects": "roughness"})] {
+        args["rgb"] = json!({"red": {"gamma": 2.0}});
+        assert!(execute(&mut session, "effect.add.levels", &args).is_err(), "{args}");
+    }
+}
+
 /// A colour channel's histogram counts each component and the luminance on their own
 #[test]
 fn a_color_histogram_has_its_components_and_luminance() {
@@ -690,4 +745,76 @@ fn a_color_histogram_has_its_components_and_luminance() {
     assert_eq!(counts(&histogram["luminance"]), vec![0, texels, 0, 0], "red's luminance is 0.3");
     assert_eq!(counts(&histogram["bins"]), vec![2 * texels, 0, 0, texels]);
     assert!(roughness.get("components").is_none(), "one value has no components");
+}
+
+#[test]
+fn a_named_effect_moves_up_and_down_while_its_layer_content_is_selected() {
+    let mut s = session();
+    let layer = LayerId(id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    let add = |s: &mut Session| id(execute(s, "effect.add.filter", &json!({"target": "content", "filter": "invert"})).unwrap(), "effect");
+    let (bottom, top) = (add(&mut s), add(&mut s));
+    let order = |s: &Session| s.doc.project.layers[&layer].content_effects.iter().map(|e| e.id.0).collect::<Vec<_>>();
+    execute(&mut s, "layer.select", &json!({"layer": layer.0})).unwrap();
+    s.target = StackTarget::Content;
+
+    execute(&mut s, "effect.moveUp", &json!({"effect": bottom})).unwrap();
+
+    assert_eq!(order(&s), [top, bottom]);
+
+    execute(&mut s, "effect.moveDown", &json!({"effect": bottom})).unwrap();
+
+    assert_eq!(order(&s), [bottom, top]);
+}
+
+#[test]
+fn a_malformed_named_effect_does_not_move_the_selected_effect() {
+    let mut session = session();
+    let layer = id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let add = |session: &mut Session| id(execute(session, "effect.add.filter", &json!({"target": "content", "filter": "invert"})).unwrap(), "effect");
+    let (bottom, _) = (add(&mut session), add(&mut session));
+    execute(&mut session, "layer.select", &json!({"layer": layer, "target": bottom})).unwrap();
+    let before = session.doc.project.clone();
+
+    let result = execute(&mut session, "effect.moveUp", &json!({"effect": "invalid"}));
+
+    assert!(result.unwrap_err().to_string().contains("must be an effect id"));
+    assert_eq!(session.doc.project, before);
+}
+
+#[test]
+fn copying_a_named_effects_blending_preserves_an_anchor_selection() {
+    let mut session = session();
+    let layer = id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let filter = id(execute(&mut session, "effect.add.filter", &json!({"target": "content", "filter": "invert"})).unwrap(), "effect");
+    let anchor = id(execute(&mut session, "effect.add.anchor", &json!({"layer": layer})).unwrap(), "effect");
+    execute(&mut session, "layer.select", &json!({"layer": layer, "target": anchor})).unwrap();
+    let selection = session.selected_layer();
+
+    execute(&mut session, "effect.blending.copy", &json!({"effect": filter})).unwrap();
+
+    assert!(session.blending_clipboard.is_some(), "the command copies the named filter's blending");
+    assert_eq!(session.target, StackTarget::Effect(LayerId(anchor)));
+    assert_eq!(session.selected_layer(), selection);
+}
+
+#[test]
+fn successive_effect_steps_can_share_one_undo_step() {
+    let mut session = session();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    let add = |session: &mut Session| id(execute(session, "effect.add.filter", &json!({"target": "content", "filter": "invert"})).unwrap(), "effect");
+    let (bottom, middle, top) = (add(&mut session), add(&mut session), add(&mut session));
+    let order = |session: &Session| session.doc.project.layers[&layer].content_effects.iter().map(|effect| effect.id.0).collect::<Vec<_>>();
+    let steps_before = session.history_labels().len();
+
+    execute(&mut session, "effect.moveUp", &json!({"effect": bottom})).unwrap();
+    execute(&mut session, "effect.moveUp", &json!({"effect": bottom, "merge": true})).unwrap();
+    let end = execute(&mut session, "effect.moveUp", &json!({"effect": bottom})).unwrap();
+
+    assert_eq!(order(&session), [middle, top, bottom]);
+    assert_eq!(end, json!({"moved": false}));
+    assert_eq!(session.history_labels().len(), steps_before + 1);
+
+    execute(&mut session, "edit.undo", &Value::Null).unwrap();
+
+    assert_eq!(order(&session), [bottom, middle, top]);
 }

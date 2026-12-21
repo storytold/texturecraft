@@ -18,27 +18,45 @@ pub struct MeshFile { pub name: String, pub bytes: Vec<u8>, pub warnings: Vec<St
 pub struct ImportedMesh { pub mesh: Mesh, pub report: MeshReport }
 pub struct MeshReport {
     pub triangles: usize, pub vertices: usize, pub materials: usize,
-    pub uvs_generated: bool, pub uv_out_of_range: usize, pub overlap_ratio: f32,
+    pub uvs_generated: bool, pub uv_sets: usize, pub uv_out_of_range: usize, pub overlap_ratio: f32,
     pub zero_area_uv_triangles: usize, pub warnings: Vec<String>,
 }
 ```
 
 | Format | Notes |
 |---|---|
-| `.glb` / `.gltf` | Default scene's node tree flattened to world space; normals by inverse transpose; winding flipped under mirroring transforms; one submesh per material (`Default` for none, `Material_<i>` when unnamed); missing normals are flat (glTF rule). Bytes: GLB or data-URI buffers and images; `self_contained_mesh` folds a `.gltf`'s `.bin` files and images from its folder in as data URIs (files outside the folder are never read). Triangle primitives only; sparse accessors are refused. Cameras (perspective `yfov`, orthographic `ymag`) become `ImportedMesh::cameras`. |
-| `.fbx` | FBX 6.x and 7.x, binary (32- and 64-bit node records, zlib arrays) and ASCII. Every `Mesh` geometry connected to a Model, with the Model hierarchy's transforms (`Lcl Translation/Rotation/Scaling`, `RotationOrder`, `Pre/PostRotation`, pivots and offsets, geometric transform); normals and UV set 0 from the layer elements (`ByPolygonVertex`, `ByControlPoint`, `ByPolygon`, `AllSame`; `Direct` / `IndexToDirect`); per-polygon materials named by the Materials connected to the Model. Units (`UnitScaleFactor`, cm by default) become meters and the axis system becomes Y up. Camera Models become cameras (looking down +X; lens from the Camera NodeAttribute or, in FBX 6, the Model: `FocalLength` over `FilmHeight`, else `FieldOfViewY` / `FieldOfView`; `CameraProjectionType` 1 orthographic); FBX 6's Producer views are skipped. Materials bring `DiffuseColor` × `DiffuseFactor` and the diffuse texture, embedded or a file: `self_contained_mesh` packages an FBX with the texture files it names (`RelativeFilename`, else the file name of `FileName`) found in its folder, a stored zip that still reads as `.fbx`. FBX 5 and older are refused; decoded data is capped at 2 GiB. |
+| `.glb` / `.gltf` | Default scene's node tree flattened to world space; normals by inverse transpose; winding flipped under mirroring transforms; one submesh per material (`Default` for none, `Material_<i>` when unnamed); missing normals are flat (glTF rule). Bytes: GLB or data-URI buffers and images; `self_contained_mesh` folds a `.gltf`'s `.bin` files and images from its folder in as data URIs (files outside the folder are never read). The working layout uses TEXCOORD_0. Additional UV sets stay aligned with the vertices, with zero coordinates where a primitive lacks a set. Triangle primitives only; sparse accessors are refused. Cameras (perspective `yfov`, orthographic `ymag`) become `ImportedMesh::cameras`. |
+| `.fbx` | FBX 6.x and 7.x, binary (32- and 64-bit node records, zlib arrays) and ASCII. Every `Mesh` geometry connected to a Model, with the Model hierarchy's transforms (`Lcl Translation/Rotation/Scaling`, `RotationOrder`, `Pre/PostRotation`, pivots and offsets, geometric transform); normals and UV set 0 from the layer elements (`ByPolygonVertex`, `ByControlPoint`, `ByPolygon`, `AllSame`; `Direct` / `IndexToDirect`); per-polygon materials named by the Materials connected to the Model. Units (`UnitScaleFactor`, cm by default) become meters and the axis system becomes Y up. Camera Models become cameras (looking down +X; lens from the Camera NodeAttribute or, in FBX 6, the Model: `FocalLength` over `FilmHeight`, else `FieldOfViewY` / `FieldOfView`; `CameraProjectionType` 1 orthographic); FBX 6's Producer views are skipped. Materials bring `DiffuseColor` × `DiffuseFactor` and the diffuse texture, embedded or a file: `self_contained_mesh` packages an FBX with the texture files it names (`RelativeFilename`, else the file name of `FileName`) found in its folder, a stored zip that still reads as `.fbx`. FBX 5 and older are refused. |
 | `.dae` | COLLADA: `triangles`, `polylist`, `polygons` (holes ignored) with `VERTEX` / `NORMAL` / `TEXCOORD` inputs at any offset (lowest `set`); materials by `bind_material` symbol; the visual scene's node tree (`matrix`, `translate`, `rotate`, `scale`, `lookat`, `instance_node`, skinned `instance_controller` with its bind shape); `instance_camera` (perspective `yfov` or `xfov` + `aspect_ratio`, orthographic `ymag` or `xmag` + `aspect_ratio`) as cameras; `unit` to meters, `Z_UP` / `X_UP` to Y up. Lines and strips are skipped with a warning. |
 | `.usda` / `.usdc` / `.usd` / `.usdz` | USD, text or Crate binary (0.4.0 and newer: LZ4 sections, compressed integer and float arrays, inlined values; `.usd` by magic) or a usdz package (its first layer). Every defined, active, non-guide, visible `Mesh` prim: points, faceVertexCounts/Indices (holes skipped, n-gons fanned), normals (`primvars:normals` or `normals`) and UVs (`primvars:st`, `st0`, `UVMap`, `uv` or the first `texCoord2f[]` primvar), indexed or not, any interpolation; `orientation = leftHanded`. Xform ops (`translate`, `scale`, `rotateX/Y/Z`, the six `rotateXYZ` orders, `orient`, `transform`, `!invert!`, `!resetXformStack!`) by `xformOpOrder`. Material names from `material:binding` (inherited) and `materialBind` GeomSubsets. Internal references compose (`class` prims are only drawn through them); time samples use the first sample. Stage `metersPerUnit` (fallback 0.01, as in USD) and `upAxis` become meters, Y up. `Camera` prims (`focalLength` over `verticalAperture`, `projection`) become cameras. Skipped with a warning: external references and payloads, variant sets, PointInstancers. Decoded data is capped at 2 GiB. `self_contained_mesh` packages a loose layer whose UsdPreviewSurface base color textures sit in its folder into a `.usdz` with them, so high polys keep their textures. |
 | `.obj` | Triangulated, one vertex per unique `v/vt/vn`, **v flipped** (OBJ is bottom-left). Material names come from `usemtl` (MTL files are never read; they only carry shading data). |
 | `.ply` | ascii, binary little/big endian; `x y z`, `nx ny nz`, `s t` / `u v` / `texture_u texture_v`; n-gons fan-triangulated. |
 | `.stl` | ascii and binary (size-checked, so binary files whose header says `solid` work); flat normals; no UVs. |
 
+On import and project reopen, additional glTF UV arrays share the native **Max RAM for file work**
+allowance measured after decoding the scene. This includes padding on instances without those
+sets and spare array capacity. Restoring or rebuilding the working layout also budgets for a
+second copy split at every triangle corner. This is separate from the archive limit and does
+not limit total process memory. The browser has no available RAM reading and relies on fallible
+array reservations. UV-tiled projects keep additional layouts on the source mesh only.
+When opening an existing project, exceeding the allowance for additional UV sets leaves
+the working layout intact. The importer warns and `session.inspect` reports the number of omitted layouts. The
+embedded file keeps them for a later reopen with more memory. Fresh imports and mesh
+replacement still refuse over-budget layouts.
+
+The glTF reader decodes up to eight consecutive UV sets per primitive. The importer warns
+when it reaches this limit because the reader cannot tell whether another set was present.
+High-poly and cage attachments keep their original bytes in the project. Baking uses the
+first UV set. The importer drops the other decoded sets before flattening instances or
+joining high-poly meshes, so those operations need no secondary UV arrays.
+
 FBX and COLLADA polygons are fan-triangulated with one vertex per unique corner. Missing
 normals (OBJ/PLY/FBX/COLLADA) are smooth over welded positions. Missing UVs run
 `texturecraft_geom::unwrap::auto_unwrap` (charts within 60° of their seed normal, principal-axis
-rotation, shelf packing per material with one texel density). Tangents are MikkTSpace. Limits:
-2 GiB files, `MAX_TRIANGLES` triangles, 3 × that many vertices; meshes whose triangles are all
-degenerate are refused (MikkTSpace crashes on them).
+rotation, shelf packing per material with one texel density). Tangents are MikkTSpace. File size
+and triangle count are bounded only by memory and the 32-bit vertex and triangle indices (USD
+also by the USD reader's 2 GiB of decoded data); meshes
+whose triangles are all degenerate are refused (MikkTSpace crashes on them).
 
 ### Mesh export (`mesh_export`)
 
@@ -102,8 +120,12 @@ pub fn preset_to_json(preset: &ExportPreset) -> Result<String>;
   `Padding::{None, Dilation(n), DilationDefault(n), DilationDiffusion(n), Infinite}`; `size` must be a power of two
   (box filter down, bilinear up).
 - File templates: `$project`, `$mesh`, `$textureSet`, `$channel`, `$colorSpace`; names are
-  sanitized to `[A-Za-z0-9_.-]` (reserved device names get a `_` prefix); case-insensitive
-  collisions get `_2`, `_3`, … plus a warning.
+  sanitized: ASCII keeps `[A-Za-z0-9_.-]`, other alphabets keep their characters except controls,
+  spaces and text direction marks, and the rest becomes `_`. Each stem and folder component has a
+  200-byte limit. Reserved device names get a `_` prefix. Within a set, names that differ only by
+  canonical Unicode spelling or the case comparison get `_2`, `_3`, … plus a warning. The export
+  keeps the original spelling in the names it writes. Full case folds such as `ß` to `ss` are
+  outside this comparison.
 - A map is written only when one of its sources has data in the texture set (channel present,
   map baked, …); alpha from a missing channel is dropped.
 - Formats: PNG 8/16, JPEG 8 (q 95), JNG 8 (JPEG colour,

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 use texturecraft_engine::bake::Progress;
-use texturecraft_engine::core::BakedMap;
+use texturecraft_engine::core::{AoMixing, BakedMap};
 use texturecraft_engine::geom::{NO_TRI, UvGBuffer, primitives};
 use texturecraft_engine::{Session, execute};
 
@@ -31,6 +31,26 @@ fn working_tile_resolution_preserves_bake_samples_and_pixels() {
     }
     assert_eq!(samples, [128 * 128; 2], "each tile receives the full Bake Output Size");
     assert_eq!(output.maps, original.maps);
+}
+
+#[test]
+fn secondary_layouts_stay_on_the_source_for_mixed_bakes_and_obj_export() {
+    let mut mesh = primitives::udim_plane();
+    let mut reference = Session::new_project("Tiles", mesh.clone(), "builtin:udim_plane", None, 256).unwrap();
+    mesh.extra_uvs.push(mesh.uvs.iter().map(|uv| *uv * 0.25).collect());
+    let mut session = Session::new_project("Tiles", mesh.clone(), "builtin:udim_plane", None, 256).unwrap();
+    for s in [&mut reference, &mut session] {
+        execute(s, "textureSet.tile.resolution", &json!({"tile": 1002, "resolution": 128})).unwrap();
+    }
+
+    let task = session.bake_task_only(0, BakedMap::Position).unwrap();
+    assert!(task.mesh.extra_uvs.is_empty(), "the bake atlas only needs the working layout");
+    assert_eq!(task.mesh.uvs, reference.bake_task_only(0, BakedMap::Position).unwrap().mesh.uvs);
+    for smooth in [false, true] {
+        assert!(session.mesh_obj_bytes_with_normals(smooth).unwrap() == reference.mesh_obj_bytes_with_normals(smooth).unwrap());
+        assert!(session.mesh_obj_with_mtl_and_normals("tiles", smooth).unwrap() == reference.mesh_obj_with_mtl_and_normals("tiles", smooth).unwrap());
+    }
+    assert!(session.source_mesh() == mesh);
 }
 
 #[test]
@@ -103,8 +123,11 @@ fn imported_mesh_maps_display_and_export_the_entire_overridden_tile() {
     let map = BakedMap::AmbientOcclusion;
     assert!((baked.scalar(map, 248, 120, (256, 128)).unwrap() - 240.0 / 255.0).abs() < 0.001);
     let composite = &session.caches[0].composite;
-    let display = tile_bytes(composite, baked, DisplayKind::Orm, 5, 1);
-    assert_eq!(display[((56 * 64 + 56) * 4) as usize], 240, "the viewport samples the far corner of the smaller working tile");
+    let corner = ((56 * 64 + 56) * 4) as usize;
+    let display = tile_bytes(composite, baked, AoMixing::Multiply, DisplayKind::Orm, 5, 1);
+    assert_eq!(display[corner], 240, "the viewport samples the far corner of the smaller working tile");
+    let unmixed = tile_bytes(composite, baked, AoMixing::None, DisplayKind::Orm, 5, 1);
+    assert!(unmixed[corner] > display[corner], "ambient occlusion mixing None leaves the baked map out of the viewport");
 
     let options = ExportOptions::new(ExportPreset {
         name: "Bake detail".into(),

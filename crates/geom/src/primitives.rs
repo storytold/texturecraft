@@ -19,6 +19,7 @@ impl UvRect {
     fn map(&self, u: f32, v: f32) -> Vec2 {
         self.o + self.s * Vec2::new(u, v)
     }
+
     fn inset(&self, m: f32) -> UvRect {
         UvRect { o: self.o + Vec2::splat(m), s: self.s - Vec2::splat(2.0 * m) }
     }
@@ -82,6 +83,7 @@ impl Builder {
             colors: Vec::new(),
             submeshes: vec![SubMesh { name: material.into(), material: 0, start: 0, count }],
             materials: vec![material.into()],
+            extra_uvs: Vec::new(),
             diagonals: self.diag,
         }
     }
@@ -172,6 +174,7 @@ fn lathe_into(b: &mut Builder, center: Vec3, profile: &[(f32, f32)], segs: usize
     if profile.len() < 2 {
         return;
     }
+
     let mut len = vec![0.0f32];
     for w in profile.windows(2) {
         let d = Vec2::new(w[1].0 - w[0].0, w[1].1 - w[0].1).length();
@@ -506,6 +509,7 @@ mod tests {
             if face.length() < 1e-9 {
                 continue;
             }
+
             let n = m.normals[a] + m.normals[b] + m.normals[c];
             if face.dot(n) <= 0.0 {
                 bad += 1;

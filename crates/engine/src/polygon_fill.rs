@@ -6,8 +6,8 @@ use std::collections::{BTreeSet, HashSet};
 use texturecraft_compose::MaskGray;
 use texturecraft_geom::glam::Vec2;
 use texturecraft_geom::triangle_partition::CORNER_GRID_STEPS;
-use texturecraft_geom::{Mesh, NO_TRI, TrianglePartition};
-use texturecraft_paint::{EyeDepth, fill_triangles, screen_point};
+use texturecraft_geom::{Mesh, NO_TRI, TrianglePartition, UvGBuffer};
+use texturecraft_paint::{EyeDepth, fill_triangle_surfaces, screen_point};
 
 use crate::fill_mode::FillMode;
 use crate::polygon_fill_drag::PolygonFillDrag;
@@ -29,14 +29,48 @@ impl Session {
     /// Fill like [`Session::polygon_fill`] at texture coordinate `uv` (the 2D view): the triangle covering that texel's center, so slivers thinner than a texel can't be clicked
     pub fn polygon_fill_uv(&mut self, uv: Vec2) -> Result<usize> {
         self.refuse_while_baking()?;
-        let gbuf = self.caches.get(self.ts()).map(|cache| cache.gbuf.clone()).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
-        let size = Vec2::new(gbuf.width as f32, gbuf.height as f32);
-        let texel = (uv * size).floor();
-        let triangle = (texel.cmpge(Vec2::ZERO).all() && texel.cmplt(size).all())
-            .then(|| gbuf.tri.get(texel.y as usize * gbuf.width as usize + texel.x as usize).copied())
-            .flatten()
-            .filter(|triangle| *triangle != NO_TRI)
-            .ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
+        let cache = self.caches.get(self.ts()).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
+        let triangle = triangle_at_uv(&cache.gbuf, uv).ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
+
+        self.fill_group_of(triangle)
+    }
+
+    /// Fill the triangle at a position in the full-size 2D view grid.
+    pub fn polygon_fill_view_uv(&mut self, uv: Vec2) -> Result<usize> {
+        self.refuse_while_baking()?;
+        let set = self.doc.project.texture_set(self.ts())?;
+        let cache = self.caches.get(self.ts()).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
+        let layout = &cache.composite.block_scales;
+        let hit = triangle_at_uv(&cache.gbuf, Vec2::from_array(layout.atlas_uv(uv.to_array())));
+
+        let triangle = if let Some(grid) = set.tile_grid().filter(|_| !layout.layout().2.is_empty() && uv.is_finite()) {
+            let view_weights = |triangle| uv_weights(self.uv_view_triangle(grid, triangle)?, uv);
+
+            // Keep the texel's existing owner when it is also under the pointer in the view
+            hit.filter(|&triangle| view_weights(triangle as usize).is_some()).or_else(|| {
+                let packed_corners = |triangle| {
+                    let [a, b, c] = self.mesh.tri(triangle)?;
+                    let uvs = &self.mesh.uvs;
+                    Some([*uvs.get(a)?, *uvs.get(b)?, *uvs.get(c)?])
+                };
+
+                // Crossing triangles can use another tile's transform at this point
+                self.mesh.triangles_of(set.material).find_map(|triangle| {
+                    let [wa, wb, wc] = view_weights(triangle)?;
+                    let corners = packed_corners(triangle)?;
+                    let [a, b, c] = corners;
+                    let packed_uv = wa * a + wb * b + wc * c;
+                    let owner = triangle_at_uv(&cache.gbuf, packed_uv)? as usize;
+
+                    // The sample center may fall across an edge from the pointer
+                    let selectable = owner == triangle || packed_corners(owner).is_some_and(|other| adjacent_uv_triangles(corners, other));
+                    selectable.then_some(triangle as u32)
+                })
+            })
+        } else {
+            hit
+        };
+        let triangle = triangle.ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
 
         self.fill_group_of(triangle)
     }
@@ -70,7 +104,9 @@ impl Session {
 
     /// Show the fill of a box being dragged between texture coordinates `corner` and `opposite` (the 2D view)
     pub fn drag_polygon_fill_box_uv(&mut self, corner: Vec2, opposite: Vec2) -> Result<usize> {
-        self.drag_polygon_fill(corner, opposite, None)
+        let layout = self.doc.project.texture_sets.get(self.ts()).map(|set| set.block_scales()).unwrap_or_default();
+        let to_view = |point: Vec2| Vec2::from_array(layout.view_uv(point.to_array(), point.to_array()));
+        self.drag_polygon_fill(to_view(corner), to_view(opposite), None)
     }
 
     /// Finish the dragged box: what it filled becomes one undo step. Returns the filled triangle count
@@ -114,12 +150,13 @@ impl Session {
         let ts = self.ts();
         let target = (self.selected_layer(), self.target);
         let quick_mask = self.quick_mask.editing;
+
         // Finish the old target before another preview can restore its earlier document snapshot
         if let Some(drag) = &self.polygon_fill_drag {
             if drag.ts == ts && drag.target == target && drag.viewport == viewport && drag.quick_mask_before.is_some() == quick_mask {
                 // A camera move (a wheel zoom mid-drag) keeps the drag, which then sees the mesh from the new camera
                 if drag.camera != self.camera {
-                    let (points, depth) = self.box_space(viewport);
+                    let (points, depth) = self.box_space(viewport)?;
                     if let Some(drag) = self.polygon_fill_drag.as_mut() {
                         (drag.points, drag.depth, drag.camera, drag.last_box) = (points, depth, self.camera, None);
                     }
@@ -132,7 +169,7 @@ impl Session {
         }
 
         let material = self.fill_material()?;
-        let (points, depth) = self.box_space(viewport);
+        let (points, depth) = self.box_space(viewport)?;
         let polygons = match self.tool.fill_mode {
             FillMode::Triangle | FillMode::Polygon => None,
             FillMode::UvIsland | FillMode::Mesh => Some(TrianglePartition::new(&self.mesh, material, polygon_edges)),
@@ -152,17 +189,31 @@ impl Session {
             last_box: None,
             failed: false,
         });
+
         Ok(())
     }
 
     /// Each vertex where a box sees it (viewport pixels for a 3D view of size `viewport`, else texture coordinates) and, for visible polygons only in 3D, what the camera sees
-    fn box_space(&self, viewport: Option<Vec2>) -> (Vec<Option<Vec2>>, Option<EyeDepth>) {
-        let Some(size) = viewport else { return (self.mesh.uvs.iter().copied().map(Some).collect(), None) };
+    fn box_space(&self, viewport: Option<Vec2>) -> Result<(Vec<Option<Vec2>>, Option<EyeDepth>)> {
+        let Some(size) = viewport else {
+            let points = match self.uv_view_vertices() {
+                Some(vertices) => vertices.into_iter().map(|[x, y, ..]| Some(Vec2::new(x, y))).collect(),
+                None => self.mesh.uvs.iter().copied().map(Some).collect(),
+            };
+            return Ok((points, None));
+        };
 
         let view_proj = self.camera.view_proj(size.x / size.y);
         let points = self.mesh.positions.iter().map(|position| screen_point(view_proj, *position, size)).collect();
-        let depth = self.tool.fill_visible_only.then(|| EyeDepth::render_with_triangles(&self.shown_mesh(), &self.camera, size.x as u32, size.y as u32));
-        (points, depth)
+        let depth = self
+            .tool
+            .fill_visible_only
+            .then(|| {
+                crate::depth_device::eye_depth(self.depth_device.as_deref(), &self.shown_mesh(), &self.camera, (size.x as u32, size.y as u32), true, &|_| true)
+            })
+            .transpose()
+            .map_err(EngineError::Other)?;
+        Ok((points, depth))
     }
 
     /// The mesh material of the texture set being painted
@@ -182,14 +233,16 @@ impl Session {
 
     /// Fill the fill-mode group holding `triangle` and its symmetry copies (one undo step)
     fn fill_group_of(&mut self, triangle: u32) -> Result<usize> {
-        let ts = self.ts();
-        let groups = self.fill_partition(self.fill_material()?);
+        let texture_set = self.ts();
+        let material = self.fill_material()?;
+        let groups = self.fill_partition(material);
         let triangles: BTreeSet<u32> = groups.group(triangle).unwrap_or_default().iter().copied().collect();
         let triangles = self.with_symmetry_copies(&groups, triangles);
 
-        let (gbuf, mut canvas) = self.fill_canvas(ts)?;
-        fill_triangles(&mut canvas, &gbuf, &triangles);
-        self.commit_fill("Polygon fill", ts, &canvas, &MaskGray::Value(self.tool.mask_value))?;
+        let (uv_buffer, mut canvas) = self.fill_canvas(texture_set)?;
+        fill_triangle_surfaces(&mut canvas, &self.mesh, material, &uv_buffer, &triangles);
+        self.commit_fill("Polygon fill", texture_set, &canvas, &MaskGray::Value(self.tool.mask_value))?;
+
         Ok(triangles.len())
     }
 
@@ -200,7 +253,7 @@ impl Session {
             return Cow::Borrowed(&self.mesh);
         }
 
-        let mut mesh = (*self.mesh).clone();
+        let mut mesh = crate::session::working_mesh_copy(&self.mesh);
         for set in sets.iter().filter(|set| !set.visible) {
             for triangle in self.mesh.triangles_of(set.material) {
                 if let Some(corners) = mesh.indices.get_mut(triangle * 3..triangle * 3 + 3) {
@@ -244,11 +297,12 @@ impl Session {
     /// Show the box drag's fill of `selected`: the document before the drag, refilled when the selection changed
     fn show_box_fill(&mut self, selected: BTreeSet<u32>) -> Result<usize> {
         let Some(drag) = self.polygon_fill_drag.as_mut() else { return Ok(0) };
+
         if drag.filled == selected {
             return Ok(selected.len());
         }
 
-        let ts = drag.ts;
+        let texture_set = drag.ts;
         let previous = std::mem::replace(&mut self.doc, drag.before.clone());
         if let Some(masks) = &drag.quick_mask_before {
             self.quick_mask.masks = masks.clone();
@@ -258,9 +312,10 @@ impl Session {
         let painted = if selected.is_empty() {
             Ok(())
         } else {
-            self.fill_canvas(ts).and_then(|(gbuf, mut canvas)| {
-                fill_triangles(&mut canvas, &gbuf, &selected);
-                self.paint_fill(ts, &canvas, &MaskGray::Value(self.tool.mask_value))
+            self.fill_canvas(texture_set).and_then(|(uv_buffer, mut canvas)| {
+                let material = self.doc.project.texture_set(texture_set)?.material;
+                fill_triangle_surfaces(&mut canvas, &self.mesh, material, &uv_buffer, &selected);
+                self.paint_fill(texture_set, &canvas, &MaskGray::Value(self.tool.mask_value))
             })
         };
         self.invalidate_changed(&previous);
@@ -271,8 +326,47 @@ impl Session {
             drag.failed = painted.is_err();
             drag.filled = if drag.failed { BTreeSet::new() } else { selected };
         }
+
         painted.map(|_| selected_count)
     }
+}
+
+fn triangle_at_uv(gbuf: &UvGBuffer, uv: Vec2) -> Option<u32> {
+    let size = Vec2::new(gbuf.width as f32, gbuf.height as f32);
+    let texel = (uv * size).floor();
+    if !(texel.cmpge(Vec2::ZERO).all() && texel.cmplt(size).all()) {
+        return None;
+    }
+
+    gbuf.tri.get(texel.y as usize * gbuf.width as usize + texel.x as usize).copied().filter(|&triangle| triangle != NO_TRI)
+}
+
+fn uv_weights([a, b, c]: [Vec2; 3], point: Vec2) -> Option<[f32; 3]> {
+    let (ab, ac, ap) = (b - a, c - a, point - a);
+    let area = ab.perp_dot(ac);
+    if area == 0.0 || !area.is_finite() {
+        return None;
+    }
+
+    let wb = ap.perp_dot(ac) / area;
+    let wc = ab.perp_dot(ap) / area;
+    let weights = [1.0 - wb - wc, wb, wc];
+    weights.iter().all(|&weight| weight >= 0.0).then_some(weights)
+}
+
+fn adjacent_uv_triangles([a, b, c]: [Vec2; 3], other: [Vec2; 3]) -> bool {
+    for (start, end, corner) in [(a, b, c), (b, c, a), (c, a, b)] {
+        if other.contains(&start)
+            && other.contains(&end)
+            && let Some(other_corner) = other.into_iter().find(|&point| point != start && point != end)
+        {
+            // The interiors must lie on opposite sides of the shared edge
+            let edge = end - start;
+            return edge.perp_dot(corner - start) * edge.perp_dot(other_corner - start) < 0.0;
+        }
+    }
+
+    false
 }
 
 /// Triangles `depth` (rendered for a `viewport` pixel view) shows in the viewport pixels from `low` to `high`, both edges included
@@ -431,6 +525,21 @@ mod tests {
 
         session.tool.fill_visible_only = false;
         assert_eq!(session.polygon_fill_box(low, high, session.viewport).unwrap(), every_triangle);
+    }
+
+    #[test]
+    fn visible_only_depth_copy_keeps_extra_uv_sets_on_the_source() {
+        let mut mesh = primitives::material_ball();
+        mesh.extra_uvs.push(mesh.uvs.iter().map(|uv| *uv * 0.5).collect());
+        let mut session = fill_session(mesh);
+        assert!(matches!(session.shown_mesh(), std::borrow::Cow::Borrowed(_)));
+
+        session.doc.project.texture_sets[0].visible = false;
+        let depth = session.shown_mesh();
+        assert_ne!(depth.indices, session.mesh.indices);
+        assert_eq!(depth.uvs, session.mesh.uvs);
+        assert!(depth.extra_uvs.is_empty());
+        assert_eq!(session.source.extra_uvs.len(), 1);
     }
 
     #[test]

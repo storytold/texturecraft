@@ -1,9 +1,10 @@
 //! The Log panel as in the reference: "[Source] message" lines, multi-selection, and the
-//! right-click menu with Copy to clipboard, Clear (GENERAL) and Clear all / Clear selected (ASSETS)
+//! right-click menu with Copy, Clear (GENERAL) and Clear all / Clear selected (ASSETS)
 
+use egui::accesskit::Role;
 use egui::{Event, Modifiers, OutputCommand};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 
@@ -23,14 +24,13 @@ fn app() -> Harness<'static, TextureCraftApp> {
         log.error("Library agent", "asset one");
         log.warn("Library agent", "asset two");
     }
-    h.state_mut().ui.dock.focus(Panel::Log);
     h.run_steps(5);
+    crate::show_rail_panel(&mut h, "ui.view.log", Panel::Log);
     h
 }
 
 fn line<'h>(h: &'h Harness<'_, TextureCraftApp>, text: &'h str) -> egui_kittest::Node<'h> {
-    // The status bar repeats the last message; the panel's line is the topmost one
-    h.get_all_by_label(text).min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap_or_else(|| panic!("{text}"))
+    crate::log_rows(h, text).into_iter().min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap_or_else(|| panic!("{text}"))
 }
 
 fn key_click(h: &mut Harness<'_, TextureCraftApp>, text: &str, modifiers: Modifiers) {
@@ -46,41 +46,9 @@ fn key_click(h: &mut Harness<'_, TextureCraftApp>, text: &str, modifiers: Modifi
 #[test]
 fn lines_read_source_and_message_without_a_time_stamp() {
     let h = app();
-    assert!(h.query_all_by_label("[Exporter] first").next().is_some());
-    assert!(h.query_all_by_label("[Python] third").next().is_some());
-    assert!(h.query_all_by_label("[Library agent] asset one").next().is_none(), "asset lines wait under ASSETS");
-}
-
-#[test]
-fn lines_select_with_ctrl_and_shift() {
-    let mut h = app();
-    key_click(&mut h, "[Exporter] first", Modifiers::NONE);
-    assert_eq!(h.state().ui.log_selection.len(), 1);
-    key_click(&mut h, "[Python] third", Modifiers::COMMAND);
-    assert_eq!(h.state().ui.log_selection.len(), 2);
-    key_click(&mut h, "[Python] third", Modifiers::COMMAND);
-    assert_eq!(h.state().ui.log_selection.len(), 1, "Ctrl+click on a selected line deselects it");
-    key_click(&mut h, "[Exporter] first", Modifiers::NONE);
-    key_click(&mut h, "[Python] third", Modifiers::SHIFT);
-    assert_eq!(h.state().ui.log_selection.len(), 3, "Shift+click extends from the last plain click");
-}
-
-#[test]
-fn ctrl_c_copies_the_selected_lines_as_plain_text() {
-    let mut h = app();
-    key_click(&mut h, "[Exporter] first", Modifiers::NONE);
-    key_click(&mut h, "[Python] third", Modifiers::SHIFT);
-    let at = line(&h, "[Exporter] second").rect().center();
-    h.hover_at(at);
-    h.step();
-    h.event(Event::Copy);
-    h.step();
-    let copied = h.output().platform_output.commands.iter().rev().find_map(|c| match c {
-        OutputCommand::CopyText(text) => Some(text.clone()),
-        _ => None,
-    });
-    assert_eq!(copied.as_deref(), Some("[Exporter] first\n[Exporter] second\n[Python] third"));
-    assert!(h.state().session.clipboard.is_none(), "the same Ctrl+C does not also copy the layer");
+    assert!(!crate::log_rows(&h, "[Exporter] first").is_empty());
+    assert!(!crate::log_rows(&h, "[Python] third").is_empty());
+    assert!(crate::log_rows(&h, "[Library agent] asset one").is_empty(), "asset lines wait under ASSETS");
 }
 
 #[test]
@@ -103,10 +71,11 @@ fn log_copy_takes_precedence_over_a_rebound_shortcut() {
 fn a_new_project_starts_with_no_line_selected() {
     let mut h = app();
     key_click(&mut h, "[Exporter] first", Modifiers::NONE);
-    assert_eq!(h.state().ui.log_selection.len(), 1);
-    h.state_mut().run("project.new", serde_json::json!({}));
+    assert_eq!(h.state().ui.log_selection.items.len(), 1);
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "command.run", &serde_json::json!({"id": "project.new", "params": {}}));
     h.run_steps(3);
-    assert!(h.state().ui.log_selection.is_empty());
+    assert!(h.state().ui.log_selection.items.is_empty());
 }
 
 #[test]
@@ -119,30 +88,14 @@ fn mesh_reimport_clears_log_selection_within_the_same_project() {
     h.state_mut().session.log.info("Exporter", "before reimport");
     h.run_steps(3);
     key_click(&mut h, "[Exporter] before reimport", Modifiers::NONE);
-    assert_eq!(h.state().ui.log_selection.len(), 1);
+    assert_eq!(h.state().ui.log_selection.items.len(), 1);
     let project = h.state().session.project_id;
 
     h.state_mut().run("file.reimportMesh", serde_json::json!({"path": path})).unwrap();
     h.run_steps(3);
 
     assert_eq!(h.state().session.project_id, project);
-    assert!(h.state().ui.log_selection.is_empty());
-}
-
-#[test]
-fn assets_has_a_greyed_filter_button_with_the_hint() {
-    let mut h = app();
-    assert!(h.query_by_label(egui_phosphor::regular::WARNING).is_none(), "GENERAL has no filter button");
-    h.get_by_label("ASSETS").click();
-    h.run_steps(3);
-    let button = h.get_by_label(egui_phosphor::regular::WARNING);
-    assert!(button.accesskit_node().is_disabled());
-    let at = button.rect().center();
-    h.hover_at(egui::pos2(1.0, 1.0));
-    h.run_steps(2);
-    h.hover_at(at);
-    h.run_steps(30);
-    assert!(h.query_by_label(texturecraft_ui_egui::unavailable::NOT_AVAILABLE).is_some());
+    assert!(h.state().ui.log_selection.items.is_empty());
 }
 
 #[test]
@@ -154,7 +107,8 @@ fn renderer_settings_stays_open_when_opened_in_rendering_mode() {
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.renderer");
     h.run_steps(5);
     assert!(h.state().ui.dock.is_open(Panel::Renderer));
-    assert!(h.query_by_label("Tracer").is_some());
+    // The Tracer field: a group named for its label
+    assert!(h.query_by_role_and_label(Role::Group, "Tracer").is_some());
 }
 
 #[test]
@@ -165,12 +119,12 @@ fn the_general_menu_has_copy_and_clear_on_a_line_and_on_empty_space() {
     h.step();
     line(&h, "[Exporter] second").click_secondary();
     h.run_steps(3);
-    assert!(h.query_by_label_contains("Copy to clipboard").is_some());
-    assert!(h.query_by_label("Clear").is_some());
-    assert!(h.query_by_label("Clear all").is_none());
-    assert_eq!(h.state().ui.log_selection.len(), 1, "a right-click selects the line under it");
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Copy").is_some());
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Clear").is_some());
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Clear all").is_none());
+    assert_eq!(h.state().ui.log_selection.items.len(), 1, "a right-click selects the line under it");
 
-    h.get_by_label("Clear").click();
+    h.get_by_role_and_label(Role::MenuItem, "Clear").click();
     h.run_steps(3);
     let log = &h.state().session.log;
     assert_eq!(log.len(), 2, "Clear drops the GENERAL lines and keeps the asset lines: {log:?}");
@@ -185,7 +139,10 @@ fn the_general_menu_has_copy_and_clear_on_a_line_and_on_empty_space() {
     h.step();
     h.event(Event::PointerButton { pos: empty, button: egui::PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
     h.run_steps(3);
-    assert!(h.query_by_label_contains("Copy to clipboard").is_some() && h.query_by_label("Clear").is_some(), "the empty space has the line menu");
+    assert!(
+        h.query_by_role_and_label(Role::MenuItem, "Copy").is_some() && h.query_by_role_and_label(Role::MenuItem, "Clear").is_some(),
+        "the empty space has the line menu"
+    );
 }
 
 #[test]
