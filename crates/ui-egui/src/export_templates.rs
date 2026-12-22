@@ -649,13 +649,24 @@ fn write_browser_presets(storage: &mut dyn eframe::Storage, library: &mut UserPr
     cleaned
 }
 
+/// Autosave retries a refused write every few seconds, so only the first failure after a successful save is news
+#[cfg(any(test, target_arch = "wasm32"))]
+fn first_failure(failing: &mut bool, saved: bool) -> bool {
+    let first = !saved && !*failing;
+    *failing = !saved;
+    first
+}
+
 /// Keep the user's templates in the app storage (the web has no library folder).
 pub fn save_library(app: &mut TextureCraftApp, storage: &mut dyn eframe::Storage) {
     #[cfg(target_arch = "wasm32")]
-    if !save_browser_library(storage, &mut app.session.export_presets) {
-        let warning = tr("Could not save all export templates to browser storage. Export a copy before closing this page.");
-        app.session.log.warn(texturecraft_engine::log::LIBRARY_SOURCE, warning.to_owned());
-        app.toast_sticky(warning);
+    {
+        let saved = save_browser_library(storage, &mut app.session.export_presets);
+        if first_failure(&mut app.templates_unsaved, saved) {
+            let warning = tr("Could not save all export templates to browser storage. Export a copy before closing this page.");
+            app.session.log.warn(texturecraft_engine::log::LIBRARY_SOURCE, warning.to_owned());
+            app.toast_sticky(warning);
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = (app, storage);
@@ -1003,6 +1014,13 @@ mod tests {
         preset.maps.truncate(1);
         preset.maps[0].file = file.into();
         preset
+    }
+
+    #[test]
+    fn a_refused_browser_save_is_reported_once_until_a_save_succeeds() {
+        let mut failing = false;
+        let reported = [false, false, true, false].map(|saved| first_failure(&mut failing, saved));
+        assert_eq!(reported, [true, false, false, true]);
     }
 
     fn save_browser_presets(storage: &mut dyn eframe::Storage, presets: &[ExportPreset]) -> bool {
