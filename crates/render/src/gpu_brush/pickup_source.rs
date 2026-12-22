@@ -27,8 +27,8 @@ pub(super) const BAND_ROWS: u32 = if cfg!(test) { texturecraft_texel::TILE } els
 /// one pass per color channel and per four scalar channels. None for a source the CPU supplies. A
 /// material the compositor refuses is refused with [`PICKUP_SOURCE_REFUSED`] first (the CPU then
 /// evaluates the source). A clone's destination blending is taken out of the maps with
-/// `clone_over`, the pipeline kept between strokes. Adapter limits the smudge itself needs are refused before compositing
-/// anything.
+/// `clone_over`, the pipeline kept between strokes. Adapter limits the smudge itself needs are refused before
+/// compositing anything.
 pub(crate) fn composite_pickup_source(
     compositor: &mut GpuCompositor,
     gpu: (&wgpu::Device, &wgpu::Queue),
