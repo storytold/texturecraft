@@ -323,7 +323,7 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   [#816](https://github.com/storytold/texturecraft/issues/816).
 - **Dockable, tabbed and floating panels**, saved layouts, and panels that reopen where you closed
   them. The right bar's panels (Export, Log, Display Settings, Shader Settings, History) pop out
-  beside it; *Undock* makes one a floating window, and its *Dock* button puts it back on the bar.
+  beside it; *Float* makes one a floating window, and its *Dock* button puts it back on the bar.
 - **Window menu** as in the reference: Views (with *Renderer Settings*, a small panel for Rendering
   mode, and *Properties - Paint*, which names the tool), Toolbars (*Docks*, the right bar, and *Tools*, the
   tool shelf, switch off and on; *Plugins* is greyed), *Save UI Layout* for the Painting, Rendering or

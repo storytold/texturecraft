@@ -59,7 +59,7 @@ The relevant implementations are [layer rows, menus and fill/brush editors](../c
 
 **UI + tests** (`crates/ui-egui/tests/it/side_panels.rs`). The right bar lists Export, Log,
 Display Settings, Shader Settings and History in the reference order (Texture Set Settings follows
-when it is not docked). Each opens a popup beside the bar with its title in capitals, an *Undock*
+when it is not docked). Each opens a popup beside the bar with its title in capitals, a *Float*
 button that turns it into a floating window, and *Close*. A floating rail panel has a *Dock* button
 that closes it back onto the bar; the float is saved with the UI state.
 
