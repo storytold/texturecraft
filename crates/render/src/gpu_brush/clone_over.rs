@@ -7,6 +7,7 @@ use texturecraft_core::{BlendMode, Channel, ChannelKind};
 use texturecraft_paint::CloneOver;
 use texturecraft_paint::pickup::PickupSnapshot;
 
+use super::pickup_source::BAND_ROWS;
 use super::smudge::{SourceMaps, array_view};
 use super::{BrushInput, buffer, extent, texture};
 use crate::buffer_init::BufferInit as _;
@@ -24,9 +25,6 @@ const WORKGROUP: u32 = 8;
 
 /// Bytes of one RGBA16 map texel
 const TEXEL_BYTES: u32 = 8;
-
-/// Rows of the stack below the destination held at once (tests split their small sets as well)
-const BAND_ROWS: u32 = if cfg!(test) { texturecraft_texel::TILE } else { crate::gpu_flatten::BAND_ROWS };
 
 /// The `BLEND_*` code of clone_over.wgsl
 fn blend_code(mode: BlendMode) -> Result<u32, String> {
@@ -130,6 +128,9 @@ pub(super) fn take_out(
     for top in (low[1]..high[1]).step_by(band_rows as usize) {
         let rows = band_rows.min(high[1] - top);
         let region = CompositeRegion::from_pixels([0, top], [size[0], top + rows]);
+
+        // Composites of one region share its uploaded paint tiles
+        program.region = Some(region);
         let source = [low[0].wrapping_add_signed(offset[0]), top.wrapping_add_signed(offset[1])];
         for layer in &layers {
             let mut views = [&blank; 4].map(Clone::clone);

@@ -357,6 +357,12 @@ impl CompositeProgram {
         Ok(())
     }
 
+    /// Whether a composite of one region also works out texels around it (filters) or the whole
+    /// set (anchor heights of micro details), which composites of several regions would repeat
+    pub(crate) fn works_past_region(&self) -> bool {
+        !self.filters.stages.is_empty() || self.micro.captures_anchors()
+    }
+
     /// Whether the program has a draw of layer `id` (flatten programs only), also one at the end of the program
     pub fn has_draw(&self, id: LayerId) -> bool {
         self.draws.iter().any(|(draw, _)| *draw == id)
