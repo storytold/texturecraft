@@ -144,8 +144,9 @@ them. MaterialX uses compatible companion maps for this format. USD omits their 
 `effect.add.filter` starts filters in Replace mode. Set `blend` on a filter with `effect.set`
 to blend the filtered result over its input before applying opacity. Disable bypasses the
 filter on both content and masks. Content supports per-channel overrides. Masks use the
-shared mode. Older projects keep their previous appearance when opened. Saving a filter
-with a non-default blend or a channel override requires project format 5.
+shared mode. Older projects keep their previous appearance when opened. Saving requires
+project format 5 when a filter has a mode other than Replace, apart from Disable on content,
+which older builds also honor. Channel opacity alone does not require it.
 
 `effect.set {effect, filter: "blur", radius: 5}` replaces a filter in place, preserving its
 stack position, blend, opacity and visibility. Replacement filters start from defaults plus

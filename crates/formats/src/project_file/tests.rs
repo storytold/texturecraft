@@ -138,6 +138,8 @@ fn legacy_filter_modes_keep_the_old_picture_and_new_blends_round_trip() {
     assert_eq!(filter.channel_blends[&Channel::Roughness].mode, BlendMode::Disable);
     assert_eq!(filter.channel_blends[&Channel::Height], ChannelBlend { mode: BlendMode::Replace, opacity: 0.4 });
     assert_eq!(layer.mask.as_ref().unwrap().effects[0].blend, BlendMode::Replace);
+    // An ordinary save of what loaded stays readable by older builds
+    assert!(loaded.project.save_format_version() < texturecraft_core::project::FILTER_BLEND_VERSION);
 }
 
 #[test]

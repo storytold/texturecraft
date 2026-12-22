@@ -683,10 +683,20 @@ impl Project {
 
     /// The on-disk version that preserves the project's UV layout when read back.
     pub fn save_format_version(&self) -> u32 {
+        // Older builds replace the input with a filter's result and honour Disable on content only
         let uses_filter_blends = self.layers.values().any(|layer| {
-            layer.content_effects.iter().chain(layer.mask.iter().flat_map(|mask| &mask.effects)).any(|effect| {
-                matches!(effect.kind, crate::EffectKind::Filter(_)) && (effect.blend != crate::BlendMode::Replace || !effect.channel_blends.is_empty())
-            })
+            use crate::{BlendMode, EffectKind};
+            let content = layer.content_effects.iter().filter(|effect| matches!(effect.kind, EffectKind::Filter(_))).any(|effect| {
+                std::iter::once(effect.blend)
+                    .chain(effect.channel_blends.values().map(|blend| blend.mode))
+                    .any(|mode| !matches!(mode, BlendMode::Replace | BlendMode::Disable))
+            });
+            content
+                || layer
+                    .mask
+                    .iter()
+                    .flat_map(|mask| &mask.effects)
+                    .any(|effect| matches!(effect.kind, EffectKind::Filter(_)) && effect.blend != BlendMode::Replace)
         });
         if uses_filter_blends {
             self.format_version.max(FILTER_BLEND_VERSION)

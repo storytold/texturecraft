@@ -1890,9 +1890,17 @@ fn filter_region(
         bands.for_each(|(row, values)| sample_band(row, values, &mut []));
     }
 
+    // A gradient has no mapping for normals and Color Match none for masks: a mode there would
+    // only blend their input with itself.
+    let acts = match op {
+        Op::PreBlur => channel.is_none_or(|channel| channel.kind() != ChannelKind::NormalMap),
+        Op::ColorMatch(_) => channel.is_some(),
+        _ => true,
+    };
+
     // Modes other than Replace need the unfiltered stack and the full-strength result.
     let blend = filter_effect
-        .filter(|_| filter.is_some() && opacity > 0.0)
+        .filter(|_| acts && filter.is_some() && opacity > 0.0)
         .map(|effect| effect.applied_blend(channel).mode)
         .filter(|mode| !matches!(mode, BlendMode::Normal | BlendMode::Replace | BlendMode::Passthrough));
     let weight = opacity;
@@ -7273,9 +7281,29 @@ mod tests {
             assert!(close(run(&f, None).value(Channel::BaseColor, 32, 32), [0.4375; 3]), "mask {filter:?}");
         }
 
-        for filter in
-            [Filter::Invert, Filter::Posterize { levels: 4.0, alpha: true }, Filter::GrayscaleConversion(texturecraft_core::GrayscaleConversion::LIBRARY)]
-        {
+        // Color Match has no mask form, so a mode leaves the mask as it is
+        let mut f = fixture();
+        let id = fill_layer(&mut f.project, [0.25; 3], 0.25);
+        let mut mask = Mask::new(MaskBackground::Black);
+        let fill = EffectKind::Fill { source: Source::Uniform([0.25; 3]), projection: Projection::default(), sampling: Default::default() };
+        mask.effects.push(Effect::new(f.project.alloc_id(), fill));
+        let mut effect = Effect::new(f.project.alloc_id(), EffectKind::Filter(Filter::ColorMatch(texturecraft_core::ColorMatch::LIBRARY)));
+        effect.blend = BlendMode::Multiply;
+        mask.effects.push(effect);
+        f.project.layer_mut(id).unwrap().mask = Some(mask);
+        assert!(close(run(&f, None).value(Channel::BaseColor, 32, 32), [0.4375; 3]), "mask Color Match");
+
+        // An input blur takes the neighbourhood path, which leaves normals unblended too
+        let mut blurred = Filter::even_gradient(vec![[0.25; 3]]);
+        if let Filter::GradientMap { input, .. } = &mut blurred {
+            input.blur = 8.0;
+        }
+        for filter in [
+            Filter::Invert,
+            Filter::Posterize { levels: 4.0, alpha: true },
+            Filter::GrayscaleConversion(texturecraft_core::GrayscaleConversion::LIBRARY),
+            blurred,
+        ] {
             let mut f = fixture();
             let id = f.project.alloc_id();
             let normal = [0.5, 0.25, 1.0];
