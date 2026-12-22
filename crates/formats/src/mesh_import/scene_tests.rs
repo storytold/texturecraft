@@ -327,18 +327,20 @@ fn fbx_vertex_colors_reach_the_mesh_and_high_polys() {
 }
 
 #[test]
-fn fbx_film_height_follows_the_lens_connection_for_identical_camera_names() {
+fn fbx_film_gate_follows_the_lens_connection_for_identical_camera_names() {
     let mut nodes = scene(false);
     let objects = nodes.iter_mut().find(|node| node.name == "Objects").unwrap();
-    for id in [42, 43] {
-        objects.children.push(n("Model", vec![P::L(id), P::S("Shot\u{0}\u{1}Model"), P::S("Camera")], vec![]));
-    }
+    objects.children.push(n("Model", vec![P::L(42), P::S("Shot\u{0}\u{1}Model"), P::S("Camera")], vec![]));
+
+    // Orthographic without a film gate
+    let ortho = vec![props70(vec![prop("CameraProjectionType", &[1.0])])];
+    objects.children.push(n("Model", vec![P::L(43), P::S("Shot\u{0}\u{1}Model"), P::S("Camera")], ortho));
     objects.children.insert(
         0,
         n(
             "NodeAttribute",
             vec![P::L(44), P::S("\u{0}\u{1}NodeAttribute"), P::S("Camera")],
-            vec![props70(vec![prop("FocalLength", &[50.0]), prop("FilmHeight", &[1.0])])],
+            vec![props70(vec![prop("FocalLength", &[50.0]), prop("FilmWidth", &[2.0]), prop("FilmHeight", &[1.0])])],
         ),
     );
     let connections = nodes.iter_mut().find(|node| node.name == "Connections").unwrap();
@@ -350,6 +352,8 @@ fn fbx_film_height_follows_the_lens_connection_for_identical_camera_names() {
     let focal = 0.5 * second.film_height_mm / (0.5 * second.fov.to_radians()).tan();
     assert!((focal - 50.0).abs() < 0.001);
     assert_eq!(fallback.film_height_mm, texturecraft_core::Camera::default().film_height_mm);
+    assert!(second.frame_aspect.is_some_and(|aspect| aspect > 1.0), "{second:?}");
+    assert!(first.frame_aspect.is_none() && fallback.ortho && fallback.frame_aspect.is_none(), "{first:?} {fallback:?}");
 }
 
 /// [`scene`] with a diffuse color on Red and an embedded diffuse texture on Blue.

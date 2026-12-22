@@ -241,6 +241,23 @@ pub(crate) fn camera_json(s: &Session) -> Value {
     })
 }
 
+/// A supplied `fov` that cannot apply rejects the whole request, before anything changes
+fn check_fov(s: &Session, cmd: &str, params: &Value) -> Result<()> {
+    if params.get("fov").is_none() {
+        return Ok(());
+    }
+
+    if f32p(params, "fov").is_none() {
+        return Err(bad(cmd, "`fov` must be a finite number"));
+    }
+
+    if crate::camera_cmds::lens_locked(s) {
+        return Err(bad(cmd, "unlock the camera before editing its lens"));
+    }
+
+    Ok(())
+}
+
 fn camera_set(session: &mut Session, params: &Value) -> Result<Value> {
     const MAX_PITCH_DEGREES: f32 = 89.0;
     const MIN_DISTANCE_RADII: f32 = 0.05;
@@ -254,9 +271,7 @@ fn camera_set(session: &mut Session, params: &Value) -> Result<Value> {
     }
 
     crate::camera_cmds::check_selection(session, "camera.set", params)?;
-    if f32p(params, "fov").is_some() && crate::camera_cmds::lens_locked(session) {
-        return Err(bad("camera.set", "unlock the camera before editing its lens"));
-    }
+    check_fov(session, "camera.set", params)?;
     let camera = &mut session.camera;
     match strp(params, "rotation") {
         Some("free") => camera.set_free(true),
@@ -326,9 +341,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
 
     let scatter_color = color_param("display.set", p, "scatterColor")?;
     crate::camera_cmds::check_selection(s, "display.set", p)?;
-    if f32p(p, "fov").is_some() && crate::camera_cmds::lens_locked(s) {
-        return Err(bad("display.set", "unlock the camera before editing its lens"));
-    }
+    check_fov(s, "display.set", p)?;
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
     let fov_before = settings.fov;

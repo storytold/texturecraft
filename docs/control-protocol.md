@@ -923,7 +923,8 @@ The frame, lock and working lens are stored per camera. Selecting the default ca
 `camera.set {fov}` changes only the live view. `display.set {fov}` changes the live view
 and the project's default field of view. Both leave the selected preset's working lens
 unchanged. Use `camera.options` for lens edits that should survive selecting another preset
-and coming back. All three commands reject field of view changes while the preset is locked.
+and coming back. All three commands reject a `fov` that is not a finite number (including
+`null`), and reject field of view changes while the preset is locked.
 The entire request fails, including any bundled pose or exposure changes. Send unrelated
 settings separately without `fov`. To change the project default, select the default camera
 with `camera.select {}` or unlock the selected preset first.

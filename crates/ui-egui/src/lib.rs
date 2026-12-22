@@ -892,7 +892,8 @@ impl TextureCraftApp {
 
         // Removing the destination before the first step can leave the live pose unchanged.
         // Removing another camera can shift the index without losing the destination.
-        let moving_to_preset = self.camera_glide.is_some() && texturecraft_engine::camera_cmds::selected(&self.session).is_some();
+        let moving_to_preset =
+            self.camera_glide.as_ref().is_some_and(|glide| glide.preset) && texturecraft_engine::camera_cmds::selected(&self.session).is_some();
         let value = texturecraft_engine::execute(&mut self.session, id, params)?;
         if moving_to_preset && texturecraft_engine::camera_cmds::selected(&self.session).is_none() {
             self.camera_glide = None;
@@ -1020,6 +1021,15 @@ impl TextureCraftApp {
             && self.session.camera == (texturecraft_engine::geom::OrbitCamera { frame_aspect: glide.to.frame_aspect, ..before })
         {
             glide.follow_history(&self.session, self.last_time);
+            return;
+        }
+
+        // Removing the selected preset only drops its frame: a glide that does not go to it carries on
+        if id == "camera.remove"
+            && self.session.camera.frame_aspect != before.frame_aspect
+            && let Some(glide) = &mut self.camera_glide
+        {
+            glide.to.frame_aspect = self.session.camera.frame_aspect;
             return;
         }
 

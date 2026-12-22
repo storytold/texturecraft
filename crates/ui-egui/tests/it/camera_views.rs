@@ -509,6 +509,24 @@ fn removing_the_selected_camera_before_the_first_glide_step_drops_its_frame() {
 }
 
 #[test]
+fn removing_the_selected_preset_leaves_a_fixed_view_glide_running() {
+    let mut h = slow_glide_harness();
+    let app = h.state_mut();
+    app.run("camera.add", json!({"name": "Framed"})).unwrap();
+    app.session.doc.project.cameras[0].frame_aspect = Some(1.5);
+    texturecraft_engine::execute(&mut app.session, "camera.select", &json!({"index": 0})).unwrap();
+    start_front_glide(&mut h);
+    let context = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &context, "command.run", &json!({"id": "camera.remove", "params": {"index": 0}}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    h.run_steps(60);
+    let camera = h.state().session.camera;
+    let looking_from = (camera.eye() - camera.target).normalize();
+    assert!(looking_from.z > 0.999, "the glide still reaches the front view: {looking_from}");
+    assert_eq!(camera.frame_aspect, None, "the removed preset's frame does not come back");
+}
+
+#[test]
 fn history_redirects_a_glide_when_the_selected_camera_changes_pose() {
     let mut h = slow_glide_harness();
     let context = h.ctx.clone();

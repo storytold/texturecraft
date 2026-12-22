@@ -176,7 +176,7 @@ fn read_inner(bytes: &[u8], files: &mut Files) -> Result<RawMesh> {
     }
     let mut raw = sink.finish();
     if !cameras.is_empty() {
-        apply_film_heights(&doc, &mut cameras);
+        apply_film_gates(&doc, &mut cameras);
     }
     raw.cameras = cameras.into_iter().flatten().collect();
     raw.base_colors = colors.into_iter().map(|c| RawBaseColor { material: c.name, factor: Vec4::from_array(c.factor), image: c.image }).collect();
@@ -186,7 +186,7 @@ fn read_inner(bytes: &[u8], files: &mut Files) -> Result<RawMesh> {
 
 /// The shared scene carries the projection but only the decoded document has the film gate
 /// Keep the reader's model order and resolve lens attributes by object ID, even for equal camera names
-fn apply_film_heights(doc: &craft_mesh::fbx::Document, cameras: &mut [Option<RawCamera>]) {
+fn apply_film_gates(doc: &craft_mesh::fbx::Document, cameras: &mut [Option<RawCamera>]) {
     use craft_mesh::fbx::{Prop, Record};
     use std::collections::HashMap;
 
@@ -204,15 +204,18 @@ fn apply_film_heights(doc: &craft_mesh::fbx::Document, cameras: &mut [Option<Raw
         }
     }
 
-    fn height(record: &Record) -> Option<f64> {
-        let properties = record.children_named("Properties70").flat_map(|group| group.children_named("P"));
-        let legacy = record.children_named("Properties60").flat_map(|group| group.children_named("Property"));
-        let film = properties.chain(legacy).find(|row| row.props.first().and_then(Prop::as_str) == Some("FilmHeight"))?;
-        film.props.iter().find_map(Prop::as_f64).map(|inches| inches * 25.4)
+    /// The film gate's width and height in inches, where the record gives them
+    fn gate(record: &Record) -> [Option<f64>; 2] {
+        ["FilmWidth", "FilmHeight"].map(|key| {
+            let properties = record.children_named("Properties70").flat_map(|group| group.children_named("P"));
+            let legacy = record.children_named("Properties60").flat_map(|group| group.children_named("Property"));
+            let film = properties.chain(legacy).find(|row| row.props.first().and_then(Prop::as_str) == Some(key))?;
+            film.props.iter().find_map(Prop::as_f64)
+        })
     }
 
     let Some(objects) = doc.top("Objects") else { return };
-    let attributes: HashMap<_, _> = objects.children_named("NodeAttribute").filter_map(|attr| Some((id(attr.props.first()?)?, height(attr)))).collect();
+    let attributes: HashMap<_, _> = objects.children_named("NodeAttribute").filter_map(|attr| Some((id(attr.props.first()?)?, gate(attr)))).collect();
     let mut lenses = HashMap::new();
     for link in doc.top("Connections").into_iter().flat_map(|group| &group.children) {
         if matches!(link.name.as_str(), "C" | "Connect")
@@ -233,13 +236,16 @@ fn apply_film_heights(doc: &craft_mesh::fbx::Document, cameras: &mut [Option<Raw
         (model.props.get(class)?.as_str()? == "Camera" && !name.starts_with("Producer ")).then_some((key, model))
     });
 
-    // A linked lens replaces the model's lens for the reader's field of view, even when it omits FilmHeight
+    // A linked lens replaces the model's lens for the reader's field of view, even when it omits the gate
     for ((key, model), camera) in models.zip(cameras) {
-        if let Some(camera) = camera
-            && let Some(mm) = lenses.get(&key).copied().unwrap_or_else(|| height(model))
-        {
-            camera.set_film_height_mm(mm);
+        let Some(camera) = camera else { continue };
+        let [width, height] = lenses.get(&key).copied().unwrap_or_else(|| gate(model));
+        if let Some(inches) = height {
+            camera.set_film_height_mm(inches * 25.4);
         }
+
+        // Only the gate fixes a frame: the reader's orthographic magnification is square whatever the camera's shape
+        camera.frame_aspect = width.zip(height).map(|(width, height)| (width / height) as f32);
     }
 }
 
