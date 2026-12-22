@@ -214,8 +214,8 @@ of the cloned stack must wait until release. You can rename a layer during the s
 but undoing a nonempty stroke also restores the previous name. Rename after release
 to undo the two actions independently.
 Composite Clone replays up to 128 contributing rows and folders starting at the first
-affected top-level row. It visits up to 4096 visible rows expanded through instances.
-Hide layers or instances to reduce the work. The replay cache keeps up to 64 MiB of
+affected top-level row. It also stops after 4096 visits to visible rows that are
+instances or sit inside one. Hide layers or instances to reduce the work. The replay cache keeps up to 64 MiB of
 tile data or one 64 × 64 tile across all contributing rows and channels, whichever is
 larger. With 128 rows and all 72 channels, that tile takes less than 177 MiB. This limit
 excludes the source snapshot, stroke, temporary compositor buffers and cache metadata.
