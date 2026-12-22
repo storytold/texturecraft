@@ -2158,11 +2158,15 @@ mod procedural_tests {
         // Disable bypasses filters in both places. Levels ignores the mode.
         let cases = kinds.flat_map(|kind| [(kind.clone(), BlendMode::Replace, BlendMode::Multiply), (kind, BlendMode::Disable, BlendMode::Disable)]);
         let invert = [BlendMode::Multiply, BlendMode::Screen].map(|mode| (EffectKind::Filter(Filter::Invert), mode, mode));
-        let mut blurred = Filter::even_gradient(Vec::new());
-        if let Filter::GradientMap { input, .. } = &mut blurred {
-            input.blur = 8.0;
-        }
-        let gradients = [Filter::even_gradient(Vec::new()), blurred, Filter::even_gradient(vec![[0.41; 3]])]
+        // With stops, the input blur runs as a stage of its own, which must not blend the normals either
+        let [blurred, blurred_ramp] = [Vec::new(), vec![[0.04, 0.13, 0.7], [0.85, 0.56, 0.22]]].map(|colors| {
+            let mut gradient = Filter::even_gradient(colors);
+            if let Filter::GradientMap { input, .. } = &mut gradient {
+                input.blur = 8.0;
+            }
+            gradient
+        });
+        let gradients = [Filter::even_gradient(Vec::new()), blurred, blurred_ramp, Filter::even_gradient(vec![[0.41; 3]])]
             .map(|gradient| (EffectKind::Filter(gradient), BlendMode::Multiply, BlendMode::Multiply));
         let typed = [Filter::NormalInvert, Filter::Grayscale, Filter::ReplaceColor { from: [0.2; 3], to: [0.3; 3], tolerance: 0.0, softness: 0.0 }]
             .map(|filter| (EffectKind::Filter(filter), BlendMode::Multiply, BlendMode::Multiply));
