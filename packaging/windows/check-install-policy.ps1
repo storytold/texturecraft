@@ -50,7 +50,11 @@ try {
   if ('INSTALLFOLDER' -notin $secureProperties) {
     throw 'The selected installation folder must survive elevation (secure INSTALLFOLDER).'
   }
-  if ($policy.mode -eq 'perUser') {
+  # Every package declares its installer mode; a missing or unknown mode must fail instead of silently
+  # choosing the dual-scope checks.
+  $mode = if ($policy.PSObject.Properties['mode']) { [string]$policy.mode } else { '' }
+  if ($mode -notin 'perUser', 'dualScope') { throw "install-policy.json must declare mode 'perUser' or 'dualScope' (found '$mode')." }
+  if ($mode -eq 'perUser') {
     if ($properties.ContainsKey('ALLUSERS')) { throw 'Launcher must remain per-user; machine self-update is not part of this change.' }
     if ($properties['UpgradeCode'].Trim('{}') -ne $policy.upgradeCode) { throw 'Launcher upgrade identity changed.' }
     $dirs = @{}
@@ -294,6 +298,10 @@ try {
   }
   $actions = @(Read-Rows $database 'SELECT `Action`, `Source`, `Target`, `Type` FROM `CustomAction`' 4)
   $savedOptions = @($actions | Where-Object { $_[0] -match '^CraftLoadOption[0-9]+M$' })
+  # Each machine-scope saved-choice action needs its per-user twin; TextureCraft's MSI declares none today.
+  foreach ($option in $savedOptions) {
+    if (-not @($actions | Where-Object { $_[0] -eq ($option[0] -replace 'M$', 'U') }).Count) { throw "Saved-option action $($option[0]) has no per-user counterpart." }
+  }
   foreach ($option in $savedOptions) {
     if ([int]$option[3] -ne 51) { throw 'Saved-option test may run only property-setting actions.' }
     $number = [regex]::Match($option[0], '[0-9]+').Value
@@ -324,6 +332,13 @@ try {
     }
     return $visible
   }
+  # The loops below cover the dialogs of other suite apps. This package authors only the scope page, so
+  # assert that inventory: a new dialog must be checked here instead of passing without a check.
+  $dialogNames = @($controls | ForEach-Object { $_[0] } | Sort-Object -Unique)
+  if ('CraftScopeDlg' -notin $dialogNames) { throw 'The scope page (CraftScopeDlg) is missing from the compiled package.' }
+  $unchecked = @($dialogNames | Where-Object { $_ -notin 'CraftScopeDlg', 'InstallWelcome', 'InstallMaintenance', 'DesktopShortcutDlg', 'WelcomeDlg', 'InstallDirDlg' })
+  if ($unchecked.Count) { throw "Dialogs without an installation-policy check: $($unchecked -join ', ')." }
+  if ($events.Count -eq 0) { throw 'The scope page Next button publishes no events.' }
   foreach ($button in @($controls | Where-Object { $_[0] -in 'InstallWelcome','InstallMaintenance','DesktopShortcutDlg' -and ([int]$_[3] -band 8388608) -ne 0 })) {
     $plain = @($controls | Where-Object { $_[0] -eq $button[0] -and $_[1] -eq ($button[1] + 'User') })
     if ($plain.Count -ne 1 -or ([int]$plain[0][3] -band 8388608)) { throw 'Scope-aware buttons need an unshielded per-user counterpart.' }
