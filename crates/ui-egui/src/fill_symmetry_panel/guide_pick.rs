@@ -19,8 +19,9 @@ impl GuidePick {
         let visible = if self.popup {
             app.properties_popup.open
         } else {
+            // In an iconic column the panel shows in its flyout while the layout still counts it as not showing
             !craft::ui::shell::chrome_state(ctx, egui::ViewportId::ROOT).chrome_hidden
-                && app.ui.dock.is_visible(Panel::Properties)
+                && (app.ui.dock.is_visible(Panel::Properties) || app.ui.flyout == Some(Panel::Properties))
                 && kept_by_toolbars(app.ui.dock.workspace().layout(), &Panel::Properties, app.ui.toolbar_docks, app.ui.toolbar_tools)
         };
 

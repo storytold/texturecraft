@@ -6,6 +6,7 @@ use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use texturecraft_engine::core::{FillSymmetry, LayerId, SymmetryKind};
 use texturecraft_ui_egui::TextureCraftApp;
+use texturecraft_ui_egui::docking::{Dock, Panel};
 
 use crate::fill_support::{click_label, click_node, fill_app, fill_of};
 use crate::filter_support::{along, click_at, drag, undo_depth};
@@ -160,6 +161,26 @@ fn fill_guide_popup_owns_its_pick_with_the_docked_properties_closed() {
     h.run_steps(1);
     assert!(h.state().screen_pick.armed().is_none());
     assert!(h.state().ui.show_fill_symmetry);
+}
+
+#[test]
+fn fill_guide_flyout_owns_its_pick_until_it_closes() {
+    let (mut h, _) = app_with_radial();
+
+    // Properties trades places with a rail panel, so it opens as a flyout from the icon column
+    let saved = serde_json::to_string(&h.state().ui.dock).unwrap();
+    let swapped = saved.replace("\"Properties\"", "\"Swap\"").replace("\"Shader\"", "\"Properties\"").replace("\"Swap\"", "\"Shader\"");
+    h.state_mut().ui.dock = Dock::from_value(serde_json::from_str(&swapped).unwrap());
+    h.run_steps(SETTLE_FRAMES);
+    crate::show_rail_panel(&mut h, "ui.view.properties", Panel::Properties);
+    click_node(&mut h, Role::Tab, "Symmetry");
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    arm_guide_pick(&mut h);
+
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.properties");
+    h.run_steps(1);
+    assert!(h.state().screen_pick.armed().is_none() && !h.state().screen_pick.busy(), "a closed flyout releases the pick");
 }
 
 #[test]
