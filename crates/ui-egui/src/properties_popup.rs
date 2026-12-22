@@ -53,19 +53,19 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.properties_popup.open = false;
     }
 
+    // The view may answer the pick earlier in the pass than this runs: the press that answered it is still the pick's,
+    // as production does. The dock's flyout reads this too, so it is kept while the popup is closed
+    if app.pick_press_held && !ui.input(|input| input.pointer.any_down() || input.pointer.any_pressed() || input.pointer.any_released()) {
+        app.pick_press_held = false;
+    }
+
     let PropertiesPopup { open, at, bounds } = app.properties_popup;
     if !open {
-        app.pick_press_held = false;
         return;
     }
 
     // The binding and the body both need the app: the open state goes through a local and is written back after
     let mut open = open;
-    // The view may answer the pick earlier in the pass than this popup runs: the press that answered it is still the
-    // pick's, so the popup keeps open through it, as production does
-    if app.pick_press_held && !ui.input(|input| input.pointer.any_down() || input.pointer.any_pressed() || input.pointer.any_released()) {
-        app.pick_press_held = false;
-    }
     let outside = if app.screen_pick.armed().is_some() || app.pick_press_held { Outside::Keep } else { Outside::Absorb };
     let tokens = Env::of(ui).tokens.clone();
     let column = tokens.size.dock.column;

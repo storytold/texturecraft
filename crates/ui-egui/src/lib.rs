@@ -498,7 +498,8 @@ pub struct TextureCraftApp {
     pub moving_on_model: Option<move_hold::MoveHold>,
     /// The Properties popup a right click in a view opens.
     pub properties_popup: properties_popup::PropertiesPopup,
-    /// A view press answered or ended a waiting pick: the Properties popup stays open until that press's button is up.
+    /// A view press answered or ended a waiting pick: the Properties popup and the dock's flyout stay open until that
+    /// press's button is up.
     pub(crate) pick_press_held: bool,
     /// The generator whose point the next click on the model places.
     pub(crate) generator_point_pick: Option<generator_point_pick::GeneratorPointPick>,

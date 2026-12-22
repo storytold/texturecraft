@@ -690,9 +690,14 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
     // Keep drag targets on the dock so a floating title bar only moves its window. A pointer that opens a flyout keeps
     // the key focus where it was; the keyboard opening one moves it in
     let config = DockConfig::default().new_dock_zones(false).title_bar_docks(false).tab_close_buttons(true).flyout_pointer_keeps_focus(true);
+    // A waiting eyedropper pick keeps the flyout, as it keeps the popups: the press on the model is the pick's
+    let picking = app.screen_pick.armed().is_some() || app.pick_press_held;
     let output = {
         let mut panels = Panels { app: &mut *app, jumped: Jumped::default() };
-        let mut area = DockArea::new("Panels", Bind::given(Arc::clone(&shown)), &specs, &mut panels, config).flyout(Bind::bound(&mut flyout)).auto_collapse();
+        let mut area = DockArea::new("Panels", Bind::given(Arc::clone(&shown)), &specs, &mut panels, config).flyout(Bind::bound(&mut flyout));
+        if !picking {
+            area = area.auto_collapse();
+        }
         if hiding {
             area = area.hide(HidePanels::Except(&kept));
         }

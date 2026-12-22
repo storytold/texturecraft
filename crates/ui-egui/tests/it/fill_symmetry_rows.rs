@@ -164,7 +164,7 @@ fn fill_guide_popup_owns_its_pick_with_the_docked_properties_closed() {
 }
 
 #[test]
-fn fill_guide_flyout_owns_its_pick_until_it_closes() {
+fn fill_guide_flyout_stays_for_a_pick_on_the_model_and_releases_it_when_closed() {
     let (mut h, _) = app_with_radial();
 
     // Properties trades places with a rail panel, so it opens as a flyout from the icon column
@@ -177,6 +177,16 @@ fn fill_guide_flyout_owns_its_pick_until_it_closes() {
     click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
     arm_guide_pick(&mut h);
 
+    // The press on the model is the pick's: it does not dismiss the flyout the pick came from
+    let color = h.state().ui.fill_symmetry_color;
+    let model = h.state().viewport_rect.center();
+    click_at(&mut h, model);
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.state().screen_pick.armed().is_none(), "the click on the model picks");
+    assert_eq!(h.state().ui.flyout, Some(Panel::Properties));
+    assert_ne!(h.state().ui.fill_symmetry_color, color, "the guide takes the sampled colour");
+
+    arm_guide_pick(&mut h);
     let ctx = h.ctx.clone();
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.properties");
     h.run_steps(1);
