@@ -35,6 +35,7 @@ mod brush_input;
 mod brush_pipeline;
 mod brush_pipeline_key;
 mod brush_shader;
+mod clone_over;
 mod clone_source;
 mod dab;
 mod dab_batch;

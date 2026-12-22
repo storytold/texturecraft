@@ -22,6 +22,8 @@ pub(crate) struct BrushPipeline {
     pub(super) covers: Option<(Weak<UvGBuffer>, SurfaceCovers)>,
     /// Bound when the set has no shared surfaces
     pub(super) no_covers: SurfaceCovers,
+    /// Takes the destination's blending out of a clone's source, built by the first such clone
+    pub(crate) clone_over: Option<wgpu::ComputePipeline>,
 }
 
 mod surface_covers;
@@ -55,6 +57,7 @@ impl BrushPipeline {
             spare_alpha: SpareAlpha::default(),
             covers: None,
             no_covers,
+            clone_over: None,
         }
     }
 
@@ -65,6 +68,7 @@ impl BrushPipeline {
     pub(crate) fn forget_failed_start(&mut self) {
         self.library_tip = None;
         self.image_tip = None;
+        self.clone_over = None;
         if let Ok(mut spare) = self.spare_alpha.lock() {
             *spare = None;
         }

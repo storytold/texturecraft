@@ -1980,7 +1980,7 @@ impl Renderer {
             } else {
                 (compositor.uv_surface(device, queue, &input.mesh, &input.uv)?, None)
             };
-            let source_maps = crate::gpu_brush::composite_pickup_source(&mut compositor, (device, queue), &input)?;
+            let source_maps = crate::gpu_brush::composite_pickup_source(&mut compositor, (device, queue), &input, &mut brush.clone_over)?;
             brush.begin(device, queue, input, (surface, coverage), source_maps, pipelines)
         });
 

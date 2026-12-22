@@ -219,6 +219,8 @@ instances or sit inside one. Hide layers or instances to reduce the work. The re
 tile data or one 64 × 64 tile across all contributing rows and channels, whichever is
 larger. With 128 rows and all 72 channels, that tile takes less than 177 MiB. This limit
 excludes the source snapshot, stroke, temporary compositor buffers and cache metadata.
+A destination drawn alone, unmasked and at full opacity over the rows below it paints on the GPU
+brush. Masks, paint effects, folders, partial opacity and rows drawing above it use the CPU replay.
 Layer Clone copies layer values directly.
 `tool.brush` takes the alpha's shared parameters next to `alpha`: `alphaSizeX` and `alphaSizeY`
 (5..100, percent of the stamp the alpha fills, default 100), `alphaRoundness` (0..100, only for the

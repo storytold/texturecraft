@@ -349,6 +349,14 @@ impl CompositeProgram {
         self.capture.is_some()
     }
 
+    /// Composite only the stack below root row `row`, with the inputs and pipeline of the whole one
+    pub(crate) fn end_below(&mut self, row: LayerId) -> Result<(), &'static str> {
+        let &(_, start) = self.draws.iter().find(|(draw, _)| *draw == row).ok_or("The painted row is missing from the material.")?;
+        self.retry_identity.take();
+        self.layer_count = self.layer_count.min(start);
+        Ok(())
+    }
+
     /// Whether the program has a draw of layer `id` (flatten programs only), also one at the end of the program
     pub fn has_draw(&self, id: LayerId) -> bool {
         self.draws.iter().any(|(draw, _)| *draw == id)

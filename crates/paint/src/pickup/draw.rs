@@ -48,6 +48,15 @@ impl Draw {
         Some(Self { id, children, masked, height_mask: layer.height_mask, fixed, blends, sample: None, hidden, mask: 1.0, weight: 1.0 })
     }
 
+    /// Whether the draw shows its paint on every texel at full strength in all of `channels`
+    pub fn is_plain<'a>(&self, mut channels: impl Iterator<Item = &'a Channel>) -> bool {
+        self.children == 0
+            && !self.fixed
+            && !self.masked
+            && self.hidden.is_empty()
+            && channels.all(|channel| self.blends.get(channel).is_some_and(|blend| blend.opacity >= 1.0))
+    }
+
     pub fn prepare(&mut self, mask: Option<&TileImage>, index: Option<u32>, x: u32, y: u32) {
         self.mask =
             if index.is_some_and(|i| self.hidden.iter().any(|part| part.contains(&i))) { 0.0 } else { mask.map_or(1.0, |mask| from_u16(mask.get(x, y)[0])) };

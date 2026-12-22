@@ -49,6 +49,9 @@ pub use clone_plan::ClonePlan;
 mod clone_base;
 use clone_base::CloneBase;
 
+mod clone_over;
+pub use clone_over::CloneOver;
+
 mod clone_source;
 pub use clone_source::CloneSource;
 
@@ -534,17 +537,20 @@ impl Pickup {
     /// A clone stroke's source for a GPU brush (None for smudge). A pickup evaluating its source
     /// lazily (the document's composite, a mask, or the brush material's fill, which covers every
     /// texel it reaches) leaves it to the GPU compositor and reads every covered texel fully; a
-    /// cloned layer supplies its flattened values and weighs by its coverage.
+    /// cloned layer supplies its flattened values and weighs by its coverage. None as well when the
+    /// destination's blending needs the CPU's replay of several draws, a mask or an effect.
     pub fn clone_source(&self) -> Option<CloneSource> {
         let PickupMode::Clone { offset } = self.mode else { return None };
 
-        // The GPU clone reads one source map at the offset and cannot also evaluate the destination stack
-        if self.clone_base.is_some() {
-            return None;
+        if let Some(base) = &self.clone_base {
+            // The GPU inverts the blending against the document it composites itself
+            let (over, snapshot) = (base.device_over()?, self.snapshot.clone()?);
+            return Some(CloneSource { offset, coverage: None, channels: self.channel_names(), composited: Some(snapshot), over: Some(over) });
         }
+
         Some(match &self.snapshot {
-            Some(snapshot) => CloneSource { offset, coverage: None, channels: self.channel_names(), composited: Some(snapshot.clone()) },
-            None => CloneSource { offset, coverage: self.shared_coverage()?, channels: self.loaded_channels(), composited: None },
+            Some(snapshot) => CloneSource { offset, coverage: None, channels: self.channel_names(), composited: Some(snapshot.clone()), over: None },
+            None => CloneSource { offset, coverage: self.shared_coverage()?, channels: self.loaded_channels(), composited: None, over: None },
         })
     }
 

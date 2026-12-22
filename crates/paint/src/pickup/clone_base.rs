@@ -7,7 +7,7 @@ use texturecraft_geom::{UvGBuffer, glam::Vec3};
 use texturecraft_texel::{TILE, TILE_AREA, TileImage, from_u16};
 
 use super::draw::Draw;
-use super::{ClonePlan, Pickup, PickupSnapshot};
+use super::{CloneOver, ClonePlan, Pickup, PickupSnapshot};
 
 type Tiles<T> = BTreeMap<(u32, u32, Channel), Arc<Vec<T>>>;
 type Content = Tiles<u16>;
@@ -125,6 +125,13 @@ impl CloneBase {
             height_adjusted,
             height: 0.0,
         })
+    }
+
+    /// The blending a GPU clone can take out of its source in one pass (None: a mask, an effect,
+    /// partial opacity or several draws need the replay in [`Self::paint`])
+    pub(super) fn device_over(&self) -> Option<CloneOver> {
+        let [draw] = &self.draws[..] else { return None };
+        (self.content_project.is_none() && draw.is_plain(self.modes.keys())).then(|| CloneOver { row: draw.id, modes: self.modes.clone() })
     }
 
     /// False asks the caller to split a dab wider than the cache into individual tiles

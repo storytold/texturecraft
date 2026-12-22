@@ -2152,6 +2152,8 @@ pub(crate) mod tests {
     use texturecraft_render::headless::Headless;
 
     #[cfg(not(target_arch = "wasm32"))]
+    mod clone_blend_modes;
+    #[cfg(not(target_arch = "wasm32"))]
     mod headless_brush;
     #[cfg(not(target_arch = "wasm32"))]
     mod pickup_benchmark;

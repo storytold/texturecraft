@@ -452,10 +452,14 @@ impl Session {
             let brush = backend.device.clone();
             let composited = surface.smudge.as_ref().is_some_and(|source| source.composited.is_some())
                 || surface.clone.as_ref().is_some_and(|source| source.composited.is_some());
+
+            // A refused compensation leaves the whole stroke to the CPU's replay of the blending
+            let compensated = surface.clone.as_ref().is_some_and(|source| source.over.is_some());
             let mut started = brush.start_for_view(surface.clone(), uv_mode);
 
             // The GPU brush can still paint when the CPU supplies an unsupported pickup source
             if composited
+                && !compensated
                 && let Err(crate::gpu_failure::GpuFailure::Refused(reason)) = &started
                 && reason.starts_with(texturecraft_paint::PICKUP_SOURCE_REFUSED)
                 && let Some(pickup) = canvas.pickup.as_mut()
