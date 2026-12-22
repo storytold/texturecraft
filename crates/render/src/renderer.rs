@@ -2400,6 +2400,11 @@ impl Renderer {
         }
         let result = self.composite_with_retry((device, queue), ts, program, &mut retry, redraw, wake);
 
+        // The mask view samples the aux slot: a pending or failed replacement must not leave inspection pixels in it
+        if result.is_err() && output != CompositeOutput::Material {
+            self.invalidate_scaled(device, queue, ts);
+        }
+
         // A staged redraw keeps its retry and its surface upload until the last strip
         if matches!(&result, Err(reason) if matches!(reason.as_str(), GPU_PIPELINES_PENDING | GPU_SURFACE_PENDING | MATERIAL_REDRAW_PENDING)) {
             if let Some(retry) = retry {
@@ -3212,8 +3217,18 @@ impl Renderer {
         }
     }
 
-    /// Draw the red Quick Mask overlay from the material texture already on the device.
+    /// Draw the red Quick Mask overlay from the material texture already on the device. A failed
+    /// draw releases inspection pixels, which the Quick Mask view would otherwise sample.
     pub fn draw_quick_mask(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, overlay: &QuickMaskOverlay) -> Result<(), String> {
+        let drawn = self.quick_mask_pass(device, queue, ts, overlay);
+        if drawn.is_err() {
+            self.invalidate_scaled(device, queue, ts);
+        }
+
+        drawn
+    }
+
+    fn quick_mask_pass(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, overlay: &QuickMaskOverlay) -> Result<(), String> {
         let set = self.sets.get(ts).ok_or("texture set does not exist")?;
         let matches_set = |mask: &texturecraft_texel::TileImage| (mask.width(), mask.height()) == set.size && mask.comps() == 1;
         if !matches_set(&overlay.mask)
@@ -5152,6 +5167,40 @@ mod tests {
         assert_eq!(gpu.renderer.aux_extent(0), Some(extent));
         let installed = gpu.renderer.aux_texture(0).unwrap();
         assert_eq!(crate::readback::Readback::blocking(&gpu.device, &gpu.queue, installed).unwrap().2, pixels);
+    }
+
+    #[test]
+    fn a_failed_mask_replacement_releases_the_inspection_image() {
+        use texturecraft_core::{Fill, Layer, LayerKind, Mask, MaskBackground, Source, TextureSet};
+
+        let Some(mut h) = Headless::for_required_tests() else { return };
+        let size = 64;
+        let mut project = Project::new("Mask after inspection", "builtin:plane");
+        project.texture_sets.push(TextureSet::new("Plane", 0, size));
+        let id = project.alloc_id();
+        let fill = Fill { sources: [(Channel::BaseColor, Source::Uniform([0.6, 0.3, 0.2]))].into(), ..Default::default() };
+        let mut layer = Layer::new(id, "Fill", LayerKind::Fill(fill), &[Channel::BaseColor]);
+        layer.mask = Some(Mask::new(MaskBackground::White));
+        project.insert_layer(0, layer, None, false).unwrap();
+        let mask = crate::gpu_composite::CompositeProgram::try_compile_mask_preview(&project, &Default::default(), 0, id, None, None).unwrap();
+        let overlay = QuickMaskOverlay { mask: texturecraft_texel::TileImage::new(size, size, 1), inverted: false, stroke: None };
+        h.renderer.set_texture_sets(&h.device, &h.queue, &[((size, size), 0)], 1);
+        let inspection = AUX_NEUTRAL.repeat((size * size) as usize);
+
+        for quick_mask in [false, true] {
+            let draw = |renderer: &mut Renderer| {
+                if quick_mask { renderer.draw_quick_mask(&h.device, &h.queue, 0, &overlay) } else { renderer.composite_on_gpu(&h.device, &h.queue, 0, &mask) }
+            };
+            h.renderer.upload_scaled(&h.device, &h.queue, 0, Channel::Emissive, 2.0, &inspection).unwrap();
+            h.renderer.fail_next_gpu_attempts(2);
+
+            assert!(draw(&mut h.renderer).is_err(), "Quick Mask: {quick_mask}");
+            assert!(!h.renderer.scaled_ready(0, Channel::Emissive, 2.0));
+            assert_eq!(h.renderer.aux_texture(0).unwrap().format(), wgpu::TextureFormat::Rgba8Unorm);
+
+            draw(&mut h.renderer).unwrap();
+            assert_eq!(h.renderer.aux_extent(0), Some((size, size)));
+        }
     }
 
     #[test]
