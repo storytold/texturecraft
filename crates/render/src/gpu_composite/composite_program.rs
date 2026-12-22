@@ -350,6 +350,7 @@ impl CompositeProgram {
     }
 
     /// Composite only the stack below root row `row`, with the inputs and pipeline of the whole one
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn end_below(&mut self, row: LayerId) -> Result<(), &'static str> {
         let &(_, start) = self.draws.iter().find(|(draw, _)| *draw == row).ok_or("The painted row is missing from the material.")?;
         self.retry_identity.take();
@@ -359,6 +360,7 @@ impl CompositeProgram {
 
     /// Whether a composite of one region also works out texels around it (filters) or the whole
     /// set (anchor heights of micro details), which composites of several regions would repeat
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn works_past_region(&self) -> bool {
         !self.filters.stages.is_empty() || self.micro.captures_anchors()
     }
