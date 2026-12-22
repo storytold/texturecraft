@@ -165,7 +165,7 @@ impl Agents {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use craft::control::agents::{CONNECTION_FILE, TOKEN_FILE, read_connection};
     use std::path::Path;
@@ -179,14 +179,17 @@ mod tests {
     }
 
     fn agents(dir: &Path, switch: AgentSwitch) -> Agents {
-        Agents::new(Some(dir.to_path_buf()), "TextureCraft test".into(), switch, AgentSettings::default(), false, Box::new(|_, _| Ok(())))
-            .with_default_folder(Some(dir.join("Agents")))
+        let mut agents = Agents::new(Some(dir.to_path_buf()), "TextureCraft test".into(), switch, AgentSettings::default(), false, Box::new(|_, _| Ok(())))
+            .with_default_folder(Some(dir.join("Agents")));
+        // The link's file work runs inside `sync`, so its result can be read right after
+        agents.link = agents.link.map(|link| link.jobs(Arc::new(craft::host::InlineJobs)));
+        agents
     }
 
-    type Conn = (std::io::BufReader<std::net::TcpStream>, std::net::TcpStream);
+    pub(crate) type Conn = (std::io::BufReader<std::net::TcpStream>, std::net::TcpStream);
 
     /// One line out, one line back.
-    fn round_trip(conn: &mut Conn, request: Value) -> Value {
+    pub(crate) fn round_trip(conn: &mut Conn, request: Value) -> Value {
         use std::io::{BufRead, Write};
         writeln!(conn.1, "{request}").unwrap();
         let mut line = String::new();
@@ -194,9 +197,9 @@ mod tests {
         serde_json::from_str(&line).unwrap_or(Value::Null)
     }
 
-    /// A connection to the window's agent server, signed in with `token` through the challenge
+    /// A connection to a control server of the window, signed in with `token` through the challenge
     /// handshake; `Err` with the refusal when the window doesn't accept the proof.
-    fn signed_in(port: u16, token: &str) -> Result<Conn, Value> {
+    pub(crate) fn signed_in(port: u16, token: &str) -> Result<Conn, Value> {
         use craft::automation::security::{self, ProofRole};
         let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();

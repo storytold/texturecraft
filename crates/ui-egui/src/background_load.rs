@@ -591,6 +591,44 @@ mod tests {
         assert_eq!(h.state().session.doc.project.name, "After open");
     }
 
+    /// A request sent to the `--control` server during a load runs after it, also when the load outlasts the time the
+    /// framework gives a window to pick a request up.
+    #[test]
+    fn a_request_to_the_control_server_waits_for_a_long_load() {
+        use crate::agents::tests::{round_trip, signed_in};
+        use std::time::Instant;
+
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let worker = start_held_load(&mut h, open_after());
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let token = craft::automation::security::generate_token().unwrap();
+        let host = craft::ui::runtime::windows::WindowHost::of(&h.ctx);
+        let (requests, server) = craft::automation::server::serve_with(listener, token.clone(), host, crate::control::server_limits()).unwrap();
+        h.state_mut().control = Some(craft::automation::ControlChannel::new(requests));
+        let port = server.addr.port();
+        let client = std::thread::spawn(move || {
+            let mut conn = signed_in(port, &token).expect("the server's own token was refused");
+            round_trip(&mut conn, json!({"id": 1, "method": "session.inspect", "params": {}}))
+        });
+
+        let load_ends = Instant::now() + craft::automation::PICKUP_DEADLINE + Duration::from_secs(1);
+        while Instant::now() < load_ends {
+            h.run_steps(1);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        worker.send(Ok(new_wall())).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !client.is_finished() {
+            assert!(Instant::now() < deadline, "the request got no reply after the load");
+            h.run_steps(1);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let reply = client.join().unwrap();
+        assert_eq!(reply["result"]["project"], "Wall", "{reply}");
+    }
+
     #[test]
     fn the_live_agent_file_tools_cannot_replace_or_edit_during_a_load() {
         use texturecraft_automation::workspace::AuthorizedWorkspace;
