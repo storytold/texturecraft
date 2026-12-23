@@ -1598,6 +1598,7 @@ mod tests {
         settings["shaders"][0]["parameters"]["aoIntensity"] = json!(0.25);
         let params = json!({"settings": settings});
         let before = session.doc.project.display.clone();
+        let color = session.tool.values[&Channel::BaseColor].map(texturecraft_texel::to_u16);
 
         session.begin_stroke_uv(Vec2::splat(0.5), 1.0).unwrap();
         let release = released.then(|| session.prepare_paint_release().unwrap());
@@ -1611,7 +1612,12 @@ mod tests {
         execute(&mut session, "shader.loadSettings", &params).unwrap();
 
         assert_ne!(session.doc.project.display.ao_intensity, before.ao_intensity);
-        assert!(session.doc.pixels.layer(layer, Channel::BaseColor).unwrap().is_allocated(0, 0));
+        let painted = session.doc.pixels.layer(layer, Channel::BaseColor).unwrap();
+        assert!(painted.is_allocated(0, 0));
+        // The stroke double covers texel (1, 1)
+        let [red, green, blue, coverage] = painted.get(1, 1);
+        assert!([red, green, blue].into_iter().zip(color).all(|(texel, value)| texel.abs_diff(value) <= 1), "the stroke's base color");
+        assert!(coverage > 0);
     }
 
     #[test]
