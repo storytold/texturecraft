@@ -891,6 +891,8 @@ impl TextureCraftApp {
     fn project_replaced(&mut self) {
         // A glide still running would carry the old project's camera into the new one
         self.camera_glide = None;
+        // Closed under a held eyedropper press, the empty viewport never sees the release and flyouts would stay open
+        self.pick_press_held = false;
         pbr_import::discard(self);
         self.discard_resize();
         #[cfg(not(target_arch = "wasm32"))]

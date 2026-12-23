@@ -194,6 +194,28 @@ fn fill_guide_flyout_stays_for_a_pick_on_the_model_and_releases_it_when_closed()
 }
 
 #[test]
+fn a_flyout_collapses_again_after_the_project_closed_under_a_held_pick_press() {
+    let (mut h, _) = app_with_radial();
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    arm_guide_pick(&mut h);
+
+    let model = h.state().viewport_rect.center();
+    h.drag_at(model);
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.state().screen_pick.armed().is_none(), "the press on the model picks");
+    h.state_mut().run("file.close", json!({}));
+    h.run_steps(SETTLE_FRAMES);
+    assert!(!h.state().session.project_open);
+    h.drop_at(model);
+    h.run_steps(SETTLE_FRAMES);
+
+    crate::show_rail_panel(&mut h, "ui.view.shader", Panel::Shader);
+    click_at(&mut h, model);
+    h.run_steps(SETTLE_FRAMES);
+    assert_eq!(h.state().ui.flyout, None, "a press outside the flyout collapses it");
+}
+
+#[test]
 fn the_symmetry_switch_shows_its_rows_and_each_row_changes_the_symmetry() {
     let (mut harness, layer) = app_with_fill("planar");
     let slider = |harness: &Harness<'_, TextureCraftApp>, label: &str| harness.query_by_role_and_label(Role::Slider, label).is_some();
