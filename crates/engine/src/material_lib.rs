@@ -199,9 +199,16 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(dir) = std::path::Path::new(&path).parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| bad("material.save", format!("cannot create {}: {e}", dir.display())))?;
     }
-    let tmp = format!("{path}.tmp");
-    std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| bad("material.save", format!("cannot write {path}: {e}")))?;
+    write_file(std::path::Path::new(&path), &bytes).map_err(|e| bad("material.save", format!("cannot write {path}: {e}")))?;
     Ok(json!({ "path": path }))
+}
+
+/// Writes a smart material file whole or not at all
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".tmp");
+    std::fs::write(&partial, bytes).and_then(|()| std::fs::rename(&partial, path))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

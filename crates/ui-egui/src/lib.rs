@@ -114,6 +114,10 @@ mod mask_fill_panel;
 mod mask_paint_panel;
 mod mask_preview_image;
 mod mask_source_choice;
+#[cfg(not(target_arch = "wasm32"))]
+mod material_library_job;
+#[cfg(not(target_arch = "wasm32"))]
+mod material_library_progress;
 mod material_orb;
 mod material_preview_image;
 mod material_sheet;
@@ -250,6 +254,8 @@ use jobs::{AppJobs, Taken};
 pub use bake_job::BakeJob;
 #[cfg(not(target_arch = "wasm32"))]
 pub use high_poly_job::HighPolyJob;
+#[cfg(not(target_arch = "wasm32"))]
+pub use material_library_job::MaterialLibraryJob;
 pub use running_bake::RunningBake;
 pub use state::UiState;
 pub use texturecraft_render::gpu_memory;
@@ -432,6 +438,9 @@ pub struct TextureCraftApp {
     /// High poly files loading for the bake, keyed by project.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) high_poly_jobs: JobQueue<u64, texturecraft_engine::Result<texturecraft_engine::HighPolyLoad>>,
+    /// The texture library whose smart materials are being made
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) material_library_jobs: JobQueue<(), Result<material_library_job::MaterialLibraryReport, String>>,
     /// Texture set resizes, keyed by project.
     pub(crate) resize_jobs: JobQueue<u64, texturecraft_engine::Result<texturecraft_engine::ResizeOutput>>,
     /// Manual saves, keyed by project.
@@ -454,6 +463,9 @@ pub struct TextureCraftApp {
     /// High poly files being loaded for the bake
     #[cfg(not(target_arch = "wasm32"))]
     pub high_poly_job: Option<HighPolyJob>,
+    /// A texture library whose smart materials are being made
+    #[cfg(not(target_arch = "wasm32"))]
+    pub material_library_job: Option<MaterialLibraryJob>,
     pub link_cooks: Vec<LinkCook>,
     #[cfg(not(target_arch = "wasm32"))]
     link_imports: Vec<link_import::LinkImport>,
@@ -663,6 +675,8 @@ impl TextureCraftApp {
         let bake_jobs = jobs.queue("texturecraft-bake");
         #[cfg(not(target_arch = "wasm32"))]
         let high_poly_jobs = jobs.queue("texturecraft-high-poly");
+        #[cfg(not(target_arch = "wasm32"))]
+        let material_library_jobs = jobs.queue("texturecraft-material-library");
         let resize_jobs = jobs.queue("texturecraft-resize");
         #[cfg(not(target_arch = "wasm32"))]
         let save_jobs = jobs.queue("texturecraft-save");
@@ -726,6 +740,8 @@ impl TextureCraftApp {
             bake_jobs,
             #[cfg(not(target_arch = "wasm32"))]
             high_poly_jobs,
+            #[cfg(not(target_arch = "wasm32"))]
+            material_library_jobs,
             resize_jobs,
             #[cfg(not(target_arch = "wasm32"))]
             save_jobs,
@@ -739,6 +755,8 @@ impl TextureCraftApp {
             resize: None,
             #[cfg(not(target_arch = "wasm32"))]
             high_poly_job: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            material_library_job: None,
             link_cooks: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             link_imports: Vec::new(),
@@ -1487,7 +1505,7 @@ impl TextureCraftApp {
     }
 
     /// Stops the background work the app owns before the process ends: every engine `Progress` is cancelled first, then
-    /// the five queues shut down under one total deadline, so a render still inside a GPU driver is waited for briefly.
+    /// the six queues shut down under one total deadline, so a render still inside a GPU driver is waited for briefly.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn end_jobs(&self) {
         const TOTAL: std::time::Duration = std::time::Duration::from_secs(2);
@@ -1502,6 +1520,7 @@ impl TextureCraftApp {
         let left = || deadline.saturating_duration_since(std::time::Instant::now());
         self.bake_jobs.shutdown(left());
         self.high_poly_jobs.shutdown(left());
+        self.material_library_jobs.shutdown(left());
         self.resize_jobs.shutdown(left());
         self.save_jobs.shutdown(left());
         self.link_jobs.shutdown(left());
@@ -1803,6 +1822,8 @@ impl eframe::App for TextureCraftApp {
         self.poll_resize();
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_high_poly_job();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_material_library_job(ctx);
         self.poll_link_cooks(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_link_imports();

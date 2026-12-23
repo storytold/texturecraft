@@ -22,6 +22,8 @@ use texturecraft_engine::{FillMode, Tool};
 
 use crate::TextureCraftApp;
 use crate::frame_gizmo::warp_toolbar::{self, WarpTarget};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::i18n::trf;
 use crate::i18n::{n_, tr};
 use crate::project_form::NOT_AVAILABLE;
 use crate::state::{Mode, ViewLayout};
@@ -487,6 +489,24 @@ fn resources_updater_button(ui: &mut Ui, _: bool, _: bool) -> bool {
     false
 }
 
+/// The progress and Cancel of a texture library's smart materials; false while none are being made
+#[cfg(not(target_arch = "wasm32"))]
+fn smart_materials_status(app: &TextureCraftApp, ui: &mut Ui) -> bool {
+    let Some(job) = &app.material_library_job else { return false };
+
+    let label = trf("Making smart materials from {name}", &[("name", &job.library)]);
+    if StatusProgress::new(label, job.fraction()).cancel(tr("Cancel")).show(ui).cancelled {
+        job.stop();
+    }
+    true
+}
+
+/// The web build has no library folder
+#[cfg(target_arch = "wasm32")]
+fn smart_materials_status(_: &TextureCraftApp, _: &mut Ui) -> bool {
+    false
+}
+
 /// The status bar, the shell's status slot: the compositor mode with its reason, the running task's progress or the
 /// last log line, and the cache readout with the version and the GPU at the end
 pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraftApp) {
@@ -521,6 +541,8 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
 
         if let Some(progress) = app.bake_progress() {
             cancel_bake |= StatusProgress::new(tr("Baking"), Some(progress)).cancel(tr("Cancel")).show(ui).cancelled;
+        } else if smart_materials_status(app, ui) {
+            // Its progress takes the place of the log line
         } else if let Some(job) = &app.resize {
             StatusProgress::new(tr("Resizing textures"), Some(job.progress.fraction())).show(ui);
         } else if app.gpu.as_ref().is_some_and(|gpu| gpu.cpu_padding_pending()) {

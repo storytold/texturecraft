@@ -102,6 +102,8 @@ pub const CATALOG: &[Item] = &[
     it("File", "Remove Unused Resources", "file.removeUnused", None),
     sep("File"),
     it("File", "Import Resources", "resource.import", None),
+    it("File", "Make Smart Materials From Textures...", "file.makeSmartMaterials", None)
+        .hint("Pick a folder of PBR textures to make a smart material from each of its texture sets"),
     it("File", "Export Textures...", "ui.export", Some("Ctrl+Shift+E")),
     it("File", "Export Mesh...", "file.exportMesh", None),
     sep("File"),

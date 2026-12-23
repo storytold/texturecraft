@@ -37,7 +37,7 @@ impl Found {
     }
 }
 
-pub(super) fn read_regular(path: &Path, max_bytes: u64) -> std::result::Result<Vec<u8>, String> {
+pub(crate) fn read_regular(path: &Path, max_bytes: u64) -> std::result::Result<Vec<u8>, String> {
     // Reject links and special files before opening; check the opened handle again below
     let metadata = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if !metadata.is_file() {

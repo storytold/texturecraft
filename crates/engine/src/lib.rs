@@ -69,6 +69,8 @@ pub mod mask_export;
 mod mask_owner;
 mod mask_preview_pixel;
 pub mod material_lib;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod material_library;
 mod material_overview;
 pub use material_overview::{HistogramInput, HistogramRequest, MaterialOverview, OverviewSnapshot, PanelHistogram};
 mod material_preview_pixel;

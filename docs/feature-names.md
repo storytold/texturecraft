@@ -42,3 +42,10 @@ this review environment.
 - [NWH Vehicle Physics camera controls](https://nwhcoding.com/VehiclePhysics/manual/InputSystemSceneInputProvider.html)
 - [Air Electronics U-See joystick settings](https://airelectronics.es/wp-content/uploads/2025/08/airelectronics_u_see_manual.pdf#page=114)
 - [Central Control camera controls](https://help.centralcontrol.io/modules/category/camera-control-ptz/panasonic-ue-ptz-control/)
+
+## Smart materials from textures
+
+The File menu uses **Make Smart Materials From Textures...** for making a smart
+material from every texture set in a folder. The label describes the action with
+terms the app already uses. Published names and trademark registries have not
+been searched for it.
