@@ -437,6 +437,46 @@ mod tests {
     use texturecraft_engine::execute;
     use texturecraft_render::headless::TestGpuTurn;
 
+    /// Re-render only after the denoised comparison fails, so a hosted failure identifies
+    /// whether the divergence is already present in the raw tracer output.
+    fn raw_trace_diagnostic(
+        gpu: &mut Gpu,
+        session: &mut Session,
+        size: [u32; 2],
+        camera: texturecraft_engine::geom::OrbitCamera,
+        samples: u32,
+        settings: &TraceSettings,
+        background: [[f32; 3]; 2],
+    ) -> Result<String, String> {
+        gpu.sync(session)?;
+        let (scene, mut display) = trace_inputs(session, background, true);
+        display.denoise = false;
+        let gpu_pixels = gpu
+            .tracer
+            .as_mut()
+            .ok_or_else(|| "GPU tracer was not initialized by the primary render".to_string())?
+            .render(&gpu.h.device, &gpu.h.queue, &gpu.h.renderer, &scene, &camera, settings, &display, size, samples)?
+            .2;
+        let mut cpu = Tracer::try_new(size[0], size[1]).map_err(|error| error.to_string())?;
+        for _ in 0..samples {
+            cpu.pass(&scene, &camera, settings);
+        }
+        let cpu_pixels = cpu.try_rgba8(&display).map_err(|error| error.to_string())?;
+        let gpu_pixels = gpu_pixels.as_chunks::<4>().0;
+        let cpu_pixels = cpu_pixels.as_chunks::<4>().0;
+        let pixel_delta = gpu_pixels
+            .iter()
+            .zip(cpu_pixels)
+            .map(|(gpu, cpu)| (0..3).map(|channel| gpu[channel].abs_diff(cpu[channel]) as u16).max().unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        let info = gpu.h.device.adapter_info();
+        Ok(format!(
+            "raw undenoised diagnostic adapter={:?} backend={:?} driver={:?} device_type={:?} max_rgb_delta={pixel_delta}",
+            info.name, info.backend, info.driver, info.device_type
+        ))
+    }
+
     /// A 64×32 Radiance `.hdr` (flat RGBE scanlines): a hot orange sky over a dim blue ground.
     fn sky_hdr() -> Vec<u8> {
         let rgbe = |c: [f32; 3]| {
@@ -770,8 +810,78 @@ mod tests {
         let block = |img: &[u8], bx: usize, by: usize| (0..64).map(|i| lum(img, bx * 8 + i % 8, by * 8 + i / 8)).sum::<f32>() / 64.0;
         let worst = (0..6).flat_map(|by| (0..8).map(move |bx| (bx, by))).map(|(bx, by)| (block(&g, bx, by) - block(&c, bx, by)).abs()).fold(0.0, f32::max);
 
-        assert!(worst < 4.0, "worst block differs by {worst} levels");
+        let diagnostic =
+            (worst >= 4.0).then(|| raw_trace_diagnostic(&mut gpu, &mut s, size, cam, 384, &settings, texturecraft_render::DEFAULT_BACKGROUND)).transpose();
+        assert!(worst < 4.0, "worst denoised block differs by {worst} levels; {diagnostic:?}");
         assert!(g.chunks(4).any(|p| p[0] > p[2] + 40), "the orange fill shows");
+    }
+
+    #[test]
+    fn path_traced_ground_affects_pixels_on_the_cli_adapter() {
+        use std::io::Write as _;
+        use texturecraft_engine::core::project::GroundSettings;
+
+        let mesh = texturecraft_engine::geom::primitives::sphere(1.0, 32, 16);
+        let mut session = Session::new_project("Ground", mesh, "builtin:sphere", None, 128).unwrap();
+        execute(&mut session, "layer.add.fill", &json!({"color": [0.6, 0.6, 0.6], "roughness": 0.35})).unwrap();
+        session.doc.project.display.env_opacity = 0.0;
+        let mut camera = session.camera;
+        camera.distance = 4.0;
+        camera.target.y = -0.4;
+        camera.set_angles(0.0, 0.35);
+        let background = [[0.5; 3]; 2];
+        let settings = TraceSettings::default();
+        let size = [48, 36];
+        let samples = 48;
+        let _turn = TestGpuTurn::take();
+        let required = ["TC_CI_LAVAPIPE", "TC_CI_DX12_FXC"].iter().find(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+        let mut gpu = match Gpu::new() {
+            Ok(gpu) if GpuTracer::supported(&gpu.h.device) => gpu,
+            Ok(gpu) => {
+                assert!(required.is_none(), "Ground CLI requires {required:?}, unsupported adapter {:?}", gpu.h.device.adapter_info());
+                let _ = writeln!(std::io::stderr().lock(), "Ground CLI skipped: unsupported adapter {:?}", gpu.h.device.adapter_info());
+                return;
+            }
+            Err(error) => {
+                assert!(required.is_none(), "Ground CLI requires {required:?}: {error}");
+                let _ = writeln!(std::io::stderr().lock(), "Ground CLI skipped: {error}");
+                return;
+            }
+        };
+        let mut render = |ground| {
+            session.doc.project.display.ground = ground;
+            let on_gpu = gpu.path_trace(&mut session, size, camera, samples, &settings, background).unwrap().2;
+            let on_cpu = path_trace(&mut session, size, camera, samples, &settings, background).unwrap().2;
+            (on_cpu, on_gpu)
+        };
+        let (cpu_off, gpu_off) = render(GroundSettings { enabled: false, ..Default::default() });
+        let (cpu_shadow, gpu_shadow) = render(GroundSettings { enabled: true, shadow_strength: 1.0, reflectivity: [0.0; 3], ..Default::default() });
+        let (cpu_reflection, gpu_reflection) =
+            render(GroundSettings { enabled: true, shadow_strength: 0.0, reflectivity: [1.0, 0.0, 0.0], ..Default::default() });
+        let pixels_changed = |before: &[u8], after: &[u8], difference: fn(&[u8; 4], &[u8; 4]) -> bool| {
+            before.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0).filter(|(old, new)| difference(old, new)).count()
+        };
+        let darker = |old: &[u8; 4], new: &[u8; 4]| i16::from(old[0]) - i16::from(new[0]) > 10;
+        let redder = |old: &[u8; 4], new: &[u8; 4]| {
+            let tint = |pixel: &[u8; 4]| i16::from(pixel[0]) - i16::from(pixel[1]);
+            tint(new) - tint(old) > 24
+        };
+        let cpu_dark = pixels_changed(&cpu_off, &cpu_shadow, darker);
+        let gpu_dark = pixels_changed(&gpu_off, &gpu_shadow, darker);
+        let cpu_red = pixels_changed(&cpu_off, &cpu_reflection, redder);
+        let gpu_red = pixels_changed(&gpu_off, &gpu_reflection, redder);
+        let info = gpu.h.device.adapter_info();
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "Ground CLI adapter={:?} backend={:?} driver={:?} device_type={:?} shadows CPU={cpu_dark} GPU={gpu_dark} reflections CPU={cpu_red} GPU={gpu_red}",
+            info.name,
+            info.backend,
+            info.driver,
+            info.device_type
+        );
+        assert!(cpu_dark > 12 && gpu_dark > 12, "visible ground shadow: CPU {cpu_dark}, GPU {gpu_dark}");
+        assert!(cpu_dark.abs_diff(gpu_dark) < cpu_dark / 2, "comparable shadow area: CPU {cpu_dark}, GPU {gpu_dark}");
+        assert!(cpu_red > 0 && gpu_red > 0, "visible red ground reflection: CPU {cpu_red}, GPU {gpu_red}");
     }
 
     #[test]

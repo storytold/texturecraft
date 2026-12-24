@@ -12,6 +12,9 @@ use crate::{
 pub use crate::env_alignment::EnvAlignment;
 pub use crate::shadow_mode::ShadowMode;
 
+mod ground_settings;
+pub use ground_settings::GroundSettings;
+
 /// Latest project file format that TextureCraft can read.
 pub const FORMAT_VERSION: u32 = REBUILT_MESH_UVS_VERSION;
 
@@ -494,6 +497,9 @@ pub struct DisplaySettings {
     pub ior_specular: bool,
     /// Depth of field of the viewport and the path tracer (thin lens).
     pub dof: DepthOfField,
+    /// Invisible receiver for model shadows and reflections in Rendering mode.
+    #[serde(skip_serializing_if = "GroundSettings::is_default")]
+    pub ground: GroundSettings,
     /// The selected fill's projection gizmos show in the 3D view (the Projection row's eye)
     #[serde(skip_serializing_if = "is_shown")]
     pub projection_gizmos: bool,
@@ -617,6 +623,7 @@ impl Default for DisplaySettings {
             ior: 1.5,
             ior_specular: false,
             dof: DepthOfField::default(),
+            ground: GroundSettings::default(),
             projection_gizmos: true,
         }
     }
