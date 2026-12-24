@@ -7,17 +7,12 @@ use texturecraft_core::Channel;
 use texturecraft_geom::glam::Vec2;
 use texturecraft_paint::{Alignment, BrushAlpha, MAX_RADIAL_COPIES, StampBlending, alphas};
 
+use crate::brush_ranges::{MAX_BRUSH_SIZE, PERCENT};
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_of, color_param, f32p, strp, vec3};
 use crate::fill_hit_test::FillHitTest;
 use crate::fill_mode::FillMode;
 use crate::session::{CloneFrom, CloneSource, StackTarget, Tool};
 use crate::{Result, Session, cmd};
-
-/// Brush size the UI's full size slider stands for
-const MAX_BRUSH_SIZE: f32 = 0.25;
-
-/// Full value of the UI's 0–100 brush scales
-const PERCENT: f32 = 100.0;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![

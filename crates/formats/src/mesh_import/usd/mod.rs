@@ -19,7 +19,7 @@ mod tests;
 
 use std::collections::HashMap;
 
-use craft_usd::scene::{Layer, MAX_DEPTH, PrimSpec, Prop, SceneError, Specifier, Val};
+use craft::usd::scene::{Layer, MAX_DEPTH, PrimSpec, Prop, SceneError, Specifier, Val};
 use texturecraft_geom::glam::{DMat4, DQuat, DVec3, DVec4, Mat3, Mat4, Vec2, Vec3, Vec4};
 
 use super::external::below;
@@ -43,7 +43,7 @@ pub(crate) fn read(file_name: &str, bytes: &[u8]) -> Result<RawMesh> {
 
 /// A `.usda` / `.usdc` / `.usd` layer, by content.
 fn read_layer(bytes: &[u8]) -> Result<Layer> {
-    craft_usd::scene::read_layer(bytes).map_err(|e| match e {
+    craft::usd::scene::read_layer(bytes).map_err(|e| match e {
         SceneError::Malformed(m) => malformed(KIND, m),
         SceneError::TooLarge(m) => FormatError::TooLarge(m),
         SceneError::Unsupported(m) => FormatError::Unsupported(m),
@@ -556,7 +556,7 @@ fn op_matrix(kind: &str, v: &[f64]) -> Option<DMat4> {
         }
         _ => {
             // rotateABC: the value holds (x, y, z) degrees; A is applied first.
-            let axes = kind.strip_prefix("rotate").filter(|a| a.len() == 3 && a.bytes().all(|b| matches!(b, b'X' | b'Y' | b'Z')))?;
+            let axes = kind.strip_prefix("rotate").filter(|a| a.len() == 3 && a.bytes().all(|b| matches!(b, b'X'..=b'Z')))?;
             let angle = |axis: u8| v.get(usize::from(axis - b'X')).copied();
             let mut m = DMat4::IDENTITY;
             for axis in axes.bytes() {

@@ -57,6 +57,12 @@ pub fn level_for_request(triangles: usize, requested: Option<u32>) -> (u32, bool
     (allowed, allowed < want)
 }
 
+/// Whether any request can split a mesh of `triangles` (when even the finest request is cut back to level 0, the
+/// viewport has no use for the mesh's vertex list).
+pub fn can_subdivide(triangles: usize) -> bool {
+    level_for_request(triangles, Some(MAX_REQUESTED_LEVEL)).0 > 0
+}
+
 /// `w` of `a`, `b`, `c` per component.
 fn mix<const N: usize>(a: [f32; N], b: [f32; N], c: [f32; N], w: [f32; 3]) -> [f32; N] {
     std::array::from_fn(|k| a[k] * w[0] + b[k] * w[1] + c[k] * w[2])
@@ -199,6 +205,15 @@ mod tests {
         assert_eq!(level_for(DENSE_TRIANGLES / 4), 1);
         assert_eq!(world_per_uv(&verts, &indices), Some(2.0));
         assert_eq!(world_per_uv(&verts, &[]), None);
+    }
+
+    #[test]
+    fn only_meshes_a_request_can_split_keep_their_vertex_list() {
+        assert!(can_subdivide(12));
+        assert!(can_subdivide(DENSE_TRIANGLES), "one split of 524,288 triangles is 2,097,152, within the limit");
+        assert!(!can_subdivide(DENSE_TRIANGLES + 1), "the first size no request can split");
+        assert!(!can_subdivide(1_000_000));
+        assert!(!can_subdivide(MAX_REQUESTED_TRIANGLES));
     }
 
     #[test]

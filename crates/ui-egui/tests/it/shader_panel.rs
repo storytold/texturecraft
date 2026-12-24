@@ -24,66 +24,64 @@ fn shader_settings_leave_the_height_strength_to_the_texture_set_settings() {
 
     // The labels below are English; a first run would speak the system's language
     harness.state_mut().ui.prefs.language = "en".into();
-    harness.state_mut().ui.dock.focus(Panel::Shader);
     harness.run_steps(STARTUP_FRAMES);
+    // Shader Settings is a panel of the dock's icon column: Window ▸ Views shows it in the column's flyout
+    crate::show_rail_panel(&mut harness, "ui.view.shader", Panel::Shader);
 
-    assert!(harness.query_by_label("AO Intensity").is_some(), "the Shader Settings panel is shown");
+    // A slider field's group and its number field carry the field's name, so a setting is any node of that name
+    assert!(harness.query_all_by_label("AO Intensity").next().is_some(), "the Shader Settings panel is shown");
 
     // Only Shader Settings can show the slider while Texture Set Settings is hidden
     assert!(!harness.state().ui.dock.is_visible(Panel::TextureSetSettings), "Texture Set Settings is behind Layers");
-    assert!(harness.query_by_label("Height to normal strength").is_none());
+    assert!(harness.query_all_by_label("Height to normal strength").next().is_none());
 }
 
-/// A window tall enough to show the whole panel, so every button is on screen to click
-const TALL_WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 2600.0);
-
-fn shader_panel() -> Harness<'static, TextureCraftApp> {
+/// The Shader Settings flyout on its Displacement & tessellation tab
+fn displacement_tab() -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
     let mut harness = Harness::builder()
-        .with_size(TALL_WINDOW_SIZE)
+        .with_size(WINDOW_SIZE)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     harness.state_mut().ui.prefs.language = "en".into();
-    harness.state_mut().ui.dock.focus(Panel::Shader);
+    harness.run_steps(STARTUP_FRAMES);
+    crate::show_rail_panel(&mut harness, "ui.view.shader", Panel::Shader);
+    harness.get_by_role_and_label(egui::Role::Tab, "Displacement & tessellation").click();
     harness.run_steps(STARTUP_FRAMES);
     harness
 }
 
-/// Whether a combo box shows `text`
-fn mode(harness: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
-    harness.get_all_by_role(egui::Role::ComboBox).any(|combo| combo.accesskit_node().value().as_deref() == Some(text))
+/// The tab's Restore defaults button: the last one on screen
+fn restore<'h>(harness: &'h Harness<'_, TextureCraftApp>) -> egui_kittest::Node<'h> {
+    harness.get_all_by_role_and_label(egui::Role::Button, "Restore defaults").last().expect("the tab has a Restore defaults button")
 }
 
 #[test]
-fn the_subdivision_count_is_set_in_uniform_mode_and_restore_defaults_puts_automatic_back() {
-    let mut harness = shader_panel();
+fn restore_defaults_puts_the_subdivision_back_to_automatic() {
+    let mut harness = displacement_tab();
     assert_eq!(harness.state().session.doc.project.display.subdivision, None, "projects start Automatic");
+    assert!(restore(&harness).accesskit_node().is_disabled(), "nothing to restore yet");
 
-    harness.state_mut().session.doc.project.display.subdivision = Some(3);
+    harness.state_mut().run("display.set", serde_json::json!({"subdivision": 3}));
     harness.run_steps(STARTUP_FRAMES);
-    assert!(mode(&harness, "Uniform"), "the mode shows Uniform once a count is set");
-    assert!(harness.query_by_label("Subdivision Count").is_some());
+    assert!(!restore(&harness).accesskit_node().is_disabled(), "a count is a change from the defaults");
 
-    // The panel scrolls: the displacement section's button is the last one
-    harness.get_all_by_label("Restore defaults").last().unwrap().scroll_to_me();
-    harness.run_steps(STARTUP_FRAMES);
-    harness.get_all_by_label("Restore defaults").last().unwrap().click();
+    restore(&harness).click();
     harness.run_steps(STARTUP_FRAMES);
     assert_eq!(harness.state().session.doc.project.display.subdivision, None);
-    assert!(mode(&harness, "Automatic"));
 }
 
 #[test]
 fn the_panel_says_when_the_triangle_limit_cuts_the_count_back() {
-    let mut harness = shader_panel();
+    let mut harness = displacement_tab();
     let triangles = harness.state().session.mesh.triangle_count();
-    harness.state_mut().session.doc.project.display.subdivision = Some(6);
+    harness.state_mut().run("display.set", serde_json::json!({"subdivision": 6}));
     harness.run_steps(STARTUP_FRAMES);
     let limited = texturecraft_render::level_for_request(triangles, Some(6)).1;
     assert!(limited, "the sample mesh has {triangles} triangles: too many for count 6");
     assert!(harness.query_all_by_label_contains("Limited to").next().is_some(), "the panel names the limit");
 
-    harness.state_mut().session.doc.project.display.subdivision = Some(0);
+    harness.state_mut().run("display.set", serde_json::json!({"subdivision": 0}));
     harness.run_steps(STARTUP_FRAMES);
     assert!(harness.query_all_by_label_contains("Limited to").next().is_none(), "no note while the count is within the limit");
 }

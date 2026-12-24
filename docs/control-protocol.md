@@ -238,7 +238,20 @@ before the edit is applied as one undo step. `model` still replaces the complete
 when combined, `patch` follows `model`, then the flat command parameters apply. Omitting `ts`
 still targets the active set. Pass `exactTargets: true` to `bake.settings` to edit the named sets
 without updating their sync partners or changing group membership. When such a patch changes ray
-or curvature distance units, it clamps an omitted distance per set if it exceeds the new limit.
+distance units, it clamps an omitted distance per set if it exceeds the new limit. Changing
+curvature distance units clamps an omitted sampling radius per set, including sync partners,
+if that radius exceeds the destination limit.
+A numeric `ao.maxDistance`, `thickness.maxDistance` or `bentNormal.maxDistance` overrides
+the shared `maxDistance` for that map. With or without a patch, the resulting maximum must
+reach the map's minimum distance on every target, even when that map is unchecked.
+In scene units (Relative to Bounding Box off) the cage distances, Max Occluder Distance and the
+curvature Sampling Radius reach at least what they reach relative to the bounding box on the
+loaded mesh's longest side, and never less than 0.05, 10 and 1; the short `maxFrontal`,
+`maxRear` and `maxDistance` forms are cut at those limits or at 1 (cage) and 10 (occluder),
+whichever is larger. Switching the cage's `relative_to_bounding_box` converts each set's cage
+distances that the call leaves out, sync partners included, so the cage stays where it was.
+If a converted distance exceeds the new unit's limit, the patch is refused. Supply a distance
+within the new limit to switch units and resize the cage in the same edit.
 For Position, `positionOneAxis: true` keeps each set's existing single axis and switches an
 All Axis set to X. Passing `false` switches each target to All Axis.
 
@@ -247,8 +260,10 @@ Pass `true` to make each height follow its width. An explicit height goes in the
 `common.resolution_height` patch.
 
 Pass `invertMaps: true` to reverse each target's checked maps individually. If `maps` is
-also supplied, inversion follows that selection. `exactTargets`, `outputSizeLinked`,
-`positionOneAxis` and `invertMaps` require JSON booleans.
+also supplied, inversion follows that selection. Pass `invertEnabled: true` to flip whether
+each target set is checked for baking (the Baking list's Invert Checked Texture Sets).
+`exactTargets`, `outputSizeLinked`, `positionOneAxis`, `invertMaps` and `invertEnabled` require
+JSON booleans.
 
 Settings passed to `bake.run` follow the default sync rules, while only the requested texture
 sets bake. The settings and baked maps share one undo step.
@@ -256,7 +271,8 @@ sets bake. The settings and baked maps share one undo step.
 Bake presets are saved settings in the UI state (Mesh Map Bakers > Presets). Loading one is
 `bake.settings {ts: <index>, model: <the preset's settings>, preserveEnabled: true, preset: true}`.
 With a Shift range, loading uses the selected indices as `ts` and sets `exactTargets: true`.
-Apply to All Texture Sets uses `ts: "all"` and the active set's `model`. Each action is one undo step.
+Apply to All Texture Sets uses `bake.copy {what: "settings", ts: "all"}` to copy the active set's
+settings while keeping each set's Include in Bake flag and sync membership. Each action is one undo step.
 When a bake started in the app ends, a toast counts the new maps and failed sets, and shows the
 elapsed time. On failure, the toast can open the Log. The session log gets `Bake finished: N maps in T` and `Bake of texture set N failed: <error>`.
 
@@ -322,7 +338,7 @@ texturecraft --control 7878
 
 Loopback TCP (`127.0.0.1` only), one JSON object per line each way. Requests are
 `{"id", "method", "params"}`; replies are `{"id", "ok": true, "result"}` or
-`{"id", "ok": false, "error"}`. Requests are limited to 8 MiB.
+`{"id", "ok": false, "error"}`. Requests are limited to 8 MiB once authenticated (1 MiB before), replies to 8 MiB. The server is the framework's (`craft::automation::server`); a connection idle for 30 seconds is closed, and `texturecraft-cli mcp --bridge` reconnects once when that happens.
 
 **Authentication.** The first request on every connection must be
 
@@ -339,7 +355,7 @@ stays off: set `TEXTURECRAFT_CONTROL_TOKEN` instead. Clients (`texturecraft-cli 
 only read a token file that is a regular file owned by them with no group or other permissions.
 
 A connection must authenticate within 10 seconds. Any other first request, or a wrong token, is
-refused and the connection closed. At most 16 connections are served at once.
+refused and the connection closed. At most 16 connections are served at once. The `auth` reply is `{"id", "ok": true, "result": {"authenticated": true}}`.
 
 Scripted runs (agents, recordings, tests) can set `TEXTURECRAFT_NO_PREFS` (any value) so the app
 neither reads nor overwrites the user's saved layout and settings: it starts from the defaults and
@@ -350,7 +366,7 @@ keeps its state in a throwaway file.
 | `ping` | | `"pong"` |
 | `command.run` | `{id, params?}` | the command's JSON result |
 | `command.list` | `{filter?}` | `[{id, label, menu, shortcut, params, enabled}]` |
-| `session.inspect` | | project, mesh, texture sets, layer stack, tool, camera, display, history, `memoryBytes` (paint, composites, band cache and UV geometry), `geometryBytes` (UV lookup, covered tiles and materialized display padding) |
+| `session.inspect` | | project, mesh (including `mesh.uvSets`, the working layout plus additional glTF or GLB UV sets), texture sets, layer stack, tool, camera, display, history, `memoryBytes` (paint, composites, band cache and UV geometry), `geometryBytes` (UV lookup, covered tiles and materialized display padding) |
 | `ui.inspect` | | UI state, viewport rect, fps, bake progress (`baking`, 0..1), the running bake's stage (`bakeStatus`, e.g. "Baking Ambient Occlusion (2/4)") and live preview (`bakePreview`, see *Live bake preview*), toasts, `titleBar` (who draws the title bar this run: `app`, `integrated` on macOS, or `system`), `shaderCompile` (while GPU shaders compile: `done` and `total` of the round and whether the notice shows its first-time `hint`; null otherwise) |
 | `ui.menu.list` | | the menu catalog: `{menu, submenu, label, id, shortcut, implemented, enabled, checked}` |
 | `ui.menu.invoke` | `{id}` | behaves like a menu click (may open a window; `ui.resetUi` opens its question; `file.exportMesh` opens the Mesh Export Options prompt, whose Export asks for the file; `ui.view.export` opens the right bar's Export panel). `{"id": "ui.layout.apply", "name": "<layout>"}` switches to a legacy named panel layout (still accessible through assigned shortcuts) (panels only; mode, zoom and wireframes stay) and errors when no layout has that name. `ui.layout.save` still saves the active mode; `ui.layout.save.painting`, `ui.layout.save.rendering` and `ui.layout.save.baking` ask where to save only that mode's panels and view arrangement as a JSON file (without preferences or recent projects); loading preserves the other modes, `ui.layout.load` asks for one to load ("Load UI Layout"); `ui.toolbar.docks` and `ui.toolbar.tools` show or hide the right bar and the painting tools; the disabled Snooze Autosave button and the Resources Updater button (enabled while a project is open) stay visible when Tools is off; `ui.view.renderer` toggles the Renderer Settings panel (Rendering Mode only). `{"id": "ui.layout.swap"}` swaps the 3D and 2D views of the split layout (F4) |
@@ -359,14 +375,31 @@ keeps its state in a throwaway file.
 | `ui.menu.invoke` ids `ui.help.releaseNotes`, `ui.help.showLog`, `ui.help.exportLog` | `{id}` | Help > Release Notes opens the releases page in the browser; Help > Show Log opens the current desktop run's rolling `log.txt` in the system text-file handler; Help > Export Log exports the session log with each entry’s recorded UTC time, severity and source (a save dialog on desktop with a `Log_TextureCraft_<version>_<date>_<os>_<gpuMode>.txt` name, a download on the web) |
 | `ui.menu.invoke` id `ui.wireframe` | `{id}` | Show mesh wireframe: shows or hides the mesh wireframe in the 3D and 2D views (the Display Settings check box). It has no menu entry and no default key; bind it in Settings > Shortcuts. The key bindings `camera.next` and `camera.previous` (Select next camera `>`, Select previous camera `<`) and `ui.mode.bake` (F8) run the same commands as before |
 | `ui.reset` | | resets the panels, view settings and interface language without asking for confirmation. Other preferences and shortcuts stay |
-| `ui.bake.start` | `{ts?: index \| [indices]}` (default: the sets ticked in Bake mode) | Opens Bake mode and bakes in the background like the Bake button: the 3D view shows the maps landing on the model as they finish (see *Live bake preview*). → the `bake.preview` state. Errors when a bake is already running |
-| `ui.bake.cancel` | | Stops the running bake and restores the previous view mode. Finished sets stay applied. Eligible maps from the current set are kept in one undo step (see *Live bake preview*) |
+| `ui.bake.start` | `{ts?: index \| [indices]}` (default: the sets ticked in Bake mode) | Opens Bake mode and bakes in the background like the Bake button: with live preview on, the 3D view shows the maps landing on the model as they finish (see *Live bake preview*). → the `bake.preview` state. Errors when a bake is already running or the current project is waiting for a bake or unsaved-changes decision about leaving |
+| `ui.bake.cancel` | | Stops the running bake and restores the view mode the preview replaced (live preview off leaves the view as it is). Finished sets stay applied. Eligible maps from the current set are kept in one undo step (see *Live bake preview*) |
 | `ui.set` | fields of the UI state, e.g. `{"layout": "Only3D"}`; `dock` is the panel layout, a craft-ui docking `Workspace` (`{version, layout: {root, floating}, hidden}`; `root` is a tree of `Split`, `Tabs` and `Stack` nodes over the panels `Viewport`, `Assets`, `TextureSetList`, `Layers`, `TextureSetSettings`, `Properties`, `Display`, `Shader`, `History`, `Log`, `BakingLog`, `MeshMapBakers`, `BakeMaps`, `BakeSettings`, `Export` and `Renderer` (a floating window holding one right-bar panel is that panel undocked); `hidden` lists where each closed panel was, so reopening it puts it back; a layout that does not read or has no docked `Viewport` becomes the default), `prefs` the settings (`{"language": "ja", "viewport_texture": 1, "brightness": "light", "accent": "blue"}`; missing fields take their defaults; `brightness` is `dark`, `mediumDark` (default), `mediumLight` or `light`, `accent` `copper` (default), `coral`, `blue`, `violet`, `green`, `amber` or `pink`, applied on the next frame; `system_title_bar` `true` has the system draw the title bar from the next start), `keymap` the custom shortcuts (`{"file.save": "F5"}`, `""` unbinds), `log_channel` the Log panel's tab (`General` or `Assets`) | `null` |
 | `viewport.screenshot` | `{view?: "3d" \| "2d"}` | `{width, height, png}` (PNG, base64) |
 | `ui.screenshot` | | `{width, height, png}` of the whole window, after the next frame |
 | `ui.resize` | `{width, height}` | Sets the window's inner size in points (640–7680), leaving maximized state; for recordings and screenshots at a fixed size |
+| `ui.find` | `{name, role?, within?, index?}` | The description of the control with that accessible name (its role, state, rect and value) from the window's accessibility tree (framework method) |
+| `ui.click`, `ui.move`, `ui.drag`, `ui.wheel`, `ui.release`, `ui.focus`, `ui.key`, `ui.type`, `ui.ime`, `ui.capsLock` | the input's point, button, keys or text | Synthetic input through the real frame loop (framework methods); the reply waits until the input was handled |
+| `ui.drop` | `{paths, hover_only?, x?, y?}` | Hovers files over the point and drops them, as a drop from the file manager (framework method). Refused on a held agent channel |
+| `ui.pick` | exactly one of `{files: [path]}`, `{folder}`, `{save}`, `{cancel: true}` | Answers the file picker that is waiting (`ui.inspect` `pick` shows it). Paths are refused on a held agent channel |
+| `ui.dialog.set`, `ui.dialog.confirm`, `ui.dialog.cancel` | `{dialog, field?, value?, fields?, choice?}` | Fills, confirms or cancels an open dialog by its id (`ui.inspect` `dialogs` lists them; framework methods) |
+| `ui.banner` | `{key}` (`null` hides it) | Shows one of the fixed banners by key, for recordings and tests |
+| `ui.pbr.open` | `{path}` or `{files}` | Scans a PBR texture folder or files and opens the PBR import dialog on the result (an error notice when nothing is found). Refused on a held agent channel |
+| `ui.eyedropper` | `{bar}` | Arms the eyedropper of the colour bar with that persistent id (as `ui.find` lists it), as its eyedropper button does |
+| `ui.export.drop` | `{output, channel, source}` | A source dropped on channel `channel` (RGB, R, G, B, A or L) of output map `output` of the export template being edited, as a drop on the swatch |
+| `ui.update.status` | `{status: "available" \| "none" \| "error", version?}` | Starts an update check now that finds that answer, without the network (desktop only) |
+| `ui.resources.check` | | Checks the project's resource files for changes now, as the Resources Updater does on its schedule (desktop only) |
+| `debug.holdProgress` | `{kind, fraction}` | Holds the status bar's progress of `kind` at `fraction` (0 to 1, `null` for no fraction) until `{kind: null}` |
+| `debug.holdPreviews` | `{on}` | `true` holds thumbnail and preview jobs, `false` lets them finish |
+| `debug.previewGpuError` | `{id, error}` | Reports a GPU error from the preview device `id`, as a real one would show |
+| `debug.renderFault` | `{kind: "gpuTrace" \| "cpuRender", error}` | The renderer fails with `error`, as a real failure would show |
 | `debug.paintTest` | `{from: [x, y], to: [x, y], frames?: 120}` | Paints a straight stroke through the real frame loop (viewport pixels, one point per frame) for performance work |
 | `debug.frames` | | Frame timing since the last call (then cleared): `{frames, intervalMs, uiMs, syncMs, logicMs}` each `{avg, p95, max}`; `syncMs` is compositing plus display tile conversion, `logicMs` input, control requests and scripted strokes before the UI is built; `worst` breaks down the slowest frame; `strokeEnd` lists the frame that committed a `debug.paintTest` stroke and the one after it (null without one) |
+
+Window > Hide UI's menu id is `window.toggle_panels`. The old id `ui.hideUi` stays an alias for `ui.menu.invoke`, and a saved shortcut on it moves to the new id.
 
 The empty-project menus keep Recent Projects openable with Clear disabled when the list is empty.
 `ui.recent.clear` clears that list. More Save Options is disabled until a project is open.
@@ -379,11 +412,18 @@ and the dialog explains that asset-library import is not available yet.
 
 Settings > General > Recent Projects limit controls the retained history (default 10, range 0–100; 0 disables history). Automation uses `ui.set {"prefs":{"recent_projects_limit":10}}`. A lower limit trims the oldest paths immediately.
 
+For glTF and GLB, `session.inspect` reports `mesh.uvSetLimitReached` when a primitive
+reaches the reader's limit of eight UV sets. The source may have more sets than the reader
+returned. `mesh.uvSets` counts the layouts available on the project's source mesh.
+On project open, `mesh.omittedUvSets` counts additional decoded layouts that exceeded
+the file work memory budget. TextureCraft logs a warning, keeps the working layout and
+preserves the original mesh bytes. Reopen with more memory to load those layouts.
+
 Example session:
 
 ```text
 > {"id":0,"method":"auth","params":{"token":"3f9c…"}}
-< {"id":0,"ok":true}
+< {"id":0,"ok":true,"result":{"authenticated":true}}
 > {"id":1,"method":"command.run","params":{"id":"layer.add.fill","params":{"color":"#336699","roughness":0.2}}}
 < {"id":1,"ok":true,"result":{"layer":7}}
 > {"id":2,"method":"command.run","params":{"id":"mask.add.black"}}
@@ -420,9 +460,14 @@ also `session.inspect`'s `bakePreview`:
 
 ```json
 {"active": true, "show": "follow", "shown": "ambientOcclusion", "newest": "ambientOcclusion",
- "restore": "Material", "stage": {"set": 0, "map": "curvature", "n": 3, "total": 4},
+ "restore": "Material", "keepsView": false, "stage": {"set": 0, "map": "curvature", "n": 3, "total": 4},
  "sets": [{"set": 0, "order": ["id", "ambientOcclusion", "curvature", "height"], "done": ["id", "ambientOcclusion"]}]}
 ```
+
+With Settings > General > "Enable live preview baking process" off, a bake (and an automatic
+rebake) leaves the view mode alone: `keepsView` is `true`, the view keeps showing the document's
+maps until each set is applied, setup overlays stay, painting is still paused, and setting `show`
+is an error.
 
 `{"active": false}` when no bake is shown; setting `show` then is an error. Drive a bake with
 `ui.bake.start` and poll `ui.inspect`'s `bakeStatus` / `bakePreview` (and `viewport.screenshot`)
@@ -507,8 +552,11 @@ or `"horizontal"`, for the 3D view's zoom drag and the Zoom navigation button in
 `gpu_raytracing` (false keeps bake rays on the CPU), `show_world_axes` (the 3D view's X, Y and Z
 corner, default true) and `libraries`
 (the folders the shelf scans for saved smart materials and masks). `live_preview_baking` enables
-the automatic Bake mode map preview when the panel's Map Preview switch is also on.
-`show_keyboard_helper`, `only_selected_material_when_painting` and `save_preprocessed_scene_files`
+the automatic Bake mode map preview when the panel's Map Preview switch is also on, and lets a
+bake or automatic rebake show each map in the 3D view as it finishes (off leaves the view alone).
+`save_preprocessed_scene_files` (default true on native builds) keeps the prepared high polys'
+ray trees in the `prepared` folder of `local_cache_directory`, so loading the same files again
+starts sooner. Agent requests and `serve` skip this cache. `show_keyboard_helper` and `only_selected_material_when_painting`
 are stored preferences for future use. Cooked material maps and packages for MaterialCraft go to
 the `work` folder of `local_cache_directory`; an empty or relative path selects the app's per-user
 cache directory, or the profile cache for Nightly.
@@ -593,6 +641,13 @@ Replies are capped: 8 MiB of JSON, 5 MiB per PNG, 256 batch steps. Stroke points
 sizes share one space: the default render size is the session viewport (1280×800), so
 `paint_stroke` points can be read straight off a `viewport_render` image.
 
+Lasso fill is available as the engine command `tool.lassoFill` via `command_run` and the CLI.
+Pass at least three `points` in viewport pixels (optionally with `viewport: [width, height]`)
+or three `uvPoints` in texture coordinates. The command closes the loop, fills the selected
+paint layer or layer mask with the current brush material or mask value, and returns
+`filledTiles`. A fill makes one Undo step without changing the selected tool. Finish any
+active brush stroke or Quick Mask edit first. This command does not add a toolbar gesture.
+
 A typical agent run: `project_new {"mesh": "sphere"}` → `command_run layer.add.fill
 {"color": "#336699", "roughness": 0.2}` → `bake {"resolution": 512}` → `command_run
 mask.add.black` → `command_run effect.add.generator {"generator": "edgeWear"}` →
@@ -635,7 +690,12 @@ empty one; `agent_folders` names them. In the window:
   `.delete`, `export.preset.save`, `.remove`, `project.template.save`). Nothing in the settings
   folder is opened or written, even when an agent folder holds it.
 - An agent doesn't replace or close a project with unsaved changes (`project_open`, `mesh_import`,
-  `file.close`, `project.new`, `project.sample`): it saves first, or asks the person.
+  `file.close`, `project.new`, `project.sample`): it saves first, or asks the person. While a bake
+  runs these are refused too, as is `command.run` of `file.open`, `file.new`, `file.close`,
+  `project.new` or `project.sample` on the `--control` channel: cancel the bake first
+  (`ui.bake.cancel`), or ask the person. The window asks the person the same before it quits or
+  replaces the project. An automatic rebake is not held for: it stops, and runs again the next
+  time its map is out of date in Baking mode.
 - Screenshots are downscaled to 2048 px a side, so a reply stays within the agent server's 8 MiB.
 
 TextureCraft writes no MCP client configuration: register `texturecraft-cli mcp` as below. The
@@ -895,18 +955,20 @@ While it runs, the desktop app holds a lock on `<run>.running` in the autosave f
 on a normal quit. If setup fails, the app tries to remove the incomplete marker and retries before
 the next autosave. At startup, copies that are `newer` and were written by a run that left its marker
 are offered in **Recover Unsaved Work**: Recover (`file.open`, as an unsaved project), Show in folder
-and Discard. Copies left unanswered are offered again at the next start. Runs started with
-`--control` skip session markers and the startup dialog.
+and Discard. Copies left unanswered are offered again at the next start. Opening a saved project
+in the desktop app, including one supplied at launch, also offers any newer copies of that project
+whose writers have released them. Runs started with `--control` skip session markers and recovery prompts.
 
 Copies saved after a graphics driver reset also get an origin record. If the launcher reopens
 one of these copies, the recovery dialog only offers the remaining copies. If the record fails,
 the app still tries to save and reopen the project and warns that recovery may be unavailable.
 
-An autosave never writes over a copy of another run whose marker is still there: a saved project's
-copy then takes another name, until the app that found the interrupted run quits. While an app
-writes a saved project's copy it holds a lock on the copy's `.claim` file (named like the record), so
-a second app with the same project open takes another name too. A run reuses its chosen name
-for subsequent autosaves of that project, including when its preferred names were occupied.
+An autosave takes another name while the earlier copy belongs to another run whose marker remains,
+or while that copy may still hold edits its saved project lacks. **Not now** leaves the copy available
+for later recovery. While an app writes a saved project's copy it holds a lock on the copy's `.claim`
+file (named like the record), so a second app with the same project open takes another name too.
+A run reuses its chosen name for subsequent autosaves of that project, including when its preferred
+names were occupied.
 
 For copies from before origin records, the app reuses a saved project's original autosave name
 only if the record is absent and the project file is strictly newer than the copy. A tie, a
@@ -1085,6 +1147,15 @@ when a signal ends the process. Errors are `error: <message>` on stderr. `--vers
 stderr and exit 2. `info`, `run`, `batch` and `bake` print JSON because agents read it; `commands --json` prints the
 list as JSON where it prints a table without it.
 
+- **Mesh inspection.** `info model.glb` and `info model.gltf` run the full mesh importer before printing
+  JSON. The report includes import warnings and working UV diagnostics. The importer also retains
+  additional UV sets even though the JSON omits their coordinates. If those sets exceed the
+  "Max RAM for file work" budget, the CLI prints no JSON, writes the read error to stderr and
+  exits with status 1.
+- **Project inspection.** `info project.tcraft` reports the saved project and checks the original embedded
+  mesh for the `uv` report. Built-in meshes have no embedded file and return `uv: null`. If the project
+  opens but the UV report fails, the CLI still prints the inspection with `uv: null`, writes the error
+  to stderr and exits with status 1.
 - **Environment.** `TEXTURECRAFT_CONTROL_TOKEN` is the one variable the CLI reads for a flag (`mcp --bridge`'s
   `--token`; `serve --port` reads it for its own token). The flag wins, an empty or blank variable counts as unset,
   and `--help` never shows its value. No variable grants file access (roots come from `--read-root`/`--write-root`)

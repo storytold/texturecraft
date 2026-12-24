@@ -1212,7 +1212,7 @@ mod tests {
                     .iter()
                     .map(|texel| {
                         let sample = f32::from_bits(texel[1]);
-                        (sample >= 0.0).then(|| if reach > 0.0 { sample * step / reach } else { 0.0 })
+                        (sample >= 0.0).then_some(if reach > 0.0 { sample * step / reach } else { 0.0 })
                     })
                     .collect();
                 let expected = distance_test_hooks::trail_distances(&inside, (width, height), filter.direction, reach);

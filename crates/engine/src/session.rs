@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
+use texturecraft_compose::tile_length::MeshSize;
 use texturecraft_compose::{BakedMaps, BelowCache, Composite, PaintTarget, PixelStore, SeamPaddingInput, StackKey, StrokePreview, covered_tiles};
 use texturecraft_core::{Channel, ChannelFormat, Layer, LayerId, LayerKind, Project, TextureSet, TileGrid, UvPaddingMode};
-use texturecraft_geom::glam::Vec2;
+use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera, UvGBuffer};
 use texturecraft_paint::{BrushSettings, EyeDepth, Stroke, StrokeCanvas};
 use texturecraft_texel::TILE;
@@ -598,6 +599,8 @@ pub struct Session {
     pub(crate) source: Arc<Mesh>,
     /// Fingerprint of the bake inputs in `source`, computed on first use
     pub(crate) low_poly_fingerprint: std::sync::OnceLock<u64>,
+    /// Upper limits of the bake distances for `source`, computed on first use
+    pub(crate) bake_distance_limits: std::sync::OnceLock<crate::bake::BakeDistanceLimits>,
     /// Fingerprint of the packed mesh file, computed only for bakes that read its material colors.
     pub(crate) low_material_file_fingerprint: std::sync::OnceLock<u64>,
     /// Skew and cage strokes so far
@@ -605,6 +608,8 @@ pub struct Session {
     pub bvh: Arc<Bvh>,
     /// Original mesh file (saved inside the project); None for built-in meshes.
     pub mesh_source: Option<(String, Arc<Vec<u8>>)>,
+    /// Additional layouts omitted on project open because they exceeded the file work budget
+    pub(crate) omitted_uv_sets: usize,
     pub caches: Vec<SetCache>,
     pub(crate) undo: VecDeque<(String, Document)>,
     pub(crate) redo: Vec<(String, Document)>,
@@ -688,6 +693,17 @@ pub struct Session {
     pub(crate) polygon_fill_drag: Option<crate::polygon_fill_drag::PolygonFillDrag>,
     /// The user's export presets (kept when another project opens).
     pub export_presets: crate::preset_cmds::UserPresets,
+    /// The mesh's size per material, measured when the mesh is set (one entry per material, at least one).
+    mesh_sizes: Vec<MeshSize>,
+    /// Where each mirrored axis' plane cuts the mesh; empty for an axis whose mirror is off.
+    symmetry_cuts: [Arc<Vec<[Vec3; 2]>>; 3],
+    /// The mesh id, symmetry offset and mirrored axes `symmetry_cuts` was computed at.
+    symmetry_cut_inputs: Option<(u64, [f32; 3], [bool; 3])>,
+    /// The sampled surface curve of each stored mesh-space path, by path effect and index, with the shape it was
+    /// sampled from (L-65): kept in step by `sync_path_samples`.
+    pub(crate) path_samples: BTreeMap<(LayerId, usize), (texturecraft_core::PathShape, crate::path_tool::PathSurfaceSamples)>,
+    /// The mesh id `path_samples` was sampled on.
+    pub(crate) path_samples_mesh: Option<u64>,
     /// The user's brush presets (kept when another project opens).
     pub brush_presets: crate::brush_preset_cmds::UserBrushes,
     /// The user's project templates (kept when another project opens).
@@ -720,7 +736,12 @@ impl Session {
         let caches = doc.project.texture_sets.iter().map(|texture_set| SetCache::new(&mesh, texture_set)).collect::<Result<_>>()?;
         let selected = doc.project.texture_sets.iter().enumerate().filter_map(|(index, texture_set)| texture_set.stack.last().map(|id| (index, *id))).collect();
 
-        Ok(Session {
+        let mut session = Session {
+            mesh_sizes: Vec::new(),
+            symmetry_cuts: Default::default(),
+            symmetry_cut_inputs: None,
+            path_samples: BTreeMap::new(),
+            path_samples_mesh: None,
             orm_export_device: None,
             brush_device: None,
             depth_device: None,
@@ -731,11 +752,13 @@ impl Session {
             project_id,
             source,
             low_poly_fingerprint: Default::default(),
+            bake_distance_limits: Default::default(),
             low_material_file_fingerprint: Default::default(),
             painted_strokes: 0,
             mesh,
             bvh: Arc::new(bvh),
             mesh_source: mesh_source.map(|(extension, bytes)| (extension, Arc::new(bytes))),
+            omitted_uv_sets: 0,
             caches,
             undo: VecDeque::new(),
             redo: Vec::new(),
@@ -789,7 +812,54 @@ impl Session {
             template_files: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             autosave_dir: None,
-        })
+        };
+        session.refresh_mesh_derived();
+        Ok(session)
+    }
+
+    /// Measure what the session derives from `self.mesh`: the size per material and the mirror cuts
+    fn refresh_mesh_derived(&mut self) {
+        let radius = self.mesh.radius();
+        self.mesh_sizes =
+            (0..self.mesh.materials.len().max(1)).map(|material| MeshSize { radius, uv_density: self.mesh.uv_density(material).unwrap_or(1.0) }).collect();
+        self.sync_symmetry_cuts();
+        self.sync_path_samples();
+    }
+
+    /// The mesh's size as the projections see it for `material`, measured once per mesh
+    pub fn mesh_size(&self, material: usize) -> MeshSize {
+        self.mesh_sizes
+            .get(material)
+            .copied()
+            .unwrap_or_else(|| MeshSize { radius: self.mesh_sizes.first().map_or_else(|| self.mesh.radius(), |size| size.radius), uv_density: 1.0 })
+    }
+
+    /// Where the mirror plane `p[axis] = center[axis] + offset[axis]` cuts the mesh's triangles; empty for an axis whose mirror is off or past 2
+    pub fn symmetry_cut_lines(&self, axis: usize) -> Arc<Vec<[Vec3; 2]>> {
+        self.symmetry_cuts.get(axis).cloned().unwrap_or_default()
+    }
+
+    /// Apply restored tool settings, keeping the mirror cuts at the settings' offset
+    pub fn apply_tool_settings(&mut self, settings: &crate::tool_settings::ToolSettings) {
+        settings.apply(&mut self.tool);
+        self.sync_symmetry_cuts();
+    }
+
+    /// Recompute the mirror cuts when the mesh, the symmetry offset or the mirrored axes differ from the ones they were computed at;
+    /// only a mirrored axis walks the mesh
+    pub(crate) fn sync_symmetry_cuts(&mut self) {
+        let symmetry = &self.tool.brush.symmetry;
+        let inputs = (self.mesh_id, symmetry.offset, [symmetry.x, symmetry.y, symmetry.z]);
+        if self.symmetry_cut_inputs == Some(inputs) {
+            return;
+        }
+
+        let (lo, hi) = self.mesh.bounds();
+        let origin = symmetry.origin((lo + hi) * 0.5);
+        self.symmetry_cuts = std::array::from_fn(|axis| {
+            if inputs.2[axis] { Arc::new(crate::symmetry_cut_lines::cut_lines(&self.mesh, axis, origin[axis])) } else { Default::default() }
+        });
+        self.symmetry_cut_inputs = Some(inputs);
     }
 
     /// The empty state: no project is open. Holds a tiny placeholder document that the UI never
@@ -820,7 +890,7 @@ impl Session {
             next.autosave_dir = self.autosave_dir.take();
         }
 
-        crate::tool_settings::ToolSettings::of(&self.tool).apply(&mut next.tool);
+        next.apply_tool_settings(&crate::tool_settings::ToolSettings::of(&self.tool));
         *self = next;
     }
 
@@ -1251,6 +1321,7 @@ impl Session {
             self.mesh_id = next_mesh_id();
             self.stroke_visibility = None;
             self.projector_depth_cache = Default::default();
+            self.refresh_mesh_derived();
         }
 
         for (index, cache) in rebuilt {
@@ -1276,6 +1347,11 @@ impl Session {
         for c in &mut self.caches {
             c.invalidate_all();
         }
+    }
+
+    /// The generation of saved data, independent of viewport and tool changes.
+    pub fn saved_data_revision(&self) -> u64 {
+        self.save_revision
     }
 
     /// Mark saved data changed without invalidating the texture sets.
@@ -2111,6 +2187,23 @@ pub(crate) fn next_mesh_id() -> u64 {
     NEXT_MESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Copy the mesh for operations on its working layout. Leave the additional UV arrays
+/// on the source so splitting atlas vertices never duplicates those arrays.
+pub(crate) fn working_mesh_copy(source: &Mesh) -> Mesh {
+    Mesh {
+        positions: source.positions.clone(),
+        normals: source.normals.clone(),
+        tangents: source.tangents.clone(),
+        uvs: source.uvs.clone(),
+        extra_uvs: Vec::new(),
+        colors: source.colors.clone(),
+        indices: source.indices.clone(),
+        submeshes: source.submeshes.clone(),
+        materials: source.materials.clone(),
+        diagonals: source.diagonals.clone(),
+    }
+}
+
 /// `source` with the UVs of each UV-tiled set's material mapped into its atlas (shared when no
 /// set is UV-tiled).
 fn tiled_mesh(source: &Arc<Mesh>, project: &Project) -> Arc<Mesh> {
@@ -2119,7 +2212,7 @@ fn tiled_mesh(source: &Arc<Mesh>, project: &Project) -> Arc<Mesh> {
         return source.clone();
     }
 
-    let mut mesh = (**source).clone();
+    let mut mesh = working_mesh_copy(source);
     let mut done = BTreeSet::new();
     for (ts, grid) in tiled {
         if done.insert(ts.material) {

@@ -148,7 +148,7 @@ fn frame_target(s: &mut Session, target: FrameTarget) -> Result<Value> {
 }
 
 fn set_view(s: &mut Session, v: ViewMode) -> Result<Value> {
-    if s.bake_preview.is_some() {
+    if s.bake_preview_takes_view() {
         // During a bake the view follows the preview: a mesh map pins it, another mode comes back afterwards
         s.bake_preview_user_view(v);
     } else {
@@ -331,6 +331,8 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
+    let (ao_intensity_before, scatter_color_before, scatter_radius_before) = (settings.ao_intensity, settings.scatter_color, settings.scatter_radius);
+    let (parallax_before, displacement_before, subdivision_before) = (settings.parallax, settings.displacement, settings.subdivision);
 
     if let Some(picked) = environment {
         settings.environment = picked;
@@ -398,8 +400,16 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let saved_settings_changed =
-        settings.ior_specular != ior_specular_before || (settings.ior_specular && (settings.ior != ior_before || settings.spec_gloss != spec_gloss_before));
+    // The settings the Shader Settings panel edits are saved with the project; the viewport's own settings are not
+    let saved_settings_changed = settings.ior_specular != ior_specular_before
+        || settings.ior != ior_before
+        || settings.spec_gloss != spec_gloss_before
+        || settings.ao_intensity != ao_intensity_before
+        || settings.scatter_color != scatter_color_before
+        || settings.scatter_radius != scatter_radius_before
+        || settings.parallax != parallax_before
+        || settings.displacement != displacement_before
+        || settings.subdivision != subdivision_before;
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
@@ -498,6 +508,20 @@ mod tests {
         let soloed = revisions(&s);
         turn(&mut s);
         assert!(revisions(&s).iter().zip(&soloed).all(|(after, before)| after != before), "the soloed layer is drawn and lit");
+    }
+
+    /// The shader model and the index of refraction are saved with the project whether or not the index drives reflectance
+    #[test]
+    fn a_shader_model_or_index_edit_marks_the_project_modified_without_ior_specular() {
+        for params in [json!({"specGloss": true}), json!({"ior": 1.8})] {
+            let mut s = sphere_session();
+            s.modified = false;
+            assert!(!s.doc.project.display.ior_specular);
+
+            execute(&mut s, "display.set", &params).unwrap();
+
+            assert!(s.modified, "{params}");
+        }
     }
 
     #[test]
@@ -724,6 +748,22 @@ mod tests {
         assert_eq!(s.doc.project.display.subdivision, None);
         let saved = serde_json::to_value(&s.doc.project.display).unwrap();
         assert!(saved.get("subdivision").is_none(), "an automatic project saves as it did before");
+    }
+
+    #[test]
+    fn a_changed_subdivision_marks_the_project_modified_and_the_same_value_does_not() {
+        let mut s = sphere_session();
+        s.modified = false;
+        execute(&mut s, "display.set", &json!({"subdivision": 2})).unwrap();
+        assert!(s.modified, "a new count is an unsaved change");
+        s.modified = false;
+        execute(&mut s, "display.set", &json!({"subdivision": 2})).unwrap();
+        assert!(!s.modified, "the value it already has is not");
+        execute(&mut s, "display.set", &json!({"subdivision": null})).unwrap();
+        assert!(s.modified, "going back to Automatic is");
+        s.modified = false;
+        execute(&mut s, "display.set", &json!({"subdivision": "auto"})).unwrap();
+        assert!(!s.modified, "Automatic again is not");
     }
 
     #[test]
