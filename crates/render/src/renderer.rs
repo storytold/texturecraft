@@ -41,7 +41,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use texturecraft_compose::{DisplayKind, ImageRes};
 use texturecraft_core::project::LEGACY_DIELECTRIC_F0_SCALE;
-use texturecraft_core::{Channel, DisplaySettings, EnvAlignment, Project, ToneMapping};
+use texturecraft_core::{Channel, DisplaySettings, EnvAlignment, GridAxis, Project, ToneMapping, ViewComponent, ViewInspection};
 use texturecraft_geom::glam::{Mat4, Vec3};
 use texturecraft_geom::{Mesh, OrbitCamera};
 use texturecraft_texel::TILE;
@@ -130,6 +130,13 @@ struct GlobalsRaw {
     bake_neutral: [f32; 4],
     bake_bent_normal: [f32; 4],
     uv_rotation: [f32; 4],
+    grid_inverse: [[f32; 4]; 4],
+    grid_plane: [f32; 4],
+    grid_color: [f32; 4],
+    wire_color: [f32; 4],
+    inspect: [f32; 4],
+    positive: [f32; 4],
+    negative: [f32; 4],
     height_slope: [f32; 4],
 }
 
@@ -194,6 +201,7 @@ pub struct Shade {
     /// on a lit neutral material instead of flat (Display settings > "Display solo view without
     /// lighting (unlit)" off); 3D view only.
     pub solo_lit: bool,
+    pub inspection: ViewInspection,
     /// The background color at the top and at the bottom of the view (linear RGB), see [`DEFAULT_BACKGROUND`].
     pub background: [[f32; 3]; 2],
     /// Direction to an optional key light and its intensity (0 = off). The direction is in
@@ -298,6 +306,7 @@ impl Shade {
             dof: d.dof.enabled.then_some([d.dof.focus_distance, d.dof.aperture]),
             displacement: d.displacement,
             solo_lit: !d.solo_unlit,
+            inspection: d.inspection.bounded(),
             ..Shade::default()
         }
     }
@@ -333,6 +342,7 @@ impl Default for Shade {
             view_mode: 0,
             channel: 0,
             solo_lit: false,
+            inspection: ViewInspection::default(),
             background: DEFAULT_BACKGROUND,
             light: [0.0; 4],
             wireframe: false,
@@ -502,6 +512,8 @@ struct SetGpu {
     /// aux image) that holds something else, so a mesh with many materials costs no GPU memory
     /// until its sets are painted.
     tex: Vec<Tex>,
+    /// Scaled channel stored in the aux slot, subject to its allocation verdict
+    scaled: Option<(Channel, f32)>,
     bind_group: wgpu::BindGroup,
     height: ViewportHeight,
     height_uniform: wgpu::Buffer,
@@ -1885,6 +1897,7 @@ impl Renderer {
                 material,
                 shift,
                 tex,
+                scaled: None,
                 bind_group,
                 height,
                 height_uniform,
@@ -2387,6 +2400,11 @@ impl Renderer {
         }
         let result = self.composite_with_retry((device, queue), ts, program, &mut retry, redraw, wake);
 
+        // The mask view samples the aux slot: a pending or failed replacement must not leave inspection pixels in it
+        if result.is_err() && output != CompositeOutput::Material {
+            self.invalidate_scaled(device, queue, ts);
+        }
+
         // A staged redraw keeps its retry and its surface upload until the last strip
         if matches!(&result, Err(reason) if matches!(reason.as_str(), GPU_PIPELINES_PENDING | GPU_SURFACE_PENDING | MATERIAL_REDRAW_PENDING)) {
             if let Some(retry) = retry {
@@ -2812,7 +2830,10 @@ impl Renderer {
             return Err("The mask preview layout uses CPU compositing.".into());
         }
 
-        let mut reuse = retry.is_none() && (old.texture.width(), old.texture.height()) == (width, height);
+        let mut reuse = retry.is_none()
+            && set.scaled.is_none()
+            && old.format == wgpu::TextureFormat::Rgba8Unorm
+            && (old.texture.width(), old.texture.height()) == (width, height);
         let region = if reuse { program.region } else { None };
         let mut submitted = MipsDirty::Clean;
 
@@ -2890,6 +2911,7 @@ impl Renderer {
             }
         };
         let set = &mut self.sets[ts];
+        set.scaled = None;
         set.pending[slot] = None;
         set.failed[slot] = false;
         if reuse {
@@ -3195,8 +3217,18 @@ impl Renderer {
         }
     }
 
-    /// Draw the red Quick Mask overlay from the material texture already on the device.
+    /// Draw the red Quick Mask overlay from the material texture already on the device. A failed
+    /// draw releases inspection pixels, which the Quick Mask view would otherwise sample.
     pub fn draw_quick_mask(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, overlay: &QuickMaskOverlay) -> Result<(), String> {
+        let drawn = self.quick_mask_pass(device, queue, ts, overlay);
+        if drawn.is_err() {
+            self.invalidate_scaled(device, queue, ts);
+        }
+
+        drawn
+    }
+
+    fn quick_mask_pass(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, overlay: &QuickMaskOverlay) -> Result<(), String> {
         let set = self.sets.get(ts).ok_or("texture set does not exist")?;
         let matches_set = |mask: &texturecraft_texel::TileImage| (mask.width(), mask.height()) == set.size && mask.comps() == 1;
         if !matches_set(&overlay.mask)
@@ -3219,7 +3251,7 @@ impl Renderer {
         let (gpu, tex, reused) = loop {
             let set = self.sets.get(ts).ok_or("texture set does not exist")?;
             let old = set.tex.get(slot).ok_or("The GPU aux texture is missing.")?;
-            let reused = (old.texture.width(), old.texture.height()) == extent;
+            let reused = old.format == wgpu::TextureFormat::Rgba8Unorm && (old.texture.width(), old.texture.height()) == extent;
             let result = crate::gpu_trace::scoped(device, "GPU Quick Mask overlay", || {
                 let mut gpu = self.quick_mask.take().unwrap_or_else(|| QuickMaskGpu::new(device));
                 let aux = if reused {
@@ -3254,6 +3286,7 @@ impl Renderer {
         };
         self.quick_mask = Some(gpu);
         let set = &mut self.sets[ts];
+        set.scaled = None;
         set.pending[slot] = None;
         set.failed[slot] = false;
         if reused {
@@ -3279,7 +3312,7 @@ impl Renderer {
             let old = set.tex.get(slot).ok_or("The GPU aux texture is missing.")?;
 
             // The pass overwrites every texel, so even the retry draws into the installed texture
-            let reuse = (old.texture.width(), old.texture.height()) == extent;
+            let reuse = old.format == wgpu::TextureFormat::Rgba8Unorm && (old.texture.width(), old.texture.height()) == extent;
             let mut gpu = self.aux_view.take().unwrap_or_else(|| AuxViewGpu::new(device));
             let result = crate::gpu_trace::scoped(device, "GPU aux view", || {
                 let aux = if reuse {
@@ -3333,16 +3366,18 @@ impl Renderer {
                     retried = true;
                 }
 
-                // The caller reports the error; no CPU view replaces it
+                // The new view may draw before its retry, so release any channel pixels
                 Err(error) => {
                     gpu.release_sources();
                     self.aux_view = Some(gpu);
+                    self.invalidate_scaled(device, queue, ts);
                     return Err(error);
                 }
             }
         };
         let (tex, reused) = tex;
         let set = &mut self.sets[ts];
+        set.scaled = None;
         set.pending[slot] = None;
         set.failed[slot] = false;
         if reused {
@@ -3393,38 +3428,141 @@ impl Renderer {
         }
     }
 
+    /// Discard the previous inspection when a stroke or allocation failure defers its replacement
+    pub fn invalidate_scaled(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize) {
+        if let Some(set) = self.sets.get_mut(ts)
+            && set.scaled.take().is_some()
+        {
+            let slot = DisplayKind::ALL.len();
+            set.pending[slot] = None;
+            set.failed[slot] = false;
+            let blank = neutral_tex(device, queue, (1, 1), wgpu::TextureFormat::Rgba8Unorm, 1, &AUX_NEUTRAL);
+            install(set, slot, blank, device, &self.set_bgl, &self.sampler);
+            self.content_rev += 1;
+        }
+    }
+
+    /// An allocation can fail after upload when WebGPU answers on a later frame
+    pub fn aux_upload_failed(&self, ts: usize) -> bool {
+        self.sets.get(ts).is_some_and(|set| set.failed[DisplayKind::ALL.len()])
+    }
+
+    pub fn scaled_failed(&self, ts: usize) -> bool {
+        self.sets.get(ts).is_some_and(|set| set.scaled.is_some() && set.failed[DisplayKind::ALL.len()])
+    }
+
+    /// The request must match the installed image rather than a pending WebGPU upload
+    pub fn scaled_ready(&self, ts: usize, channel: Channel, divisor: f32) -> bool {
+        let slot = DisplayKind::ALL.len();
+        self.sets.get(ts).is_some_and(|set| set.scaled == Some((channel, divisor)) && set.pending[slot].is_none() && !set.failed[slot])
+    }
+
+    /// A complete inspection replaces the aux slot, including an earlier failed allocation
+    pub fn upload_scaled(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, channel: Channel, divisor: f32, rgba: &[u8]) -> Result<(), String> {
+        self.upload_complete_view(device, queue, ts, Some((channel, divisor)), rgba)
+    }
+
+    /// A one-shot render needs the CPU preview installed now, even after an earlier failure
+    pub fn upload_aux_checked(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ts: usize, extent: (u32, u32), rgba: &[u8]) -> Result<(), String> {
+        if self.sets.get(ts).is_none_or(|set| aux_extent(set.size, set.shift) != extent) {
+            return Err("The preview does not fit the texture set".into());
+        }
+
+        self.upload_complete_view(device, queue, ts, None, rgba)?;
+        if self.sets[ts].pending[DisplayKind::ALL.len()].is_some() {
+            return Err(format!("The preview for texture set {} is not ready", ts + 1));
+        }
+
+        Ok(())
+    }
+
+    fn upload_complete_view(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ts: usize,
+        scaled: Option<(Channel, f32)>,
+        rgba: &[u8],
+    ) -> Result<(), String> {
+        let set = self.sets.get_mut(ts).ok_or("Missing preview texture set")?;
+        let slot = DisplayKind::ALL.len();
+        let old = set.tex.get(slot).ok_or("Missing preview texture")?;
+        let (width, height) = aux_extent(set.size, set.shift);
+        let len = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
+        if len != Some(rgba.len()) {
+            self.invalidate_scaled(device, queue, ts);
+            return Err("The preview image does not fit the texture set".into());
+        }
+
+        // Emission must be decoded before interpolation and mip generation, height uses raw codes
+        let format = match scaled {
+            Some((Channel::Emissive, _)) => wgpu::TextureFormat::Rgba8UnormSrgb,
+            Some((Channel::Height, _)) | None => wgpu::TextureFormat::Rgba8Unorm,
+            _ => return Err("Unsupported scaled channel".into()),
+        };
+        let view = if scaled.is_some() { "scaled channel" } else { "preview" };
+        let upload = checked(device, view, || {
+            let tex = if old.format == format && (old.texture.width(), old.texture.height()) == (width, height) {
+                old.clone()
+            } else {
+                Tex::new(device, "tc_aux_view", width, height, format, mip_count(width.max(height)))
+            };
+            queue.write_texture(
+                tex.texture.as_image_copy(),
+                rgba,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+                tex.texture.size(),
+            );
+            tex
+        });
+        #[cfg(any(test, feature = "test-support"))]
+        let upload = if self.failing_gpu_attempts > 0 {
+            self.failing_gpu_attempts -= 1;
+            Checked::Done(Err(crate::gpu_memory::out_of_memory_error("a test inspection", "simulated")))
+        } else {
+            upload
+        };
+        set.pending[slot] = None;
+        set.failed[slot] = false;
+        self.content_rev += 1;
+        if !grow(set, ts, slot, upload, (device, &self.set_bgl, &self.sampler), &mut self.memory_failures) {
+            // Keep a failed inspection eligible for the desktop retry and invalidation paths
+            set.scaled = scaled.or(set.scaled);
+            return Err(format!("Could not upload the {view} for texture set {}", ts + 1));
+        }
+
+        set.scaled = scaled;
+        Ok(())
+    }
+
     /// Upload the aux (mesh map / mask / debug) texture of a set produced on the CPU: RGBA8 at
     /// its [`aux_extent`]. The first upload allocates it.
     pub fn upload_aux(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, texture_set: usize, extent: (u32, u32), rgba: &[u8]) {
         let Some(set) = self.sets.get_mut(texture_set) else { return };
-        let aux_index = set.tex.len().saturating_sub(1);
-        let Some(texture) = set.tex.last() else { return };
+        let aux_index = DisplayKind::ALL.len();
+        let Some(texture) = set.tex.get(aux_index) else { return };
         let (width, height) = extent;
-        let known = extent == aux_extent(set.size, set.shift);
-        if !known || rgba.len() < (width as usize) * (height as usize) * 4 {
+        let len = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
+        let Some(pixels) = len.and_then(|len| rgba.get(..len)).filter(|_| extent == aux_extent(set.size, set.shift)) else {
+            self.invalidate_scaled(device, queue, texture_set);
+            return;
+        };
+
+        // CPU previews can overwrite a linear height slot directly, but not an sRGB emission slot
+        let compatible = |tex: &Tex| tex.format == wgpu::TextureFormat::Rgba8Unorm && (tex.texture.width(), tex.texture.height()) == extent;
+        if set.scaled.is_some() || set.pending[aux_index].as_ref().is_some_and(|p| !compatible(&p.tex)) {
+            set.pending[aux_index] = None;
+        }
+        if set.pending[aux_index].is_none() && !compatible(texture) {
+            self.invalidate_scaled(device, queue, texture_set);
+
+            // A new request may retry an earlier failure reported through take_memory_failures
+            let _ = self.upload_complete_view(device, queue, texture_set, None, pixels);
             return;
         }
 
-        // Retire pending mesh-map allocations when a mask takes the slot at another extent
-        let pending_extent = set.pending.get(aux_index).and_then(Option::as_ref).map(|p| (p.tex.texture.width(), p.tex.texture.height()));
-        if pending_extent.is_some_and(|pending| pending != extent) {
-            set.pending[aux_index] = None;
-        }
-        let allocation_pending = set.pending.get(aux_index).is_some_and(Option::is_some);
-        if !allocation_pending && (texture.texture.width(), texture.texture.height()) != extent {
-            if set.failed.get(aux_index).copied().unwrap_or(true) {
-                return;
-            }
-
-            let allocation_label = format!("texture set {} (mesh map view, {width}×{height})", texture_set + 1);
-            let full_texture = checked(device, &allocation_label, || {
-                neutral_tex(device, queue, extent, wgpu::TextureFormat::Rgba8Unorm, mip_count(width.max(height)), &AUX_NEUTRAL)
-            });
-            if !grow(set, texture_set, aux_index, full_texture, (device, &self.set_bgl, &self.sampler), &mut self.memory_failures) {
-                return;
-            }
-        }
-
+        set.scaled = None;
+        set.failed[aux_index] = false;
         let pending = set.pending.get(aux_index).and_then(Option::as_ref).map(|p| &p.tex);
         let Some(texture) = pending.or(set.tex.last()) else { return };
         let (w, h) = (texture.texture.width(), texture.texture.height());
@@ -3432,7 +3570,7 @@ impl Renderer {
         let validation_scope = pending.is_some().then(|| device.push_error_scope(wgpu::ErrorFilter::Validation));
         queue.write_texture(
             wgpu::TexelCopyTextureInfo { texture: &texture.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            rgba,
+            pixels,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
@@ -3962,8 +4100,13 @@ impl Renderer {
             }
         };
 
-        // Only a lit channel uses material lighting and post effects in a data view
-        let solo_lit = s.solo_lit && s.view_mode == 1 && s.channel <= SOLO_LIT_LAST_CHANNEL && uv_view < 0.5;
+        // A lit single-channel view is shaded like the material; the other data views bypass exposure, tone mapping, effects and shadows
+        let inspection = s.inspection.bounded();
+        let channel = Channel::ALL.get(s.channel as usize).copied().unwrap_or(Channel::BaseColor);
+        let component = inspection.component.for_channel(channel);
+        let signed = inspection.signed_colors && channel == Channel::Height;
+        let inspecting = component != ViewComponent::All || inspection.divisor > 1.0 || signed;
+        let solo_lit = !inspecting && s.solo_lit && s.view_mode == 1 && s.channel <= SOLO_LIT_LAST_CHANNEL && uv_view < 0.5;
         let data = uv_view > 0.5 || (s.view_mode != 0 && !solo_lit);
         let fx = |v: f32| if s.post_effects && !data { v.clamp(0.0, 1.0) } else { 0.0 };
         let bloom = fx(s.bloom) > 0.0;
@@ -4016,7 +4159,35 @@ impl Renderer {
         let sss_d = sss.map_or([0.0; 4], |m| [m[0] * radius, m[1] * radius, m[2] * radius, projection_scale]);
 
         let fwd = cam.forward();
+        let swatch = |rgb: [u8; 3], alpha: f32, overlay: bool| {
+            let linear = rgb.map(|v| texturecraft_texel::srgb_to_linear(f32::from(v) / 255.0));
+            let [r, g, b] = if overlay && !data { crate::set_highlight::scene_color_showing(linear, s.exposure_ev, s.aces) } else { linear };
+            [r, g, b, alpha]
+        };
+        let plane = match inspection.grid_axis {
+            GridAxis::X => Vec3::X,
+            GridAxis::Y => Vec3::Y,
+            GridAxis::Z => Vec3::Z,
+        };
+        let scaled = s.view_mode == 1
+            && inspection.needs_float_view(channel)
+            && self.sets.iter().enumerate().all(|(ts, _)| {
+                !frame.visible.get(ts).copied().unwrap_or(true)
+                    || matches!(frame.kind, ViewKind::Uv { ts: active, .. } if active != ts)
+                    || self.scaled_ready(ts, channel, inspection.divisor)
+            });
         let raw = GlobalsRaw {
+            grid_inverse: vp.inverse().to_cols_array_2d(),
+            grid_plane: plane.extend(grid_step(cam)).to_array(),
+            grid_color: swatch(inspection.grid_color, if inspection.grid { inspection.grid_opacity } else { 0.0 }, true),
+            wire_color: swatch(inspection.wire_color, 1.0, true),
+            inspect: if s.view_mode == 1 {
+                [component as u8 as f32, inspection.divisor, u8::from(signed) as f32, u8::from(scaled) as f32]
+            } else {
+                [0.0, 1.0, 0.0, 0.0]
+            },
+            positive: swatch(inspection.positive, 1.0, false),
+            negative: swatch(inspection.negative, 1.0, false),
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: bg_vp.inverse().to_cols_array_2d(),
             eye: [e.x, e.y, e.z, 0.0],
@@ -4477,6 +4648,22 @@ fn upload_overlay(device: &wgpu::Device, queue: &wgpu::Queue, view: &mut ViewTar
         queue.write_buffer(buffer, 0, bytes);
         view.overlay_vertices = vertex_count;
     }
+}
+
+/// World-space spacing from the vertical span at the orbit target, in 1, 2, 5 steps
+pub fn grid_step(camera: &OrbitCamera) -> f32 {
+    let span = 2.0 * camera.distance * (camera.fov.clamp(5.0, 150.0).to_radians() * 0.5).tan();
+    let target = (span / 12.0).max(1e-10);
+    let decade = 10.0_f32.powf(target.log10().floor());
+    let fraction = target / decade;
+    decade
+        * if fraction < 2.0 {
+            1.0
+        } else if fraction < 5.0 {
+            2.0
+        } else {
+            5.0
+        }
 }
 
 /// The highlight's color and opacity. Data views take the color as it is.
@@ -4940,6 +5127,112 @@ mod tests {
         h.renderer.resolve_pending(&h.device, &h.queue);
         h.renderer.generate_mips(&h.device, &mut enc);
         h.queue.submit([enc.finish()]);
+    }
+
+    #[test]
+    fn inspection_height_reuses_the_linear_slot_for_a_cpu_image() {
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let extent = (64, 64);
+        gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[(extent, 0)], 1);
+        let image = [30, 60, 90, 255].repeat(64 * 64);
+        gpu.renderer.upload_aux(&gpu.device, &gpu.queue, 0, extent, &image);
+        let slot = gpu.renderer.aux_texture(0).unwrap().clone();
+        gpu.renderer.upload_scaled(&gpu.device, &gpu.queue, 0, Channel::Height, 4.0, &AUX_NEUTRAL.repeat(64 * 64)).unwrap();
+        assert!(gpu.renderer.scaled_ready(0, Channel::Height, 4.0));
+
+        gpu.renderer.upload_aux(&gpu.device, &gpu.queue, 0, extent, &image);
+
+        assert!(!gpu.renderer.scaled_ready(0, Channel::Height, 4.0));
+        assert_eq!(gpu.renderer.aux_texture(0), Some(&slot));
+        let (_, _, pixels) = crate::readback::Readback::blocking(&gpu.device, &gpu.queue, &slot).unwrap();
+        assert_eq!(pixels, image);
+    }
+
+    #[test]
+    fn inspection_cpu_preview_can_replace_a_rejected_pending_allocation() {
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let extent = (64, 64);
+        gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[(extent, 0)], 1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let texture = neutral_tex(&gpu.device, &gpu.queue, extent, wgpu::TextureFormat::Rgba8Unorm, mip_count(64), &AUX_NEUTRAL);
+        let slot = DisplayKind::ALL.len();
+        gpu.renderer.sets[0].pending[slot] = Some(PendingTex { tex: texture, answer: std::sync::Mutex::new(rx) });
+        tx.send(Some("simulated failure".into())).unwrap();
+        prepare(&mut gpu);
+        assert_eq!(gpu.renderer.take_memory_failures(), [0]);
+
+        let pixels = [60, 90, 30, 255].repeat(64 * 64);
+        gpu.renderer.upload_aux(&gpu.device, &gpu.queue, 0, extent, &pixels);
+
+        assert_eq!(gpu.renderer.aux_extent(0), Some(extent));
+        let installed = gpu.renderer.aux_texture(0).unwrap();
+        assert_eq!(crate::readback::Readback::blocking(&gpu.device, &gpu.queue, installed).unwrap().2, pixels);
+    }
+
+    #[test]
+    fn a_failed_mask_replacement_releases_the_inspection_image() {
+        use texturecraft_core::{Fill, Layer, LayerKind, Mask, MaskBackground, Source, TextureSet};
+
+        let Some(mut h) = Headless::for_required_tests() else { return };
+        let size = 64;
+        let mut project = Project::new("Mask after inspection", "builtin:plane");
+        project.texture_sets.push(TextureSet::new("Plane", 0, size));
+        let id = project.alloc_id();
+        let fill = Fill { sources: [(Channel::BaseColor, Source::Uniform([0.6, 0.3, 0.2]))].into(), ..Default::default() };
+        let mut layer = Layer::new(id, "Fill", LayerKind::Fill(fill), &[Channel::BaseColor]);
+        layer.mask = Some(Mask::new(MaskBackground::White));
+        project.insert_layer(0, layer, None, false).unwrap();
+        let mask = crate::gpu_composite::CompositeProgram::try_compile_mask_preview(&project, &Default::default(), 0, id, None, None).unwrap();
+        let overlay = QuickMaskOverlay { mask: texturecraft_texel::TileImage::new(size, size, 1), inverted: false, stroke: None };
+        h.renderer.set_texture_sets(&h.device, &h.queue, &[((size, size), 0)], 1);
+        let inspection = AUX_NEUTRAL.repeat((size * size) as usize);
+
+        for quick_mask in [false, true] {
+            let draw = |renderer: &mut Renderer| {
+                if quick_mask { renderer.draw_quick_mask(&h.device, &h.queue, 0, &overlay) } else { renderer.composite_on_gpu(&h.device, &h.queue, 0, &mask) }
+            };
+            h.renderer.upload_scaled(&h.device, &h.queue, 0, Channel::Emissive, 2.0, &inspection).unwrap();
+            h.renderer.fail_next_gpu_attempts(2);
+
+            assert!(draw(&mut h.renderer).is_err(), "Quick Mask: {quick_mask}");
+            assert!(!h.renderer.scaled_ready(0, Channel::Emissive, 2.0));
+            assert_eq!(h.renderer.aux_texture(0).unwrap().format(), wgpu::TextureFormat::Rgba8Unorm);
+
+            draw(&mut h.renderer).unwrap();
+            assert_eq!(h.renderer.aux_extent(0), Some((size, size)));
+        }
+    }
+
+    #[test]
+    fn inspection_waits_for_the_aux_slot_verdict() {
+        let Some(mut h) = Headless::for_required_tests() else { return };
+        h.renderer.set_texture_sets(&h.device, &h.queue, &[((256, 256), 0)], 1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let texture = neutral_tex(&h.device, &h.queue, (256, 256), wgpu::TextureFormat::Rgba8Unorm, mip_count(256), &AUX_NEUTRAL);
+        let renderer = &mut h.renderer;
+        let set = &mut renderer.sets[0];
+        let context = (&h.device, &renderer.set_bgl, &renderer.sampler);
+        assert!(grow(set, 0, DisplayKind::ALL.len(), Checked::Later(texture, rx), context, &mut renderer.memory_failures));
+        set.scaled = Some((Channel::Height, 2.0));
+        prepare(&mut h);
+        assert!(!h.renderer.scaled_ready(0, Channel::Height, 2.0));
+        tx.send(None).unwrap();
+        prepare(&mut h);
+        assert!(h.renderer.scaled_ready(0, Channel::Height, 2.0));
+        assert!(!h.renderer.scaled_ready(0, Channel::Emissive, 2.0));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let texture = h.renderer.sets[0].tex[DisplayKind::ALL.len()].clone();
+        h.renderer.sets[0].pending[DisplayKind::ALL.len()] = Some(PendingTex { tex: texture, answer: std::sync::Mutex::new(rx) });
+        tx.send(Some("simulated failure".into())).unwrap();
+        prepare(&mut h);
+        assert!(h.renderer.scaled_failed(0));
+        assert_eq!(h.renderer.take_memory_failures(), [0]);
+        assert!(!h.renderer.scaled_ready(0, Channel::Height, 2.0));
+        let pixels = AUX_NEUTRAL.repeat(256 * 256);
+        h.renderer.upload_scaled(&h.device, &h.queue, 0, Channel::Height, 2.0, &pixels).unwrap();
+        assert!(h.renderer.scaled_ready(0, Channel::Height, 2.0));
+        assert!(!h.renderer.scaled_failed(0));
     }
 
     #[test]

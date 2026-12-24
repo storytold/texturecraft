@@ -1005,6 +1005,13 @@ from `ior` (clamped to 1–3). Specular Level scales this reflectance in the vie
 tracers and F0 map export. Path-traced transmission uses its own Fresnel calculation for glass
 interfaces. The setting defaults to false and is saved with the project and its templates.
 
+`display.set {inspection: {divisor: 4}}` divides a single channel for display. Height and emission use
+the linear stack values before packing. While a stroke, padding or an upload delays that image, the desktop
+divides the packed values, so highlights can clip temporarily. A headless raster render needs the
+scaled image for each set it draws. Path tracing and texture export use the material itself.
+The project stores inspection preferences. Older versions can open the project but drop these
+preferences if they save it again.
+
 `viewport.view {mode: "image", image: <image resource>}` shows a project image as it is, stretched over
 the UV square, on the mesh and in the 2D view (the view picker's "Other..."). `display.set {soloUnlit}`
 (default true) says whether a single-channel view is flat; off, Base color, Metallic, Roughness, Normal
