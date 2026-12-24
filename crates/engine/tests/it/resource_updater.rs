@@ -59,6 +59,69 @@ fn status_of(s: &mut Session, name: &str) -> ResourceStatus {
     s.resource_states().into_iter().find(|state| state.name == name).expect("the resource is listed").status
 }
 
+fn listed_usage(s: &mut Session, name: &str) -> Value {
+    let resources = execute(s, "resource.list", &Value::Null).unwrap();
+    resources.as_array().unwrap().iter().find(|entry| entry["name"] == name).unwrap()["usage"].clone()
+}
+
+#[test]
+fn imported_usage_follows_the_resource_through_edits_and_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("brush.png");
+    let second = dir.path().join("replacement.png");
+    write_png(&first, 4, RED);
+    write_png(&second, 16, RED);
+    let mut s = session();
+    let texture = import(&mut s, &first);
+    let result = execute(&mut s, "resource.import", &json!({"path": text(&first), "usage": "alpha"})).unwrap();
+    let alpha = result["name"].as_str().unwrap();
+
+    assert_ne!(alpha, texture);
+    assert_eq!(listed_usage(&mut s, alpha), "alpha");
+    assert!(listed_usage(&mut s, &texture).is_null());
+
+    execute(&mut s, "resource.rename", &json!({"name": alpha, "to": "stamp.png"})).unwrap();
+    write_png(&first, 8, GREEN);
+    execute(&mut s, "resource.update", &json!({"names": ["stamp.png"]})).unwrap();
+    assert_eq!(s.images["stamp.png"].width, 8);
+    assert_eq!(listed_usage(&mut s, "stamp.png"), "alpha");
+
+    execute(&mut s, "resource.relink", &json!({"name": "stamp.png", "path": text(&second)})).unwrap();
+    let mut reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+
+    assert_eq!(reopened.images["stamp.png"].width, 16);
+    assert_eq!(listed_usage(&mut reopened, "stamp.png"), "alpha");
+    assert!(listed_usage(&mut reopened, &texture).is_null());
+
+    execute(&mut reopened, "resource.remove", &json!({"name": "stamp.png"})).unwrap();
+    assert!(!reopened.doc.project.resource_sources.contains_key("stamp.png"));
+    execute(&mut reopened, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(listed_usage(&mut reopened, "stamp.png"), "alpha");
+    execute(&mut reopened, "edit.redo", &Value::Null).unwrap();
+    assert!(!reopened.doc.resources.contains_key("stamp.png"));
+}
+
+#[test]
+fn resource_import_distinguishes_shelf_categories_from_invalid_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sky.png");
+    write_png(&path, 4, RED);
+    let mut s = session();
+
+    for usage in [json!("postfx"), json!(false)] {
+        assert!(execute(&mut s, "resource.import", &json!({"path": text(&path), "usage": usage})).is_err());
+    }
+    assert!(s.doc.resources.is_empty());
+
+    for usage in ["texture", "undefined", "environment"] {
+        let params = json!({"path": text(&path), "prefix": "outdoor_", "usage": usage});
+        let result = execute(&mut s, "resource.import", &params).unwrap();
+        let name = result["name"].as_str().unwrap();
+        let expected = if usage == "environment" { json!("environment") } else { Value::Null };
+        assert_eq!(listed_usage(&mut s, name), expected);
+    }
+}
+
 #[test]
 fn a_changed_file_is_outdated_and_update_replaces_its_pixels_as_one_undo_step() {
     let dir = tempfile::tempdir().unwrap();

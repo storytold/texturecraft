@@ -38,6 +38,7 @@ pub mod height_to_normal;
 mod height_to_normal_method;
 pub mod highpass_space;
 pub mod image_input;
+pub mod image_usage;
 pub mod layer;
 mod levels_curve;
 pub mod lighting_output;

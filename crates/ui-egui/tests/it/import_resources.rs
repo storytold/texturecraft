@@ -11,6 +11,7 @@ use texturecraft_engine::Session;
 use texturecraft_ui_egui::TextureCraftApp;
 
 use super::modal_dialogs::dropped_path;
+use super::shelf_drop::{ALPHAS_TYPE, ENVIRONMENTS_TYPE, TEXTURES_TYPE};
 use super::temp_dir::TempDir;
 
 const TITLE: &str = "Import Resources";
@@ -549,6 +550,30 @@ fn the_usage_defaults_to_undefined_and_the_choice_reaches_the_import() {
     let project = &h.state().session.doc.project;
     assert_eq!(project.display.environment_resource(), Some("sky.png"), "the environment usage lights the scene");
     assert_eq!(h.state().session.tool.brush.alpha_image.as_deref(), Some("brush.png"), "the alpha usage sets the brush alpha");
+
+    // The category belongs to the image even after another alpha or environment is active
+    h.state_mut().run("tool.brush", json!({"alpha": "Round"})).unwrap();
+    h.state_mut().run("display.set", json!({"environment": "Night"})).unwrap();
+    let layers = h.state().session.project().layers.len();
+    for (name, folder, tab) in [("plain.png", "Textures", TEXTURES_TYPE), ("brush.png", "Alphas", ALPHAS_TYPE), ("sky.png", "Environments", ENVIRONMENTS_TYPE)]
+    {
+        let ui = &mut h.state_mut().ui;
+        ui.shelf_tab = tab;
+        ui.shelf_path = vec!["project".into(), folder.into()];
+        ui.shelf_filter = name.into();
+        h.run_steps(3);
+
+        assert_eq!(h.state().ui.shelf_path, ["project", folder]);
+        let tile = crate::shelf_tile(&h, name);
+        if folder != "Textures" {
+            tile.click();
+            h.run_steps(3);
+        }
+    }
+
+    assert_eq!(h.state().session.tool.brush.alpha_image.as_deref(), Some("brush.png"));
+    assert_eq!(h.state().session.project().display.environment_resource(), Some("sky.png"));
+    assert_eq!(h.state().session.project().layers.len(), layers);
 }
 
 #[test]
