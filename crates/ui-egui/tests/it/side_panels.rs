@@ -9,6 +9,7 @@ use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::UiState;
 
 use super::rail::{click_rail, rail_icon};
+use crate::click_at;
 
 const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 960.0);
 
@@ -94,6 +95,17 @@ fn dragging_a_flyout_out_floats_the_panel_and_the_float_persists() {
     let restored: UiState = serde_json::from_value(saved).unwrap();
     assert_eq!(restored.dock, harness.state().ui.dock);
     assert!(restored.dock.workspace().layout().floating.iter().any(|window| window.contains(&Panel::History)));
+}
+
+#[test]
+fn the_flyouts_float_button_floats_its_panel() {
+    let mut harness = app();
+    click_rail(&mut harness, "History");
+    let float = harness.get_by_role_and_label(Role::Button, "Float").rect().center();
+    click_at(&mut harness, float);
+
+    assert!(is_floating(&harness, Panel::History), "History floats on its own");
+    assert!(harness.state().ui.flyout.is_none(), "the flyout closed");
 }
 
 #[test]
