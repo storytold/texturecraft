@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use texturecraft_compose::FlattenFolderError;
 use texturecraft_compose::eval::FlatTile;
 use texturecraft_core::{
-    Channel, ChannelKind, ContentsOffset, Effect, EffectKind, Fill, Filtering, Layer, LayerId, LayerKind, Mask, MaskBackground, Project, Sampling, Source,
+    BlendMode, Channel, ChannelKind, ContentsOffset, Effect, EffectKind, Fill, Filtering, Layer, LayerId, LayerKind, Mask, MaskBackground, Project, Sampling,
+    Source,
 };
 use texturecraft_formats::DecodedImage;
 use texturecraft_texel::{TILE, TileImage, from_u16, from_u16_signed, linear_to_srgb, to_u16};
@@ -521,6 +522,149 @@ fn draws(project: &Project, (masks, contents): &(BTreeSet<LayerId>, BTreeSet<Lay
     if in_mask { masks.contains(&layer) } else { contents.contains(&layer) }
 }
 
+/// Check whether a transfer makes any previously available anchor read unavailable.
+/// Transfers preserve layer topology, so both projects share the same occurrence traversal.
+type AnchorCoverage = Option<BTreeSet<String>>;
+
+fn subtree_has_visible_anchor(project: &Project, root: LayerId, channels: &[Channel]) -> bool {
+    fn visit(project: &Project, id: LayerId, depth: usize, channels: &[Channel], visited: &mut std::collections::HashSet<(LayerId, usize)>) -> bool {
+        if depth > 2 * texturecraft_core::project::MAX_DEPTH || !visited.insert((id, depth)) {
+            return false;
+        }
+        if !project.layers.get(&id).is_some_and(|layer| layer.visible) {
+            return false;
+        }
+        let Some(content) = project.content_layer(id) else { return false };
+        let mask_anchor = project
+            .layers
+            .get(&project.mask_owner(id))
+            .and_then(|layer| layer.mask.as_ref())
+            .filter(|mask| mask.enabled)
+            .is_some_and(|mask| mask.effects.iter().any(|effect| effect.visible && matches!(effect.kind, EffectKind::Anchor)));
+        let has_drawn_channel =
+            channels.iter().any(|channel| content.blend(*channel).is_some_and(|blend| blend.mode != BlendMode::Disable && blend.opacity > 0.0));
+        let content_anchor = has_drawn_channel
+            && !content.is_group()
+            && content.content_effects.iter().any(|effect| effect.visible && matches!(effect.kind, EffectKind::Anchor));
+        mask_anchor || content_anchor || content.children().iter().any(|child| visit(project, *child, depth + 1, channels, visited))
+    }
+
+    visit(project, root, 0, channels, &mut std::collections::HashSet::new())
+}
+
+fn anchor_coverage_contains(available: &AnchorCoverage, required: &AnchorCoverage) -> bool {
+    match (available, required) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(available), Some(required)) => required.is_subset(available),
+    }
+}
+
+fn anchor_coverage_intersection(left: &AnchorCoverage, right: &AnchorCoverage) -> AnchorCoverage {
+    match (left, right) {
+        (None, coverage) | (coverage, None) => coverage.clone(),
+        (Some(left), Some(right)) => Some(left.intersection(right).cloned().collect()),
+    }
+}
+
+pub(crate) fn anchor_transfer_preserves_reads(before: &Project, after: &Project, ts: usize, anchor: LayerId) -> bool {
+    let Some(set) = before.texture_sets.get(ts) else { return false };
+    let channels: Vec<_> = set.channels.iter().map(|(channel, _)| *channel).collect();
+    let provider = |project: &Project| {
+        let (owner, effect) = project.effect(anchor)?;
+        let mask = project.layers.get(&owner).and_then(|layer| layer.mask.as_ref()).filter(|mask| mask.effects.iter().any(|e| e.id == anchor));
+        (effect.visible && mask.is_none_or(|mask| mask.enabled)).then_some((owner, mask.is_some()))
+    };
+    let old_provider = provider(before);
+    let new_provider = provider(after);
+    // `None` means universal coverage. A finite set represents named mesh parts.
+    type Coverage = AnchorCoverage;
+    let coverage = |project: &Project, id: LayerId| -> Coverage {
+        let mut current = Some(id);
+        let mut result: Coverage = None;
+        while let Some(layer_id) = current {
+            let layer = project.layers.get(&layer_id)?;
+            let masked_group_with_anchor = layer_id != id
+                && project.content_layer(layer_id).is_some_and(|content| content.is_group())
+                && subtree_has_visible_anchor(project, layer_id, &channels);
+            if let Some(names) = &layer.geometry_mask
+                && !masked_group_with_anchor
+            {
+                let names: BTreeSet<_> = names.iter().cloned().collect();
+                result = Some(match result {
+                    None => names,
+                    Some(previous) => previous.intersection(&names).cloned().collect(),
+                });
+            }
+            current = project.locate(layer_id).and_then(|(_, parent, _)| parent);
+        }
+        result
+    };
+    let union = |left: &mut Coverage, right: Coverage| {
+        *left = match (left.take(), right) {
+            (None, _) | (_, None) => None,
+            (Some(left), Some(right)) => Some(left.union(&right).cloned().collect()),
+        };
+    };
+    let records = |project: &Project, provider: Option<(LayerId, bool)>, id: LayerId| -> Coverage {
+        let owns_provider = provider.is_some_and(|(owner, mask)| {
+            if mask {
+                project.mask_owner(id) == owner
+            } else {
+                project.content_layer(id).is_some_and(|content| {
+                    !content.is_group()
+                        && content.id == owner
+                        && channels.iter().any(|channel| content.blend(*channel).is_some_and(|blend| blend.mode != BlendMode::Disable && blend.opacity > 0.0))
+                })
+            }
+        });
+        if owns_provider { coverage(project, id) } else { Some(BTreeSet::new()) }
+    };
+    let readers = |project: &Project, id: LayerId| {
+        let mut readers = BTreeSet::new();
+        if let Some(content) = project.content_layer(id) {
+            if let LayerKind::Fill(fill) = &content.kind
+                && fill.sources.values().any(|source| source.anchor() == Some(anchor))
+            {
+                readers.insert(content.id);
+            }
+            if !content.is_group() {
+                readers.extend(content.content_effects.iter().filter(|e| e.visible && e.reads(Some(anchor))).map(|e| e.id));
+            }
+        }
+        if let Some(mask) = project.layers.get(&project.mask_owner(id)).and_then(|layer| layer.mask.as_ref()).filter(|mask| mask.enabled) {
+            readers.extend(mask.effects.iter().filter(|e| e.visible && e.reads(Some(anchor))).map(|e| e.id));
+        }
+        readers
+    };
+    let mut todo: Vec<_> = set.stack.iter().rev().map(|id| (*id, 0)).collect();
+    let mut visited = std::collections::HashSet::new();
+    let (mut old_available, mut new_available): (Coverage, Coverage) = (Some(BTreeSet::new()), Some(BTreeSet::new()));
+    while let Some((id, depth)) = todo.pop() {
+        if depth > texturecraft_core::project::MAX_DEPTH || !before.layers.get(&id).is_some_and(|layer| layer.visible) {
+            continue;
+        }
+        if !visited.insert((id, depth, old_available.clone(), new_available.clone())) {
+            continue;
+        }
+
+        let Some(content) = before.content_layer(id) else { continue };
+        let new_reads = readers(after, id);
+        if !new_reads.is_empty() {
+            // Preserve the reader's pre-transfer scope. Removing its ancestor's anchor can
+            // change how that group's geometry gate contributes to `coverage` in `after`.
+            let previously_covered = anchor_coverage_intersection(&old_available, &coverage(before, id));
+            if !anchor_coverage_contains(&new_available, &previously_covered) || !new_reads.is_subset(&readers(before, id)) {
+                return false;
+            }
+        }
+        union(&mut old_available, records(before, old_provider, id));
+        union(&mut new_available, records(after, new_provider, id));
+        todo.extend(content.children().iter().rev().map(|child| (*child, depth + 1)));
+    }
+    true
+}
+
 /// One flattened tile of a channel: (tile, value + coverage data)
 type ChannelTile = ((u32, u32), Vec<u16>);
 
@@ -634,5 +778,36 @@ pub(crate) fn map_set_images(doc: &mut Document, ts: usize, mut f: impl FnMut(&T
         if effect_ids.contains(id) {
             *img = f(img, &[0, 0]);
         }
+    }
+}
+
+#[cfg(test)]
+mod anchor_coverage_tests {
+    use super::{AnchorCoverage, anchor_coverage_contains, anchor_coverage_intersection};
+    use std::collections::BTreeSet;
+
+    fn parts(names: &[&str]) -> AnchorCoverage {
+        Some(names.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>())
+    }
+
+    #[test]
+    fn rejects_loss_of_partial_old_coverage_when_reader_expands() {
+        let old_available = parts(&["Body"]);
+        let reader_needed = parts(&["Body", "Lid"]);
+        let new_available = parts(&[]);
+        let previously_covered = anchor_coverage_intersection(&old_available, &reader_needed);
+
+        assert_eq!(previously_covered, parts(&["Body"]));
+        assert!(!anchor_coverage_contains(&new_available, &previously_covered));
+    }
+
+    #[test]
+    fn accepts_reader_expansion_when_its_old_subset_remains_available() {
+        let old_available = parts(&["Body"]);
+        let reader_needed = parts(&["Body", "Lid"]);
+        let new_available = parts(&["Body"]);
+        let previously_covered = anchor_coverage_intersection(&old_available, &reader_needed);
+
+        assert!(anchor_coverage_contains(&new_available, &previously_covered));
     }
 }

@@ -120,6 +120,15 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("effect.move", "Move effect", [], None, "{effect, index: position in its stack, 0 = bottom (applied first)}", has_layer, move_effect),
         cmd!(
+            "effect.transfer",
+            "Transfer effect",
+            [],
+            None,
+            "{effect, layer, target: content|mask, index: destination position from bottom}",
+            has_layer,
+            transfer_effect
+        ),
+        cmd!(
             "effect.moveUp",
             "Move effect up",
             ["Layers"],
@@ -1460,6 +1469,124 @@ fn duplicate_effect(s: &mut Session, p: &Value) -> Result<Value> {
         s.target = StackTarget::Effect(new);
     }
     Ok(json!({ "effect": new.0 }))
+}
+
+/// Transfer an effect between layers without changing its identity or authored pixels.
+/// Transfers stay in one texture set and one stack kind. A new mask is created only
+/// when the destination has none. The index is measured after removal for a same-stack move.
+fn transfer_effect(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "effect.transfer";
+    let eid = LayerId(u64p(p, "effect").ok_or_else(|| bad(CMD, "`effect` is required"))?);
+    let destination = LayerId(u64p(p, "layer").ok_or_else(|| bad(CMD, "`layer` is required"))?);
+    let content = match strp(p, "target") {
+        Some("content") => true,
+        Some("mask") => false,
+        _ => return Err(bad(CMD, "`target` must be content or mask")),
+    };
+    let index = u64p(p, "index").ok_or_else(|| bad(CMD, "`index` is required"))?;
+    if s.stroke_active() {
+        return Err(bad(CMD, "finish the paint stroke before transferring an effect"));
+    }
+    let project = &s.doc.project;
+    let (source, effect) = project.effect(eid).ok_or_else(|| bad(CMD, format!("no effect {}", eid.0)))?;
+    let source_layer = project.layer(source)?;
+    let source_content = source_layer.content_effects.iter().any(|e| e.id == eid);
+    if source_content != content {
+        return Err(bad(CMD, "effects cannot be transferred between content and mask stacks"));
+    }
+    // An instance's content belongs to its source. Do not silently mutate a shared layer.
+    let destination_layer = project.layer(destination)?;
+    if destination_layer.instance_source().is_some() && content {
+        return Err(bad(CMD, "choose the instance's owning layer for content effects"));
+    }
+    if content && destination_layer.is_group() {
+        return Err(bad(CMD, "content effects cannot be transferred to a folder"));
+    }
+    let source_set = project.locate(source).map(|(set, _, _)| set).ok_or_else(|| bad(CMD, "source is not in a stack"))?;
+    let destination_set = project.locate(destination).map(|(set, _, _)| set).ok_or_else(|| bad(CMD, "destination is not in a stack"))?;
+    if source_set != destination_set {
+        return Err(bad(CMD, "effects cannot be transferred between texture sets"));
+    }
+    for (anchor, channel) in effect.kind.anchors_read() {
+        anchor_source(s, CMD, destination, anchor, channel)?;
+    }
+    for input in effect.inputs.values() {
+        if let Source::Anchor { anchor, channel, .. } = input {
+            anchor_source(s, CMD, destination, *anchor, *channel)?;
+        }
+    }
+    let (source_stack, background) = if content {
+        (&source_layer.content_effects, MaskBackground::White)
+    } else {
+        let mask = source_layer.mask.as_ref().ok_or_else(|| bad(CMD, "source has no mask"))?;
+        (&mask.effects, mask.background)
+    };
+    let source_index = source_stack.iter().position(|e| e.id == eid).ok_or_else(|| bad(CMD, "effect is not in its source stack"))?;
+    let destination_len = if content { destination_layer.content_effects.len() } else { destination_layer.mask.as_ref().map_or(0, |mask| mask.effects.len()) };
+    let length_after_removal = destination_len.saturating_sub(usize::from(source == destination));
+    let to = usize::try_from(index).unwrap_or(usize::MAX).min(length_after_removal);
+    if source == destination && source_index == to {
+        return Ok(json!({"moved": false}));
+    }
+    let anchors: std::collections::BTreeSet<_> = effect
+        .kind
+        .anchors_read()
+        .into_iter()
+        .map(|(anchor, _)| anchor)
+        .chain(effect.inputs.values().filter_map(Source::anchor))
+        .chain(matches!(effect.kind, EffectKind::Anchor).then_some(eid))
+        // Creating a destination mask can replace an instance's inherited mask,
+        // which may remove an unrelated anchor provider used farther up-stack.
+        // Include those anchors even when the transferred effect itself has no
+        // anchor reads.
+        .chain(
+            (!content)
+                .then(|| {
+                    project
+                        .layers
+                        .values()
+                        .flat_map(|layer| layer.content_effects.iter().chain(layer.mask.iter().flat_map(|mask| &mask.effects)))
+                        .filter(|candidate| matches!(candidate.kind, EffectKind::Anchor))
+                        .map(|candidate| candidate.id)
+                })
+                .into_iter()
+                .flatten(),
+        )
+        .collect();
+    if source != destination && !anchors.is_empty() {
+        // Check the resulting mask ownership too. A new instance mask replaces its inherited mask.
+        let mut proposed = project.clone();
+        let layer = proposed.layer_mut(source)?;
+        let stack = if content { &mut layer.content_effects } else { &mut layer.mask.as_mut().ok_or_else(|| bad(CMD, "source has no mask"))?.effects };
+        let moved = stack.remove(source_index);
+        let layer = proposed.layer_mut(destination)?;
+        let stack = if content { &mut layer.content_effects } else { &mut layer.mask.get_or_insert_with(|| Mask::new(background)).effects };
+        stack.insert(to, moved);
+        // Instances can draw either changed subtree in another texture set.
+        let sets: std::collections::BTreeSet<_> =
+            project.sets_drawing(source).into_iter().chain(project.sets_drawing(destination)).chain([destination_set]).collect();
+        for ts in sets {
+            for anchor in &anchors {
+                if !crate::layer_ops::anchor_transfer_preserves_reads(project, &proposed, ts, *anchor) {
+                    return Err(bad(CMD, "the transfer would leave an anchor read without its provider"));
+                }
+            }
+        }
+    }
+    s.edit_merging("Transfer effect", false, |s| {
+        let layer = s.doc.project.layer_mut(source)?;
+        let stack = if content { &mut layer.content_effects } else { &mut layer.mask.as_mut().ok_or_else(|| bad(CMD, "source has no mask"))?.effects };
+        let effect = stack.remove(source_index);
+        let layer = s.doc.project.layer_mut(destination)?;
+        let stack = if content { &mut layer.content_effects } else { &mut layer.mask.get_or_insert_with(|| Mask::new(background)).effects };
+        stack.insert(to, effect);
+        Ok(())
+    })?;
+    if source != destination && s.target == StackTarget::Effect(eid) {
+        s.select_one(destination_set, destination);
+        s.target = StackTarget::Effect(eid);
+    }
+    Ok(json!({"moved": true}))
 }
 
 fn move_effect(s: &mut Session, p: &Value) -> Result<Value> {

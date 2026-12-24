@@ -26,6 +26,13 @@ one just above itself. `effect.moveUp {effect?}` / `effect.moveDown {effect?}` m
 selected) effect one place and reply `{moved}` (false at that end). `effect.copy {effect?}` and `effect.cut {effect?}` put an effect on the
 layer clipboard, and `effect.paste {layer?, target?}` adds it to another layer's content or mask.
 
+`effect.transfer {effect, layer, target, index}` moves an effect to the corresponding
+`content` or `mask` stack of a layer in the same texture set. Index 0 places it at the
+bottom. A layer without its own mask gets one with the source mask's background
+when it receives a mask effect.
+Moves preserve the effect ID and paint and take one undo step. An anchor has to stay
+below its readers, and an effect has to stay above any anchors it reads.
+
 On color content, `effect.add.levels` and `effect.set` accept `rgb` with `red`, `green`, or
 `blue` entries. Each entry takes any of `inLow`, `inHigh`, `gamma`, `outLow`, and `outHigh`.
 For example, `effect.set {"effect": 12, "rgb": {"blue": {"outLow": 0.15}}}` lifts the blue

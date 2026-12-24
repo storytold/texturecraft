@@ -383,7 +383,7 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Whether the effect belongs to the layer or to the mask it draws with.
-fn selectable_effect(project: &Project, layer: LayerId, effect_id: LayerId) -> bool {
+pub(crate) fn selectable_effect(project: &Project, layer: LayerId, effect_id: LayerId) -> bool {
     let Some((owner, _)) = project.effect(effect_id) else { return false };
 
     owner == layer
