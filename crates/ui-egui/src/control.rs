@@ -754,7 +754,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
 
             let command_params = params.get("params").unwrap_or(&Value::Null);
             let before = app.session.camera;
-            match texturecraft_engine::execute(&mut app.session, id, command_params) {
+            match app.execute_command(id, command_params) {
                 Ok(value) => {
                     if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
                         app.thumbs.refresh_saved_files();
@@ -770,7 +770,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                     }
 
                     // A command that moved the camera takes over from a glide in progress; a projection switch joins it
-                    app.settle_camera_glide(id, before);
+                    app.settle_camera_glide(id, command_params, before);
 
                     #[cfg(not(target_arch = "wasm32"))]
                     let value = app.recover_file_open(id, value);

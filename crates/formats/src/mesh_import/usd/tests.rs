@@ -255,9 +255,37 @@ fn usda_hierarchy_units_axes_and_subsets() {
     let [shot, top] = imported.cameras.as_slice() else { panic!("{:?}", imported.cameras) };
     let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
     assert_eq!((shot.name.as_str(), top.name.as_str()), ("Shot", "Top"));
+    assert!(near(shot.film_height_mm, 20.955) && near(top.film_height_mm, 40.0));
+    assert!(near(shot.frame_aspect.unwrap(), 1.0) && near(top.frame_aspect.unwrap(), 20.955 / 40.0));
     assert!(!shot.ortho && near(shot.fov, 2.0 * (20.955f32 / 70.0).atan().to_degrees()), "{shot:?}");
     assert!(near(shot.yaw, 0.0) && near(shot.pitch, 0.0) && near(shot.distance, 5.5), "{shot:?}");
     assert!(top.ortho && near(top.pitch, 89f32.to_radians()) && near(top.distance, 9.0), "{top:?}");
+}
+
+#[test]
+fn camera_apertures_convert_from_tenths_of_the_stage_unit_to_mm() {
+    let source = SCENE
+        .replace("metersPerUnit = 0.01", "metersPerUnit = 1")
+        .replace("verticalAperture = 20.955", "verticalAperture = 0.24")
+        .replace("focalLength = 35", "focalLength = 0.5");
+    let file = import_mesh_bytes("lens.usda", source.as_bytes()).unwrap();
+    let shot = &file.cameras[0];
+    assert!((shot.film_height_mm - 24.0).abs() < 0.001);
+    assert!((shot.fov - 2.0 * 0.24_f32.atan().to_degrees()).abs() < 0.001);
+}
+
+#[test]
+fn oversized_usd_film_height_keeps_the_camera_readable() {
+    let source = SCENE
+        .replace("metersPerUnit = 0.01", "metersPerUnit = 1")
+        .replace("verticalAperture = 20.955", "verticalAperture = 1e38")
+        .replace("focalLength = 35", "focalLength = 1e38");
+    let file = import_mesh_bytes("lens.usda", source.as_bytes()).unwrap();
+    let shot = &file.cameras[0];
+    let encoded = serde_json::to_vec(shot).unwrap();
+    let reopened: texturecraft_core::Camera = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(reopened.film_height_mm, texturecraft_core::Camera::default().film_height_mm);
+    assert!((reopened.fov - 2.0 * 0.5_f32.atan().to_degrees()).abs() < 0.001);
 }
 
 #[test]

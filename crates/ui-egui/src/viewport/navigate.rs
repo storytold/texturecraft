@@ -82,7 +82,7 @@ pub(crate) fn drag(app: &mut TextureCraftApp, mv: &mut NavMove, delta: Vec2, rec
     app.camera_glide = None;
     let size = rect.size();
     match mv {
-        NavMove::Pan => app.session.camera.pan(delta.x / size.y, delta.y / size.y),
+        NavMove::Pan => app.session.camera.pan_pixels(delta.into(), size.into()),
         NavMove::Orbit => orbit(app, delta),
         NavMove::SnappedOrbit { raw } => snapped_orbit(app, raw, delta),
         NavMove::Zoom => app.session.camera.zoom(app.ui.prefs.drag_zoom_in(delta) * DRAG_ZOOM_PER_POINT),
@@ -122,8 +122,7 @@ pub(crate) fn wheel(app: &mut TextureCraftApp, wheel: &Wheel, rect: Rect) -> boo
         app.camera_glide = None;
         let moved = wheel.touch_pan;
         if wheel.touch_fingers >= 3 {
-            let height = rect.height();
-            app.session.camera.pan(moved.x / height, moved.y / height);
+            app.session.camera.pan_pixels(moved.into(), rect.size().into());
         } else {
             orbit(app, moved);
         }

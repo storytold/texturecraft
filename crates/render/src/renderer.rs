@@ -4003,7 +4003,7 @@ impl Renderer {
         const MIN_FOV_DEGREES: f32 = 5.0;
         const MAX_FOV_DEGREES: f32 = 150.0;
 
-        let half_fov_tangent = (cam.fov.clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES).to_radians() * 0.5).tan();
+        let half_fov_tangent = (cam.fov.clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES).to_radians() * 0.5).tan() * cam.gate_scale(aspect);
         let height = frame.size[1].max(1) as f32;
 
         // Perspective pixels per world unit vary with depth

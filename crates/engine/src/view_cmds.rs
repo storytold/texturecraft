@@ -51,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set camera",
             [],
             None,
-            "{yaw?, pitch? (degrees), distance?, fov?, target?: [x,y,z] (three finite numbers, null keeps the current target), ortho?, rotation?: constrained|free (a free camera also rolls and turns over)}",
+            "{yaw?, pitch? (degrees), distance?, fov? (live view only), expectedSelection?: selectionToken from camera.list, target?: [x,y,z] (three finite numbers, null keeps the current target), ortho?, rotation?: constrained|free (a free camera also rolls and turns over)}",
             always,
             camera_set
         ),
@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Display settings",
             [],
             None,
-            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
+            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov? (default and live view), expectedSelection?: selectionToken from camera.list, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
             always,
             display
         ),
@@ -234,9 +234,28 @@ pub(crate) fn camera_json(s: &Session) -> Value {
     let c = &s.camera;
     json!({
         "yaw": c.yaw.to_degrees(), "pitch": c.pitch.to_degrees(), "distance": c.distance, "fov": c.fov,
+        "focalLength": crate::camera_cmds::focal_length(c.fov, crate::camera_cmds::film_height(s)),
+        "frameAspect": c.frame_aspect, "selectionToken": crate::camera_cmds::selection_token(s),
         "target": c.target.to_array(), "eye": c.eye().to_array(), "ortho": c.ortho,
         "rotation": if c.free { "free" } else { "constrained" },
     })
+}
+
+/// A supplied `fov` that cannot apply rejects the whole request, before anything changes
+fn check_fov(s: &Session, cmd: &str, params: &Value) -> Result<()> {
+    if params.get("fov").is_none() {
+        return Ok(());
+    }
+
+    if f32p(params, "fov").is_none() {
+        return Err(bad(cmd, "`fov` must be a finite number"));
+    }
+
+    if crate::camera_cmds::lens_locked(s) {
+        return Err(bad(cmd, "unlock the camera before editing its lens"));
+    }
+
+    Ok(())
 }
 
 fn camera_set(session: &mut Session, params: &Value) -> Result<Value> {
@@ -251,6 +270,8 @@ fn camera_set(session: &mut Session, params: &Value) -> Result<Value> {
         return Err(bad("camera.set", "`target` must be an array of three finite numbers"));
     }
 
+    crate::camera_cmds::check_selection(session, "camera.set", params)?;
+    check_fov(session, "camera.set", params)?;
     let camera = &mut session.camera;
     match strp(params, "rotation") {
         Some("free") => camera.set_free(true),
@@ -319,8 +340,11 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     let scatter_color = color_param("display.set", p, "scatterColor")?;
+    crate::camera_cmds::check_selection(s, "display.set", p)?;
+    check_fov(s, "display.set", p)?;
     let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
     let settings = &mut s.doc.project.display;
+    let fov_before = settings.fov;
     let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
     let (ao_intensity_before, scatter_color_before, scatter_radius_before) = (settings.ao_intensity, settings.scatter_color, settings.scatter_radius);
     let (parallax_before, displacement_before) = (settings.parallax, settings.displacement);
@@ -389,7 +413,8 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // The settings the Shader Settings panel edits are saved with the project; the viewport's own settings are not
-    let saved_settings_changed = settings.ior_specular != ior_specular_before
+    let saved_settings_changed = settings.fov != fov_before
+        || settings.ior_specular != ior_specular_before
         || settings.ior != ior_before
         || settings.spec_gloss != spec_gloss_before
         || settings.ao_intensity != ao_intensity_before

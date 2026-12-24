@@ -2,7 +2,7 @@
 
 use craft::behavior::{Arrangement, CanvasView, IconId};
 use craft::theme::variant::Tone;
-use craft::ui::buttons::{ToggleButton, ToggleButtonOutput};
+use craft::ui::buttons::{Button, ButtonOutput, ToggleButton, ToggleButtonOutput};
 use craft::ui::canvas_controls::NavDrag;
 use craft::ui::contract::{Bind, EditResponse, Entry};
 use craft::ui::display::Text;
@@ -242,6 +242,7 @@ pub(crate) enum CameraPick {
 pub(crate) struct FurnitureOutputs {
     /// The camera select's edit.
     pub(crate) camera: Option<EditResponse<CameraPick>>,
+    pub(crate) restore: Option<ButtonOutput>,
     /// The tile-info toggle's output.
     // PLAN: vp.A6 types this `Option<bool>`, but `Placed::with_output` stores the component's output, a `ToggleButtonOutput`.
     pub(crate) tile_info: Option<ToggleButtonOutput>,
@@ -284,13 +285,20 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, view: NavView, canvas
     arrange_members(app, ui, view, canvas.as_deref(), &mut outs);
 
     // Each filled slot is applied once the members' shared borrow of the app has ended
-    let FurnitureOutputs { camera, tile_info, view_mode, nav, render, bake_bar, bake_card, failed_maps } = outs;
+    let FurnitureOutputs { camera, restore, tile_info, view_mode, nav, render, bake_bar, bake_card, failed_maps } = outs;
     if let Some(pick) = camera.and_then(|out| out.events.committed().copied()) {
         match pick {
             CameraPick::Default => app.run("camera.select", json!({})),
             CameraPick::Camera(index) => app.run("camera.select", json!({"index": index})),
             CameraPick::SaveNew => app.run("camera.add", json!({})),
         };
+    }
+    if let Some(button) = restore {
+        // The view can change by orbiting or through a keyboard shortcut
+        ui.ctx().accesskit_node_builder(button.response.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        if button.clicked() {
+            app.run("camera.restore", json!({}));
+        }
     }
     if let Some(on) = tile_info.and_then(|out| out.events.committed().copied()) {
         app.ui.uv_tile_info = on;
@@ -369,10 +377,14 @@ fn arrange_members(app: &TextureCraftApp, ui: &mut Ui, view: NavView, canvas: Op
     let entries = camera_entries(app);
     let gizmo = axis_gizmo(app, canvas);
     let set_label = canvas.copied().and_then(|view| crate::uv_tile_grid::hover_label(&app.session, app.ui.uv_tile_info, &view, ui.ctx().pointer_hover_pos()));
-    let FurnitureOutputs { camera, tile_info, view_mode, nav, render, bake_bar, bake_card, failed_maps } = outs;
+    let FurnitureOutputs { camera, restore, tile_info, view_mode, nav, render, bake_bar, bake_card, failed_maps } = outs;
 
     let mut members = Members { placed: Vec::new(), slots: Vec::new() };
     members.add(camera_select(app, &entries, camera), Slot::new(Top, Centre, 0));
+    if scene && app.camera_glide.is_none() && camera_cmds::changed(&app.session) {
+        let button = Button::new(tr("View changed · Restore camera"));
+        members.add(Some(Placed::with_output("restore camera", button, restore)), Slot::new(Top, Centre, 1));
+    }
     if !scene {
         members.add(tile_info_toggle(app, tile_info), Slot::new(Top, Centre, 0));
     }
@@ -417,7 +429,7 @@ fn camera_entries(app: &TextureCraftApp) -> Vec<Entry<CameraPick>> {
     let mut entries = vec![Entry::new(CameraPick::Default, tr(DEFAULT_CAMERA).to_owned())];
     entries.extend(app.session.doc.project.cameras.iter().enumerate().map(|(index, camera)| Entry::new(CameraPick::Camera(index), camera.name.clone())));
     entries.push(Entry::separator());
-    entries.push(Entry::new(CameraPick::SaveNew, tr("Save view as camera").to_owned()).stepped(false));
+    entries.push(Entry::new(CameraPick::SaveNew, tr("Save view as camera").to_owned()).enabled(app.camera_glide.is_none()).stepped(false));
     entries
 }
 
@@ -426,7 +438,7 @@ fn camera_select<'c>(app: &'c TextureCraftApp, entries: &'c [Entry<CameraPick>],
     if !app.session.project_open {
         return None;
     }
-    let current = camera_cmds::current(&app.session).map_or(CameraPick::Default, CameraPick::Camera);
+    let current = camera_cmds::selected(&app.session).map_or(CameraPick::Default, CameraPick::Camera);
     let select = Select::new(tr("View camera").to_owned(), Bind::given(current), entries).look(SelectLook::Quiet);
     Some(Placed::with_output("camera", select, out))
 }

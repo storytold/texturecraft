@@ -119,11 +119,7 @@ fn read_inner(bytes: &[u8], files: &mut Files) -> Result<RawMesh> {
         if let Some(index) = node.camera
             && let (Some(camera), Some(slot)) = (scene.cameras.get(index), cameras.get_mut(index))
         {
-            let (fov, ortho) = match camera.projection {
-                craft_mesh::Projection::Perspective { yfov, .. } => (yfov.to_degrees() as f32, None),
-                craft_mesh::Projection::Orthographic { ymag, .. } => (40.0, Some(ymag as f32)),
-            };
-            *slot = Some(RawCamera::placed(camera.name.clone(), world, Vec3::NEG_Z, fov, ortho));
+            *slot = Some(RawCamera::from_projection(camera.name.clone(), world, &camera.projection));
         }
     }
     for placement in placements {
@@ -179,10 +175,78 @@ fn read_inner(bytes: &[u8], files: &mut Files) -> Result<RawMesh> {
         sink.warn(warning);
     }
     let mut raw = sink.finish();
+    if !cameras.is_empty() {
+        apply_film_gates(&doc, &mut cameras);
+    }
     raw.cameras = cameras.into_iter().flatten().collect();
     raw.base_colors = colors.into_iter().map(|c| RawBaseColor { material: c.name, factor: Vec4::from_array(c.factor), image: c.image }).collect();
 
     Ok(raw)
+}
+
+/// The shared scene carries the projection but only the decoded document has the film gate
+/// Keep the reader's model order and resolve lens attributes by object ID, even for equal camera names
+fn apply_film_gates(doc: &craft_mesh::fbx::Document, cameras: &mut [Option<RawCamera>]) {
+    use craft_mesh::fbx::{Prop, Record};
+    use std::collections::HashMap;
+
+    #[derive(PartialEq, Eq, Hash)]
+    enum ObjectId<'a> {
+        Number(i64),
+        Name(&'a str),
+    }
+
+    fn id(prop: &Prop) -> Option<ObjectId<'_>> {
+        match prop {
+            Prop::Int(value) => Some(ObjectId::Number(*value)),
+            Prop::Str(name) => Some(ObjectId::Name(name)),
+            _ => None,
+        }
+    }
+
+    /// The film gate's width and height in inches, where the record gives them
+    fn gate(record: &Record) -> [Option<f64>; 2] {
+        ["FilmWidth", "FilmHeight"].map(|key| {
+            let properties = record.children_named("Properties70").flat_map(|group| group.children_named("P"));
+            let legacy = record.children_named("Properties60").flat_map(|group| group.children_named("Property"));
+            let film = properties.chain(legacy).find(|row| row.props.first().and_then(Prop::as_str) == Some(key))?;
+            film.props.iter().find_map(Prop::as_f64)
+        })
+    }
+
+    let Some(objects) = doc.top("Objects") else { return };
+    let attributes: HashMap<_, _> = objects.children_named("NodeAttribute").filter_map(|attr| Some((id(attr.props.first()?)?, gate(attr)))).collect();
+    let mut lenses = HashMap::new();
+    for link in doc.top("Connections").into_iter().flat_map(|group| &group.children) {
+        if matches!(link.name.as_str(), "C" | "Connect")
+            && let [Prop::Str(kind), child, parent, ..] = link.props.as_slice()
+            && kind == "OO"
+            && let Some(lens) = id(child).and_then(|key| attributes.get(&key))
+            && let Some(model) = id(parent)
+        {
+            lenses.insert(model, *lens);
+        }
+    }
+
+    let models = objects.children_named("Model").filter_map(|model| {
+        let key = id(model.props.first()?)?;
+        let class = if matches!(key, ObjectId::Number(_)) { 2 } else { 1 };
+        let full = model.props.iter().find_map(Prop::as_str)?;
+        let name = full.split_once("::").map_or(full, |(_, name)| name);
+        (model.props.get(class)?.as_str()? == "Camera" && !name.starts_with("Producer ")).then_some((key, model))
+    });
+
+    // A linked lens replaces the model's lens for the reader's field of view, even when it omits the gate
+    for ((key, model), camera) in models.zip(cameras) {
+        let Some(camera) = camera else { continue };
+        let [width, height] = lenses.get(&key).copied().unwrap_or_else(|| gate(model));
+        if let Some(inches) = height {
+            camera.set_film_height_mm(inches * 25.4);
+        }
+
+        // Only the gate fixes a frame: the reader's orthographic magnification is square whatever the camera's shape
+        camera.frame_aspect = width.zip(height).map(|(width, height)| (width / height) as f32);
+    }
 }
 
 #[cfg(test)]

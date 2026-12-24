@@ -883,6 +883,24 @@ impl TextureCraftApp {
         app
     }
 
+    /// The desktop publishes the selection before its animated view reaches that camera.
+    /// A snapshot during the glide would mix the live pose with the destination's sensor.
+    fn execute_command(&mut self, id: &str, params: &Value) -> texturecraft_engine::Result<Value> {
+        if matches!(id, "camera.add" | "camera.update") && self.camera_glide.is_some() {
+            return Err(texturecraft_engine::EngineError::Other(i18n::tr("Wait for the camera to stop moving before saving this view").into()));
+        }
+
+        // Removing the destination before the first step can leave the live pose unchanged.
+        // Removing another camera can shift the index without losing the destination.
+        let moving_to_preset =
+            self.camera_glide.as_ref().is_some_and(|glide| glide.preset) && texturecraft_engine::camera_cmds::selected(&self.session).is_some();
+        let value = texturecraft_engine::execute(&mut self.session, id, params)?;
+        if moving_to_preset && texturecraft_engine::camera_cmds::selected(&self.session).is_none() {
+            self.camera_glide = None;
+        }
+        Ok(value)
+    }
+
     /// Discard work and previews owned by the previous project, even if the camera poses match.
     fn project_replaced(&mut self) {
         // A glide still running would carry the old project's camera into the new one
@@ -929,9 +947,8 @@ impl TextureCraftApp {
         }
 
         // Going to a saved camera or a fixed view glides there; the control channel and CLI jump straight away
-        let glides = ["camera.select", "camera.bookmark", "camera.view", "camera.next", "camera.previous", "camera.snapRotate"]
-            .iter()
-            .any(|prefix| id.starts_with(prefix));
+        let selects_camera = matches!(id, "camera.select" | "camera.next" | "camera.previous") || id.starts_with("camera.bookmark");
+        let glides = selects_camera || id.starts_with("camera.view") || id.starts_with("camera.snapRotate");
         let before = self.session.camera;
         let glide_from = glides.then_some(before);
         let relative_camera_command = matches!(id, "camera.next" | "camera.previous") || id.starts_with("camera.snapRotate");
@@ -940,7 +957,7 @@ impl TextureCraftApp {
             self.session.camera = destination;
         }
 
-        match texturecraft_engine::execute(&mut self.session, id, &params) {
+        match self.execute_command(id, &params) {
             Ok(value) => {
                 if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
                     self.thumbs.refresh_saved_files();
@@ -964,13 +981,14 @@ impl TextureCraftApp {
 
                 match glide_from {
                     Some(from) if from != self.session.camera => {
-                        self.camera_glide = Some(CameraGlide { from, to: self.session.camera, start: self.last_time });
+                        let preset = selects_camera && texturecraft_engine::camera_cmds::selected(&self.session).is_some();
+                        self.camera_glide = Some(CameraGlide { from, to: self.session.camera, start: self.last_time, preset, keep_projection: false });
                         self.session.camera = from;
                     }
 
                     // Already at the destination: drop a glide an earlier command in the same frame started
                     Some(_) => self.camera_glide = None,
-                    None => self.settle_camera_glide(id, before),
+                    None => self.settle_camera_glide(id, &params, before),
                 }
 
                 #[cfg(not(target_arch = "wasm32"))]
@@ -993,22 +1011,43 @@ impl TextureCraftApp {
     }
 
     /// After command `id` ran without starting a glide (the camera was `before`): a projection switch
-    /// or a field of view edit (Display Settings) carries over into a running glide, which would
-    /// otherwise put back the projection or field of view it recorded; any other command that moved
-    /// the camera, or named where it should be, ends the glide, which would put the camera back or
-    /// carry it on to the glide's old destination.
-    pub(crate) fn settle_camera_glide(&mut self, id: &str, before: texturecraft_engine::geom::OrbitCamera) {
-        let camera = self.session.camera;
-        let fov_only = camera.fov != before.fov && texturecraft_engine::geom::OrbitCamera { fov: camera.fov, ..before } == camera;
-        if matches!(id, "camera.perspective" | "camera.orthographic") {
+    /// carries over into a running glide, which would otherwise put back the projection it recorded;
+    /// any other command that moved the camera, or named where it should be, ends the glide, which
+    /// would put the camera back or carry it on to the glide's old destination.
+    pub(crate) fn settle_camera_glide(&mut self, id: &str, params: &Value, before: texturecraft_engine::geom::OrbitCamera) {
+        // History can adopt the destination frame before the first animation step
+        if matches!(id, "edit.undo" | "edit.redo")
+            && let Some(glide) = &mut self.camera_glide
+            && self.session.camera == (texturecraft_engine::geom::OrbitCamera { frame_aspect: glide.to.frame_aspect, ..before })
+        {
+            glide.follow_history(&self.session, self.last_time);
+            return;
+        }
+
+        // Removing the selected preset only drops its frame: a glide that does not go to it carries on
+        if id == "camera.remove"
+            && self.session.camera.frame_aspect != before.frame_aspect
+            && let Some(glide) = &mut self.camera_glide
+        {
+            glide.to.frame_aspect = self.session.camera.frame_aspect;
+            return;
+        }
+
+        let lens_request = match id {
+            "camera.options" => params.get("fov").is_some() || params.get("focalLength").is_some(),
+            "display.set" => params.get("fov").and_then(Value::as_f64).is_some_and(|fov| (fov as f32).is_finite()),
+            _ => false,
+        };
+        if lens_request {
             if let Some(glide) = &mut self.camera_glide {
-                glide.from.ortho = camera.ortho;
-                glide.to.ortho = camera.ortho;
+                glide.from.fov = self.session.camera.fov;
+                glide.to.fov = self.session.camera.fov;
             }
-        } else if fov_only && !sets_camera(id) {
+        } else if matches!(id, "camera.perspective" | "camera.orthographic") {
             if let Some(glide) = &mut self.camera_glide {
-                glide.from.fov = camera.fov;
-                glide.to.fov = camera.fov;
+                glide.from.ortho = self.session.camera.ortho;
+                glide.to.ortho = self.session.camera.ortho;
+                glide.keep_projection = true;
             }
         } else if self.session.camera != before || sets_camera(id) {
             self.camera_glide = None;
@@ -1641,7 +1680,7 @@ impl TextureCraftApp {
 /// Whether command `id` puts the camera at a place it names (a view, a saved camera, explicit values or
 /// framing), so a glide toward an earlier destination must not go on even when the camera is already there
 fn sets_camera(id: &str) -> bool {
-    matches!(id, "camera.set" | "camera.orbit" | "camera.select" | "camera.next" | "camera.previous")
+    matches!(id, "camera.set" | "camera.orbit" | "camera.restore" | "camera.select" | "camera.next" | "camera.previous")
         || ["camera.view.", "camera.bookmark", "camera.snapRotate", "camera.rotation", "viewport.frame"].iter().any(|prefix| id.starts_with(prefix))
 }
 
@@ -1650,6 +1689,33 @@ struct CameraGlide {
     from: texturecraft_engine::geom::OrbitCamera,
     to: texturecraft_engine::geom::OrbitCamera,
     start: f64,
+    preset: bool,
+    keep_projection: bool,
+}
+
+impl CameraGlide {
+    fn follow_history(&mut self, session: &Session, now: f64) {
+        // A fixed view can also have a selected preset
+        if !self.preset {
+            return;
+        }
+
+        let Some(index) = texturecraft_engine::camera_cmds::selected(session) else { return };
+        let mut destination = self.to;
+        texturecraft_engine::camera_cmds::apply(&mut destination, &session.doc.project.cameras[index]);
+
+        // History preserves the working lens and any projection switch during the glide
+        destination.fov = self.to.fov;
+        if self.keep_projection {
+            destination.ortho = self.to.ortho;
+        }
+
+        if destination != self.to {
+            self.from = session.camera;
+            self.to = destination;
+            self.start = now;
+        }
+    }
 }
 
 const GLIDE_SECONDS: f64 = 0.35;
