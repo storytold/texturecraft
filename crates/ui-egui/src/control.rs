@@ -301,6 +301,17 @@ const WRITES_OWN_FILE: [&str; 2] = ["file.save", "ui.saveReduced"];
 const WRITES_LIBRARY: [&str; 6] =
     ["brush.preset.store", "brush.preset.rename", "brush.preset.delete", "export.preset.save", "export.preset.remove", "project.template.save"];
 
+/// Menu items that create a folder in the person's data before they ask for a file.
+#[cfg(not(target_arch = "wasm32"))]
+const PREPARES_FOLDERS: [&str; 6] =
+    ["project.sample", "ui.saveAsTemplate", "ui.layout.save", "ui.layout.save.painting", "ui.layout.save.rendering", "ui.layout.save.baking"];
+
+/// Why an agent may not run such a menu item.
+#[cfg(not(target_arch = "wasm32"))]
+fn folder_refusal(id: &str) -> Value {
+    err(format!("`{id}` creates a folder outside the agent folders before it asks for a file: ask the person to do it"))
+}
+
 /// Why an agent may not change the person's libraries.
 #[cfg(not(target_arch = "wasm32"))]
 fn library_refusal(id: &str) -> Value {
@@ -326,6 +337,12 @@ pub fn handle_agent(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str
 #[cfg(not(target_arch = "wasm32"))]
 fn handle_agent_request(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, params: &Value, scope: &crate::agents::AgentScope) -> Value {
     let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+    // A menu item runs the same engine command as `command.run`, so it is refused the same way
+    let refused = (method == "ui.menu.invoke").then(|| texturecraft_automation::workspace::authorize_command(id, &Value::Null)).and_then(Result::err);
+    if let Some(e) = refused {
+        return err(e);
+    }
+
     match method {
         texturecraft_automation::agents::FOLDERS_METHOD => ok(texturecraft_automation::agents::folders_answer(&scope.workspace)),
         m if AGENT_FILE_METHODS.contains(&m) => agent_files(app, m, params, scope).map_or_else(err, ok),
@@ -348,8 +365,14 @@ fn handle_agent_request(app: &mut TextureCraftApp, ctx: &egui::Context, method: 
         "ui.menu.invoke" if WRITES_LIBRARY.contains(&id) => library_refusal(id),
         "ui.menu.invoke" if REPLACES_PROJECT.contains(&id) => match replace_refusal(app) {
             Some(refusal) => err(refusal),
+            None if PREPARES_FOLDERS.contains(&id) => folder_refusal(id),
             None => handle(app, ctx, method, params),
         },
+        "ui.menu.invoke" if PREPARES_FOLDERS.contains(&id) => folder_refusal(id),
+        // The menu reads the mesh file the project remembers, wherever it is; `command.run` uses the project's own copy
+        "ui.menu.invoke" if id == "file.reimportMesh" => {
+            err("`file.reimportMesh` from the menu reads the mesh file the project names, which may be outside the agent folders: use mesh_reimport")
+        }
         "ui.menu.invoke" if WRITES_OWN_FILE.contains(&id) => {
             err(format!("`{id}` writes the project's own file, which may be outside the agent folders: use project_save (agent_folders names the folders)"))
         }
