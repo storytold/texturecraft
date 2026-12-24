@@ -164,7 +164,10 @@ fn linker_cache() -> Option<String> {
 }
 
 /// Does an `ldconfig -p` listing have `soname` for this build's architecture? Lines look like
-/// `\tlibXi.so.6 (libc6,x86-64) => /lib/x86_64-linux-gnu/libXi.so.6`.
+/// `\tlibXi.so.6 (libc6,x86-64) => /lib/x86_64-linux-gnu/libXi.so.6`. Fedora and Nobara list
+/// native libraries with only `(libc6)`, without an arch tag, and some use a lowercase arch tag.
+/// A `(libc6)`-only line counts only for a native path: Debian and Ubuntu list the foreign-arch
+/// build that way too, under its own triplet directory.
 fn ldconfig_has(cache: &str, soname: &str) -> bool {
     let architecture = if cfg!(target_arch = "x86_64") {
         Some("x86-64")
@@ -174,13 +177,40 @@ fn ldconfig_has(cache: &str, soname: &str) -> bool {
         None
     };
 
+    let architecture_underscore = architecture.map(|tag| tag.replace('-', "_"));
+    let native_triplet = match architecture {
+        Some("x86-64") => "x86_64-linux-gnu",
+        Some("AArch64") => "aarch64-linux-gnu",
+        _ => "",
+    };
+    let foreign_triplets: &[&str] = if cfg!(target_arch = "x86_64") {
+        &["i386-linux-gnu", "aarch64-linux-gnu", "arm-linux-gnueabihf", "arm-linux-gnueabi"]
+    } else if cfg!(target_arch = "aarch64") {
+        &["i386-linux-gnu", "x86_64-linux-gnu", "arm-linux-gnueabihf", "arm-linux-gnueabi"]
+    } else {
+        &[]
+    };
+
     cache.lines().any(|line| {
-        let Some((name, rest)) = line.trim_start().split_once(' ') else {
+        let trimmed = line.trim_start();
+        let Some(name_end) = trimmed.find(char::is_whitespace) else {
             return false;
         };
+        let (name, rest) = (&trimmed[..name_end], &trimmed[name_end..]);
 
         let flags = rest.split_once('(').and_then(|(_, after)| after.split_once(')')).map_or("", |(flags, _)| flags);
-        name == soname && architecture.is_none_or(|tag| flags.split(',').any(|flag| flag.trim() == tag))
+        let flags: Vec<&str> = flags.split(',').map(str::trim).filter(|flag| !flag.is_empty()).collect();
+        let path = rest.split_once("=>").map_or("", |(_, path)| path.trim());
+        let native_path = !native_triplet.is_empty()
+            && (path.contains("lib64/") || path.contains(native_triplet))
+            && !foreign_triplets.iter().any(|triplet| path.contains(triplet));
+        name == soname
+            && architecture.is_none_or(|tag| {
+                (flags.len() == 1 && flags.first().is_some_and(|flag| flag.eq_ignore_ascii_case("libc6")) && native_path)
+                    || flags.iter().any(|flag| {
+                        flag.eq_ignore_ascii_case(tag) || architecture_underscore.as_deref().is_some_and(|underscore| flag.eq_ignore_ascii_case(underscore))
+                    })
+            })
     })
 }
 
@@ -261,5 +291,76 @@ mod tests {
         }
 
         Ok(())
+    }
+
+    #[test]
+    fn ldconfig_has_accepts_fedora_libc_only_lines() {
+        // Fedora and Nobara list native libraries with only `(libc6)`, without an arch tag
+        let cache = "\tlibX11.so.6 (libc6) => /lib64/libX11.so.6\n\tlibXi.so.6 (libc6) => /lib64/libXi.so.6\n";
+
+        assert!(ldconfig_has(cache, "libX11.so.6"), "a libX11 the cache lists with only libc6 is installed");
+        assert!(ldconfig_has(cache, "libXi.so.6"), "a libXi the cache lists with only libc6 is installed");
+        assert!(!ldconfig_has(cache, "libxcb.so.1"), "a library the cache does not list is missing");
+        assert!(ldconfig_has("libX11.so.6\t(libc6) => /lib64/libX11.so.6\n", "libX11.so.6"), "a tab separates the name from its flags");
+
+        #[cfg(target_arch = "x86_64")]
+        {
+            assert!(
+                !ldconfig_has("\tlibX11.so.6 (libc6) => /lib/i386-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "a libc6-only i386 line is not the native library on x86_64"
+            );
+            assert!(
+                !ldconfig_has("\tlibX11.so.6 (libc6) => /lib/arm-linux-gnueabihf/libX11.so.6\n", "libX11.so.6"),
+                "a libc6-only armhf line is not the native library on x86_64"
+            );
+            assert!(
+                ldconfig_has("\tlibX11.so.6 (libc6) => /lib/x86_64-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "a libc6-only line under the native triplet is installed on x86_64"
+            );
+            assert!(
+                ldconfig_has("\tlibX11.so.6 (libc6,x86_64) => /lib/x86_64-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "an x86_64 underscore tag is this build's architecture"
+            );
+            assert!(
+                ldconfig_has("\tlibX11.so.6 (libc6,X86-64) => /lib/x86_64-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "an uppercase X86-64 tag is this build's architecture"
+            );
+            assert!(
+                !ldconfig_has("\tlibX11.so.6 (libc6,aarch64) => /lib/aarch64-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "an aarch64 tag is not this build's architecture on x86_64"
+            );
+            assert!(
+                !ldconfig_has("\tlibX11.so.6 (libc6,i386) => /lib/i386-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "an i386 tag is not this build's architecture on x86_64"
+            );
+            assert!(
+                ldconfig_has("libX11.so.6\t(libc6,x86-64) => /lib/x86_64-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "a tab separates the name from its flags on x86_64"
+            );
+        }
+
+        #[cfg(target_arch = "aarch64")]
+        {
+            assert!(
+                ldconfig_has("\tlibX11.so.6 (libc6,aarch64) => /lib64/libX11.so.6\n", "libX11.so.6"),
+                "a lowercase aarch64 tag is this build's architecture"
+            );
+            assert!(
+                !ldconfig_has("\tlibX11.so.6 (libc6) => /lib/arm-linux-gnueabihf/libX11.so.6\n", "libX11.so.6"),
+                "a libc6-only armhf line is not the native library on aarch64"
+            );
+            assert!(
+                !ldconfig_has("\tlibX11.so.6 (libc6) => /lib/i386-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "a libc6-only i386 line is not the native library on aarch64"
+            );
+            assert!(
+                ldconfig_has("\tlibX11.so.6 (libc6) => /lib/aarch64-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "a libc6-only line under the native triplet is installed on aarch64"
+            );
+            assert!(
+                !ldconfig_has("\tlibX11.so.6 (libc6,x86_64) => /lib/x86_64-linux-gnu/libX11.so.6\n", "libX11.so.6"),
+                "an x86_64 tag is not this build's architecture on aarch64"
+            );
+        }
     }
 }
