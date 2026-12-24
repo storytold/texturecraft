@@ -29,6 +29,15 @@ pub fn specs() -> Vec<CommandSpec> {
             paste_instance
         ),
         cmd!(
+            "layer.invertGeometryMask",
+            "Invert geometry mask",
+            [],
+            None,
+            "{layer?} - exchange the shown and hidden mesh parts of this layer in its own texture set",
+            has_layer,
+            invert_geometry_mask
+        ),
+        cmd!(
             "layer.set",
             "Set layer properties",
             [],
@@ -169,6 +178,26 @@ pub(crate) fn toggle_part_at(s: &mut Session, screen: texturecraft_geom::glam::V
         Ok(())
     })?;
     Ok(json!({ "layer": layer.0, "part": part, "shown": on, "geometryMask": mask }))
+}
+
+fn invert_geometry_mask(s: &mut Session, p: &Value) -> Result<Value> {
+    const COMMAND: &str = "layer.invertGeometryMask";
+    let layer = layer_param(s, COMMAND, p)?;
+    let (ts, _, _) = s.doc.project.locate(layer).ok_or_else(|| bad(COMMAND, "layer not in a stack"))?;
+    let parts = crate::set_cmds::parts(s, ts);
+    if parts.is_empty() {
+        return Err(bad(COMMAND, "the texture set has no mesh parts"));
+    }
+
+    // An instance owns its geometry mask even when its content comes from another set
+    let shown = s.doc.project.layer(layer)?.geometry_mask.as_ref();
+    let hidden: Vec<_> = parts.iter().filter(|part| shown.is_some_and(|names| !names.contains(part))).cloned().collect();
+    let mask = (hidden.len() != parts.len()).then_some(hidden);
+    s.edit("Invert geometry mask", |s| {
+        s.doc.project.layer_mut(layer)?.geometry_mask = mask.clone();
+        Ok(())
+    })?;
+    Ok(json!({ "layer": layer.0, "geometryMask": mask }))
 }
 
 fn set(s: &mut Session, p: &Value) -> Result<Value> {

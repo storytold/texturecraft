@@ -54,6 +54,23 @@ fn coming_back_to_a_layer_lands_where_its_properties_were_scrolled() {
 
 /// Polygon fill cannot fill a fill layer, so the layer's own sheet shows, and it keeps its own place as with any tool
 #[test]
+fn geometry_mask_properties_keep_the_fill_scroll_position() {
+    let mut h = harness();
+    click_widget(&mut h, Role::Tab, "Material");
+    h.run_steps(REDRAW_FRAMES);
+    assert!(tab_lit(&h, "Material"));
+
+    let previous = h.state().session.tool.tool;
+    execute(&mut h.state_mut().session, "tool.geometryMask", &json!({})).unwrap();
+    h.run_steps(REDRAW_FRAMES);
+    h.get_by_role_and_label(Role::Button, "Invert geometry mask");
+    assert!(h.query_by_role_and_label(Role::Tab, "Material").is_none());
+    h.state_mut().session.tool.tool = previous;
+    h.run_steps(REDRAW_FRAMES);
+    assert!(tab_lit(&h, "Material"), "returning from Geometry mask restores the fill position");
+}
+
+#[test]
 fn a_greyed_polygon_fill_tool_keeps_each_layers_own_place() {
     let mut harness = harness();
     harness.state_mut().session.tool.tool = Tool::PolygonFill;

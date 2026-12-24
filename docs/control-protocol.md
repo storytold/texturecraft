@@ -64,6 +64,12 @@ folder whose layers' blend modes go past a channel's range (an image would clip 
 source), in every texture set, as `layer.flatten` does, in one undo step, and replies `{layers}`;
 the source layer stays as it is.
 
+`layer.set {layer?, geometryMask}` takes part names from `textureSet.parts`. Use an empty
+list to hide the layer on every part or `null` to show it everywhere.
+`layer.invertGeometryMask {layer?}` swaps the shown and hidden parts in one undo step
+and returns `{layer, geometryMask}`. For an instance this edits its own mask and leaves
+the source layer alone.
+
 `mask.export {layer?, path}` writes the layer's evaluated mask as a 16-bit grayscale PNG at the
 texture set's resolution: black where the mesh does not cover the texture, with the orientation
 of the exported textures (top row first). A UV-tiled set writes one file per tile, each at its
