@@ -849,3 +849,22 @@ fn baking_keeps_the_view_layout_and_its_shortcuts_and_rendering_greys_the_layout
     harness.run_steps(TOOLTIP_FRAMES);
     assert!(harness.query_by_label_contains(reason).is_some(), "hovering the greyed layout says why");
 }
+
+#[test]
+fn in_a_1280_by_720_window_the_baking_visualization_card_stops_above_the_bake_bar() {
+    let session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 720.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|context| TextureCraftApp::new(context, session));
+    harness.state_mut().ui.mode = Mode::Baking;
+    harness.run_steps(8);
+    let card = harness
+        .query_all(by().label("Baking Visualization"))
+        .map(|node| node.rect())
+        .max_by(|a, b| a.area().total_cmp(&b.area()))
+        .expect("the Baking Visualization card shows");
+    let bar = harness.query_all_by_role_and_label(Role::Button, "Return to Painting Mode").map(|node| node.rect()).find(|rect| rect.area() > 0.0);
+    let bar = bar.unwrap_or_else(|| panic!("the Bake bar shows under the 3D view; the card is {card:?}"));
+    assert!(card.bottom() <= bar.top(), "the card {card:?} stops above the Bake bar {bar:?}, leaving the model in view");
+}
