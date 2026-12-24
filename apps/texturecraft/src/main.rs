@@ -11,6 +11,7 @@ mod build_flavor;
 mod gpu;
 mod gpu_restart;
 mod launch_profile;
+mod logging;
 mod nightly_session;
 mod process_identity;
 mod profile_root;
@@ -519,6 +520,8 @@ fn main() {
         std::process::exit(i32::from(result.is_err()));
     }
 
+    let logger = logging::install();
+
     let Some(arguments) = prepare_launch() else {
         return;
     };
@@ -538,6 +541,8 @@ fn main() {
         eprintln!("texturecraft: TextureCraft Nightly cannot start a control server (--control); use the stable app or texturecraft-cli");
         std::process::exit(2);
     }
+
+    logging::attach(logger, storage_dir().as_deref());
 
     // Errors before the window opens speak the system's language; the app then applies the saved one
     texturecraft_ui_egui::i18n::set_language(texturecraft_ui_egui::i18n::os_language());
