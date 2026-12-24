@@ -377,6 +377,7 @@ pub(crate) fn image_source(session: &Session, command: &str, name: &str) -> Resu
 
 fn add_fill(session: &mut Session, params: &Value) -> Result<Value> {
     const CMD: &str = "effect.add.fill";
+    crate::commands::refuse_non_object(CMD, params)?;
     let sampling = crate::layer_cmds::sampling_from(params, CMD, Sampling::default())?;
     let blend = blend_param(CMD, params, "blend")?.unwrap_or(BlendMode::Normal);
     let layer = layer_param(session, CMD, params)?;

@@ -1701,6 +1701,56 @@ fn unparseable_color_param_returns_error() {
 }
 
 #[test]
+fn fill_params_of_the_wrong_kind_or_name_are_refused_not_ignored() {
+    let mut s = session();
+    let before = execute(&mut s, "project.inspect", &Value::Null).unwrap().to_string();
+    let revision = s.revision;
+
+    for params in [
+        json!({"roughness": "0.9"}),
+        json!({"roughness": true}),
+        json!({"roughness": []}),
+        json!({"roughness": {}}),
+        json!({"metallic": "1"}),
+        json!({"metallic": false}),
+        json!({"metallic": [1]}),
+        json!({"height": "0.5"}),
+        json!({"opacity": [0.5]}),
+        json!({"opacity": 1e39}),
+        json!({"color": [0.2, 0.4, 0.6, 0.8]}),
+        json!({"name": true}),
+        json!({"name": 0}),
+        json!({"name": ["Fill"]}),
+        json!({"name": {}}),
+        json!({"rougness": 0.9}),
+        json!({"metalic": 1.0}),
+        json!({"colour": "#ff0000"}),
+    ] {
+        let err = execute(&mut s, "layer.add.fill", &params).expect_err(&params.to_string()).to_string();
+        let key = params.as_object().unwrap().keys().next().unwrap();
+        assert!(err.contains(&format!("`{key}`")), "{params}: the message names the key: {err}");
+    }
+    let err = execute(&mut s, "layer.add.fill", &json!({"opacity": 1e39})).unwrap_err().to_string();
+    assert!(err.contains("is too large"), "a number past f32 is too large, not other than a number: {err}");
+    assert!(execute(&mut s, "effect.add.fill", &json!({"target": "content", "roughness": "0.9"})).is_err(), "effect fills read the same params");
+    for params in [json!([]), json!([{"roughness": 0.9}]), json!("roughness"), json!(5), json!(true)] {
+        for command in ["layer.add.fill", "effect.add.fill"] {
+            let err = execute(&mut s, command, &params).expect_err(&format!("{command} {params}")).to_string();
+            assert!(err.contains("must be an object"), "{command} {params}: {err}");
+        }
+    }
+    assert_eq!(execute(&mut s, "project.inspect", &Value::Null).unwrap().to_string(), before, "refused params add nothing");
+    assert_eq!(s.revision, revision);
+
+    execute(
+        &mut s,
+        "layer.add.fill",
+        &json!({"name": "Fill", "color": [0.2, 0.4, 0.6], "roughness": 0.9, "metallic": 1, "height": null, "opacity": 0.5, "merge": false}),
+    )
+    .unwrap();
+}
+
+#[test]
 fn resetting_a_stencil_puts_back_its_placement_only() {
     let mut stencil = texturecraft_engine::StencilState::new("logo.png");
     stencil.center = [0.4, -0.2];

@@ -9,7 +9,8 @@ use texturecraft_core::{
 use texturecraft_paint::alphas::{self, LibraryAlpha};
 
 use crate::commands::{
-    CommandSpec, always, bad, blend_param, boolp, channel_param, color_param, content_param, f32p, has_layer, layer_param, normal_format_param, strp, u64p,
+    CommandSpec, always, bad, blend_param, boolp, channel_param, color_param, content_param, f32_param, f32p, has_layer, layer_param, normal_format_param,
+    refuse_non_object, refuse_unknown_keys, str_param, strp, u64p,
 };
 use crate::layer_selection::{batch_param, ids_json};
 use crate::{EngineError, Result, Session, cmd, session::StackTarget};
@@ -35,6 +36,9 @@ const MAX_CORNER_REACH: f32 = 100.0;
 /// The largest Projection Depth, in lengths of the frame's longer side
 pub(crate) const MAX_PROJECTION_DEPTH: f32 = 100.0;
 
+/// The params of `layer.add.fill`
+const ADD_FILL_KEYS: [&str; 6] = ["name", "color", "roughness", "metallic", "height", "opacity"];
+
 /// The `layer.fill.set` keys a one-source grayscale fill (a mask fill or a filter's image input) has no use for
 const GRAY_REFUSED_KEYS: [&str; 4] = ["channel", "enabled", "solo", "normalFormat"];
 
@@ -46,7 +50,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add fill layer",
             ["Layers"],
             None,
-            "{name?, color?: [r,g,b] linear or \"#rrggbb\" sRGB, roughness?, metallic?}",
+            "{name?, color?: [r,g,b] linear or \"#rrggbb\" sRGB, roughness?, metallic?, height?, opacity?}",
             always,
             add_fill
         ),
@@ -190,7 +194,7 @@ pub(crate) fn fill_from(cmd: &str, p: &Value) -> Result<Fill> {
         fill.sources.insert(Channel::BaseColor, Source::Uniform(c));
     }
     for (key, ch) in [("roughness", Channel::Roughness), ("metallic", Channel::Metallic), ("height", Channel::Height), ("opacity", Channel::Opacity)] {
-        if let Some(v) = f32p(p, key) {
+        if let Some(v) = f32_param(cmd, p, key)? {
             fill.sources.insert(ch, Source::Uniform([v; 3]));
         }
     }
@@ -198,8 +202,10 @@ pub(crate) fn fill_from(cmd: &str, p: &Value) -> Result<Fill> {
 }
 
 fn add_fill(s: &mut Session, p: &Value) -> Result<Value> {
+    refuse_non_object("layer.add.fill", p)?;
+    refuse_unknown_keys("layer.add.fill", p, &ADD_FILL_KEYS)?;
     let ts = s.ts();
-    let name = strp(p, "name").map(str::to_string).unwrap_or_else(|| s.doc.project.next_layer_name(ts, "Fill layer"));
+    let name = str_param("layer.add.fill", p, "name")?.map(str::to_string).unwrap_or_else(|| s.doc.project.next_layer_name(ts, "Fill layer"));
     let fill = fill_from("layer.add.fill", p)?;
     let id = s.edit("Add fill layer", |s| {
         let id = s.doc.project.alloc_id();

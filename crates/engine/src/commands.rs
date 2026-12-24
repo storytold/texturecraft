@@ -291,6 +291,43 @@ pub(crate) fn f32p(p: &Value, key: &str) -> Option<f32> {
     p.get(key).and_then(Value::as_f64).map(|v| v as f32).filter(|v| v.is_finite())
 }
 
+/// A number param that is refused, not ignored, when it is given as anything but a finite number.
+pub(crate) fn f32_param(cmd: &str, p: &Value, key: &str) -> Result<Option<f32>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let number = v.as_f64().ok_or_else(|| bad(cmd, format!("`{key}` must be a number")))?;
+            Some(number as f32).filter(|n| n.is_finite()).map(Some).ok_or_else(|| bad(cmd, format!("`{key}` is too large ({number})")))
+        }
+    }
+}
+
+/// A text param that is refused, not ignored, when it is given as anything but a string.
+pub(crate) fn str_param<'a>(cmd: &str, p: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_str().map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be a string"))),
+    }
+}
+
+/// Refuses params that are neither an object nor null: every lookup in them finds nothing, so a command would run with its defaults.
+pub(crate) fn refuse_non_object(cmd: &str, p: &Value) -> Result<()> {
+    if p.is_object() || p.is_null() { Ok(()) } else { Err(bad(cmd, "the parameters must be an object")) }
+}
+
+/// Refuses keys of `p` that are not in `known` (`merge` is every command's), so a misspelt one is not ignored.
+pub(crate) fn refuse_unknown_keys(cmd: &str, p: &Value, known: &[&str]) -> Result<()> {
+    let Some(given) = p.as_object() else { return Ok(()) };
+    let unknown: Vec<String> = given.keys().filter(|key| *key != "merge" && !known.contains(&key.as_str())).map(|key| format!("`{key}`")).collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+
+    let noun = if unknown.len() == 1 { "parameter" } else { "parameters" };
+    let known = known.iter().map(|key| format!("`{key}`")).collect::<Vec<_>>().join(", ");
+    Err(bad(cmd, format!("unknown {noun} {} (it takes {known})", unknown.join(", "))))
+}
+
 pub(crate) fn u64p(p: &Value, key: &str) -> Option<u64> {
     p.get(key).and_then(|v| v.as_u64().or_else(|| v.as_f64().filter(|f| f.is_finite() && *f >= 0.0).map(|f| f.round() as u64)))
 }
@@ -364,7 +401,7 @@ pub(crate) fn color_param(cmd: &str, p: &Value, key: &str) -> Result<Option<[f32
 /// A color value (see [`color_param`]).
 pub(crate) fn color_of(v: &Value) -> Option<[f32; 3]> {
     match v {
-        Value::Array(a) if a.len() >= 3 => {
+        Value::Array(a) if a.len() == 3 => {
             let mut out = [0.0f32; 3];
             for (i, x) in a.iter().take(3).enumerate() {
                 let f = x.as_f64()? as f32;
