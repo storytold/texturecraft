@@ -26,6 +26,7 @@ use craft::ui::runtime::focus::FocusRequest;
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
+use texturecraft_engine::core::TileDetails;
 
 use crate::TextureCraftApp;
 use crate::bake_mode::BakeSetSelection;
@@ -143,7 +144,7 @@ impl DisplayOrder<RowKey> for Lines<'_> {
         let row = self.rows.get(line.set)?;
         match line.tile {
             None => Some(Cow::Borrowed(row.name.as_str())),
-            Some(slot) => row.tiles.get(slot).map(|(udim, _)| Cow::Owned(tile_label(*udim))),
+            Some(slot) => row.tiles.get(slot).map(|(udim, _)| Cow::Owned(tile_label(row, *udim))),
         }
     }
 }
@@ -167,6 +168,7 @@ enum Action {
     Resize(usize, u32),
     /// A tile's size `Select` picked a resolution
     TileResolution(usize, u32, u32),
+    TileDetail(usize, u32, &'static str, String),
     /// The description editor committed its text
     Description(usize, String),
     /// The description editor closed
@@ -230,6 +232,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode) {
         match action {
             Action::Resize(ts, width) => {
                 app.start_resize(ts, width);
+            }
+            Action::TileDetail(ts, tile, field, text) => {
+                app.run("textureSet.tile.details", json!({"ts": ts, "tile": tile, (field): text}));
             }
             Action::TileResolution(ts, tile, resolution) => {
                 app.run("textureSet.tile.resolution", json!({"ts": ts, "tile": tile, "resolution": resolution}));
@@ -296,6 +301,7 @@ fn set_rows(app: &TextureCraftApp) -> Vec<SetRow> {
             visible: set.visible,
             tiles: set.uv_tiles.iter().map(|tile| (*tile, set.tile_resolution(*tile))).collect(),
             include: set.bake.common.is_enabled,
+            tile_details: set.tile_details.clone(),
             tile_flags: set
                 .uv_tiles
                 .iter()
@@ -429,7 +435,7 @@ fn rows_list(
             let Some(row) = rows.get(line.set) else { return Vec::new() };
             match line.tile.and_then(|slot| Some((*row.tiles.get(slot)?, *row.tile_flags.get(slot)?))) {
                 None => set_size_entries(mode, row),
-                Some(((_, resolution), flags)) => tile_size_entries(mode, row, flags.overridden.then_some(resolution)),
+                Some(((_, resolution), flags)) => tile_size_entries(mode, flags.overridden.then_some(resolution)),
             }
         })
         .collect();
@@ -514,9 +520,25 @@ fn rows_list(
                     if row.visible { item } else { item.ink(RowInk::Dimmed) }
                 }
                 Some(((udim, resolution), flags)) => {
-                    let mut item = ListRow::new(tile_label(udim)).depth(1).cells(icx.cells()).state(icx.row.clone());
+                    let mut item = ListRow::new(tile_label(row, udim)).depth(1).cells(icx.cells()).state(icx.row.clone());
                     if mode == SetListMode::Baking {
                         item = item.toggle(ToggleCell::check(INCLUDE, ToggleState::of(flags.included), tr("Include {row} in bake")));
+                    }
+                    if mode == SetListMode::Painting && view.tile == Some((ts, udim)) {
+                        let details = row.tile_details.get(&udim).cloned().unwrap_or_default();
+                        // Send each edit separately so committing one field cannot restore stale text in the other.
+                        for (field, label, value, limit) in [
+                            ("name", tr("Tile name"), details.name, TileDetails::NAME_LIMIT),
+                            ("description", tr("Tile description"), details.description, TileDetails::DESCRIPTION_LIMIT),
+                        ] {
+                            let input =
+                                TextField::new(label, Bind::given(value)).placeholder(label).width_chars(10).limit(limit).edit_target((owner, ts, udim, field));
+                            item = item.below(input, move |shown| {
+                                if let Some(text) = shown.events.committed() {
+                                    actions.borrow_mut().push(Action::TileDetail(ts, udim, field, text.clone()));
+                                }
+                            });
+                        }
                     }
                     let name = trf("UV tile {tile} resolution", &[("tile", &udim)]);
                     // A following tile shows the set's size muted in Painting and an empty face in Baking, as each list always did
@@ -529,8 +551,9 @@ fn rows_list(
                     }
                     .look(SelectLook::Quiet);
                     item.trailing_field(select, move |shown| {
-                        if let Some(size) = shown.events.committed().filter(|size| **size != FOLLOWS_SET) {
-                            actions.borrow_mut().push(Action::TileResolution(ts, udim, *size));
+                        if let Some(&size) = shown.events.committed() {
+                            let resolution = if size == FOLLOWS_SET { row.width } else { size };
+                            actions.borrow_mut().push(Action::TileResolution(ts, udim, resolution));
                         }
                     })
                 }
@@ -618,7 +641,10 @@ fn size_text(mode: SetListMode, width: u32, height: u32) -> String {
 }
 
 /// The name of a UV tile's row
-fn tile_label(udim: u32) -> String {
+fn tile_label(row: &SetRow, udim: u32) -> String {
+    if let Some(details) = row.tile_details.get(&udim).filter(|details| !details.name.is_empty()) {
+        return format!("{udim}  {}", details.name);
+    }
     trf("UV tile {udim}", &[("udim", &udim)])
 }
 
@@ -635,10 +661,10 @@ fn set_size_entries(mode: SetListMode, row: &SetRow) -> Vec<Entry<u32>> {
 
 /// The sizes a tile takes; an overridden tile (`overridden` holds its resolution) first offers to follow its set
 /// again, and its closed face marks the override with `*`
-fn tile_size_entries(mode: SetListMode, row: &SetRow, overridden: Option<u32>) -> Vec<Entry<u32>> {
+fn tile_size_entries(mode: SetListMode, overridden: Option<u32>) -> Vec<Entry<u32>> {
     let mut entries = Vec::new();
     if overridden.is_some() {
-        entries.push(Entry::new(row.width, tr("Remove resolution override")).stepped(false));
+        entries.push(Entry::new(FOLLOWS_SET, tr("Remove resolution override")).stepped(false));
         entries.push(Entry::separator());
     }
     entries.extend(crate::texture_set_settings::resolutions().into_iter().map(|size| {

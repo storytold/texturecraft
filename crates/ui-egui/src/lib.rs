@@ -402,6 +402,9 @@ pub struct TextureCraftApp {
     pub ui: UiState,
     /// Where `ui` is saved between runs
     ui_store: ui_state_store::UiStateStore,
+    /// The browser refused the last save of the export templates, and that was reported
+    #[cfg(target_arch = "wasm32")]
+    templates_unsaved: bool,
     pub gpu: Option<gpu::GpuLink>,
     /// The requests of the `--control` server (or the web page), answered by `control::poll`.
     pub control: Option<craft::automation::ControlChannel>,
@@ -708,6 +711,8 @@ impl TextureCraftApp {
             viewport_mesh_bounds: viewport_mesh_bounds::ViewportMeshBounds::default(),
             ui,
             ui_store,
+            #[cfg(target_arch = "wasm32")]
+            templates_unsaved: false,
             gpu,
             control: None,
             #[cfg(not(target_arch = "wasm32"))]
