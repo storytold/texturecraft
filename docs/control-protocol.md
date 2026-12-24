@@ -213,6 +213,12 @@ still varies stamp size independently.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest
 stamp at each texel, and `add` sums the coverage up to full coverage. Brush presets store this mode.
 
+`path.reverse {}` reverses the active curve from `tool.path` or `path.edit`. It repaints the
+path immediately and keeps corner flags and selection on their points. A closed path keeps
+its first point and runs around the loop the other way. The result gives the point count
+(`points`) and whether the direction changed (`reversed`). An unchanged curve adds no undo
+step. Finish any stroke or quick mask edit and select the Path tool before reversing.
+
 Bake mode applies an edit in Common Settings or Mesh Map Settings to the texture sets sharing that
 group's settings: Common Settings, and each map's settings, are shared by any set of texture sets
 (at first every set shares them). Each set keeps its own enabled mesh-map checkboxes and Include in

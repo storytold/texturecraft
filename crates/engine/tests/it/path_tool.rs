@@ -763,6 +763,205 @@ fn toggling_a_corner_is_one_undo_step_and_is_saved() {
     assert_eq!(s.doc.pixels.layers, smooth_pixels.layers);
 }
 
+/// Commit a stored path, open it for editing and select its first point
+fn edit_stored_path(s: &mut Session, params: &Value) -> texturecraft_engine::core::LayerId {
+    let report = execute(s, "tool.path", params).unwrap();
+    let effect = texturecraft_engine::core::LayerId(report["committed"]["effect"].as_u64().unwrap());
+    execute(s, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+    s.select_path_point(0);
+    effect
+}
+
+/// The stroke of a stored path restarts at its other end, with the corner flag and the selection on their points
+#[test]
+fn reversing_a_path_repaints_the_stroke_from_its_other_end() {
+    let mut s = session(wall());
+
+    // Widely spaced stamps land in different places when the starting point changes
+    execute(&mut s, "tool.brush", &json!({"spacing": 300})).unwrap();
+    let points = [[0.2, 0.5], [0.5, 0.5], [0.8, 0.5]];
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": points, "corners": [true, false, false], "commit": true}));
+    s.update();
+    let at = |s: &Session, us: [f32; 2]| us.map(|u| red_uv(s, u, 0.5));
+    assert_eq!(at(&s, [0.2, 0.38]), [true, true], "stamps run from the first point");
+    assert_eq!(at(&s, [0.8, 0.62]), [false, false]);
+
+    let before = s.paths(effect).unwrap()[0].clone();
+    let history = s.history_labels().len();
+    let revision = s.revision;
+    let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
+    s.update();
+    assert_eq!(report["reversed"], true);
+    assert_ne!(s.revision, revision, "a reversal that happened is a new revision");
+    assert_eq!(at(&s, [0.8, 0.62]), [true, true], "stamps run from the old last point");
+    assert_eq!(at(&s, [0.2, 0.38]), [false, false]);
+
+    let reversed = s.paths(effect).unwrap()[0].clone();
+    assert_eq!(reversed.points, vec![[0.8, 0.5, 0.0], [0.5, 0.5, 0.0], [0.2, 0.5, 0.0]]);
+    assert_eq!(reversed.corners, vec![false, false, true], "the corner stays on its point");
+    assert_eq!(s.tool.path.selected, Some(2), "the selection stays on its point");
+    assert_eq!(s.history_labels().len(), history + 1);
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    s.update();
+    assert_eq!(s.paths(effect).unwrap()[0], before);
+    assert_eq!(s.tool.path.selected, Some(0));
+    assert_eq!(at(&s, [0.2, 0.8]), [true, false]);
+
+    execute(&mut s, "edit.redo", &Value::Null).unwrap();
+    s.update();
+    assert_eq!(s.paths(effect).unwrap()[0], reversed);
+    assert_eq!(s.tool.path.selected, Some(2));
+    assert_eq!(at(&s, [0.2, 0.8]), [false, true]);
+}
+
+/// A repaint error must not leave the curve reversed: no point change, no checkpoint, and a retry reverses once
+#[test]
+fn a_failed_reversal_leaves_the_curve_history_and_revision_unchanged() {
+    use texturecraft_engine::core::{EffectKind, LayerId};
+
+    let mut s = session(wall());
+    let report = execute(&mut s, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true})).unwrap();
+    let effect = LayerId(report["committed"]["effect"].as_u64().unwrap());
+    execute(&mut s, "tool.path", &json!({"uvPoints": [[0.2, 0.8], [0.8, 0.8]], "commit": true})).unwrap();
+    let paint = s.paths(effect).unwrap()[1].paint.clone();
+    execute(&mut s, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+    s.select_path_point(0);
+
+    // A bad path above the edited one makes the repaint fail
+    let EffectKind::Path(paths) = &mut s.doc.project.effect_mut(effect).unwrap().kind else { panic!("path sublayer") };
+    paths[1].paint = Value::Null;
+    let before = s.doc.clone();
+    let path = s.tool.path.clone();
+    let undo_steps = s.history_undo_steps(s.history_labels().len());
+    let marks = (s.revision, s.modified, s.saved_data_revision());
+
+    let error = execute(&mut s, "path.reverse", &json!({})).unwrap_err();
+
+    assert!(error.to_string().contains("unreadable path settings"), "{error}");
+    assert_eq!(s.tool.path, path, "the curve is not reversed");
+    assert_eq!(s.history_undo_steps(s.history_labels().len()), undo_steps, "no point checkpoint is left behind");
+    assert_eq!((s.revision, s.modified, s.saved_data_revision()), marks, "a failed reversal is not a change");
+    assert_eq!(s.doc.project, before.project);
+    assert_eq!(s.doc.pixels.layers, before.pixels.layers);
+
+    // Once the repaint works again, one reversal flips the curve and a second one flips it back
+    let EffectKind::Path(paths) = &mut s.doc.project.effect_mut(effect).unwrap().kind else { panic!("path sublayer") };
+    paths[1].paint = paint;
+    execute(&mut s, "path.reverse", &json!({})).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0].points, vec![[0.8, 0.5, 0.0], [0.2, 0.5, 0.0]]);
+    execute(&mut s, "path.reverse", &json!({})).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0].points, vec![[0.2, 0.5, 0.0], [0.8, 0.5, 0.0]]);
+}
+
+#[test]
+fn reversing_with_another_tool_active_is_refused_and_changes_nothing() {
+    let mut s = session(wall());
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.2], [0.5, 0.8], [0.8, 0.3]], "commit": true}));
+    let stored = s.paths(effect).unwrap()[0].clone();
+    let history = s.history_labels();
+    let undo_steps = s.history_undo_steps(history.len());
+    let redo_steps = s.history_redo_steps(1);
+    execute(&mut s, "tool.select", &json!({"tool": "paint"})).unwrap();
+    let path = s.tool.path.clone();
+    let marks = (s.revision, s.modified, s.saved_data_revision());
+
+    let error = execute(&mut s, "path.reverse", &json!({})).unwrap_err();
+
+    assert!(error.to_string().contains("Path tool"), "{error}");
+    assert_eq!(s.paths(effect).unwrap()[0], stored, "the stored path is unchanged");
+    assert_eq!(s.tool.path, path, "the curve is not reversed");
+    assert_eq!(s.history_labels(), history);
+    assert_eq!((s.revision, s.modified, s.saved_data_revision()), marks);
+
+    // Point steps only count while the Path tool is active
+    execute(&mut s, "tool.select", &json!({"tool": "path"})).unwrap();
+    assert_eq!(s.history_undo_steps(history.len()), undo_steps, "no point checkpoint is left behind");
+    assert_eq!(s.history_redo_steps(1), redo_steps);
+    let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
+    assert_eq!(report["reversed"], true);
+    assert_eq!(s.paths(effect).unwrap()[0].points, stored.points.iter().rev().copied().collect::<Vec<_>>());
+}
+
+#[test]
+fn reversing_a_missing_path_keeps_the_live_draft_and_its_history() {
+    let mut s = session(wall());
+    execute(&mut s, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]]})).unwrap();
+    s.select_path_point(0);
+    execute(&mut s, "path.corner", &Value::Null).unwrap();
+    let (effect, index) = s.tool.path.editing.unwrap();
+    s.tool.path.editing = Some((effect, index + 1));
+    let path = s.tool.path.clone();
+    let steps = s.history_undo_steps(1);
+    let pixels = s.doc.pixels.clone();
+
+    assert!(execute(&mut s, "path.reverse", &Value::Null).is_err());
+    assert_eq!(s.tool.path, path);
+    assert_eq!(s.history_undo_steps(1), steps);
+    assert_eq!(s.doc.pixels.layers, pixels.layers);
+}
+
+#[test]
+fn reversing_a_curve_that_reads_the_same_both_ways_changes_nothing() {
+    let pair = [[0.2, 0.5], [0.8, 0.5]];
+    let mirror = [[0.2, 0.5], [0.5, 0.8], [0.2, 0.5]];
+    for (points, closed) in [(pair.as_slice(), true), (mirror.as_slice(), false)] {
+        let mut s = session(wall());
+        execute(&mut s, "tool.path", &json!({"uvPoints": points, "closed": closed})).unwrap();
+
+        // Undo one point edit so that the point history holds something to redo
+        s.select_path_point(0);
+        execute(&mut s, "path.corner", &json!({})).unwrap();
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+        let (path, undo_steps, redo_steps) = (s.tool.path.clone(), s.history_undo_steps(s.history_labels().len()), s.history_redo_steps(1));
+        assert!(redo_steps > 1, "there is a point edit to redo");
+        let marks = (s.revision, s.modified, s.saved_data_revision());
+
+        let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
+
+        assert_eq!(report["reversed"], false, "{points:?}");
+        assert_eq!(s.tool.path, path);
+        assert_eq!(s.history_undo_steps(s.history_labels().len()), undo_steps);
+        assert_eq!(s.history_redo_steps(1), redo_steps, "the redo history survives");
+        assert_eq!((s.revision, s.modified, s.saved_data_revision()), marks);
+    }
+}
+
+/// A closed path keeps its first point as the start of the stroke and runs the loop the other way
+#[test]
+fn reversing_a_closed_path_keeps_its_start_point() {
+    let mut s = session(wall());
+    let points = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]];
+    execute(&mut s, "tool.path", &json!({"uvPoints": points, "corners": [false, true], "closed": true})).unwrap();
+    s.select_path_point(1);
+    let before = s.tool.path.clone();
+
+    execute(&mut s, "path.reverse", &json!({})).unwrap();
+    let path = &s.tool.path;
+    let uv = |p: &Vec3| [p.x, p.y];
+    assert_eq!(path.points.iter().map(uv).collect::<Vec<_>>(), vec![[0.2, 0.2], [0.2, 0.8], [0.8, 0.8], [0.8, 0.2]]);
+    assert_eq!(path.corner_flags(), vec![false, false, false, true], "the corner stays on its point");
+    assert_eq!(path.selected, Some(3), "the selection stays on its point");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.tool.path, before);
+    execute(&mut s, "edit.redo", &Value::Null).unwrap();
+    assert_eq!(s.tool.path.selected, Some(3));
+}
+
+/// With fewer than two points there is nothing to reverse and no undo step is added
+#[test]
+fn reversing_fewer_than_two_points_does_nothing() {
+    let mut s = session(wall());
+    let history = s.history_labels().len();
+    for count in [0, 1] {
+        s.tool.path.points = vec![Vec3::new(0.5, 0.5, 0.0); count];
+        let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
+        assert_eq!(report["reversed"], false);
+        assert_eq!(s.history_labels().len(), history);
+    }
+}
+
 /// Inserting and removing points keeps the corner flags on their points
 #[test]
 fn corner_flags_follow_their_points_when_points_are_inserted_or_removed() {
