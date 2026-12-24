@@ -194,7 +194,7 @@ mod tests {
     use egui::accesskit::Role;
     use egui::{Modifiers, Pos2, vec2};
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use serde_json::json;
     use texturecraft_engine::core::Projection;
     use texturecraft_engine::geom::glam::{Vec2, Vec3};
@@ -204,22 +204,67 @@ mod tests {
     use crate::frame_gizmo::tests::{drag, fill_app, gizmo, grab_at, projection};
     use crate::projection_gizmo::Gizmo;
 
-    fn click_label(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
-        harness.get_by_label(label).click();
+    /// The shared toolbar pages horizontally when the dock leaves too little room. Keep these
+    /// interaction tests on the visible control instead of clicking a clipped accessibility node.
+    fn show_toolbar_label(harness: &mut Harness<'_, TextureCraftApp>, role: Option<Role>, label: &str) {
+        let control_visible = |harness: &Harness<'_, TextureCraftApp>| {
+            let viewport = crate::toolbar_overflow::viewport_rect(&harness.ctx, "painting_options");
+            let visible = |node: &egui_kittest::Node<'_>| {
+                !node.accesskit_node().is_hidden() && node.rect().is_positive() && viewport.is_some_and(|view| view.contains_rect(node.rect()))
+            };
+            match role {
+                Some(role) => harness.query_all_by_role_and_label(role, label).any(|node| visible(&node)),
+                None => harness.query_all_by_label(label).any(|node| visible(&node)),
+            }
+        };
+
+        for direction in ["Scroll right in tool options", "Scroll left in tool options"] {
+            for _ in 0..8 {
+                if control_visible(harness) {
+                    return;
+                }
+
+                let Some(page) = harness.query_by_label(direction).filter(|node| !node.accesskit_node().is_hidden()) else { break };
+                page.click();
+                harness.run_steps(2);
+            }
+        }
+
+        let visible = control_visible(harness);
+        assert!(visible, "toolbar control {label:?} is reachable through its paging controls");
+    }
+
+    /// Click the visible toolbar node, ignoring clipped duplicate labels.
+    fn click_toolbar_control(harness: &mut Harness<'_, TextureCraftApp>, role: Option<Role>, label: &str) {
+        show_toolbar_label(harness, role, label);
+        let viewport = crate::toolbar_overflow::viewport_rect(&harness.ctx, "painting_options");
+        let visible = |node: &egui_kittest::Node<'_>| {
+            !node.accesskit_node().is_hidden() && node.rect().is_positive() && viewport.is_some_and(|view| view.contains_rect(node.rect()))
+        };
+        let control = match role {
+            Some(role) => harness.query_all_by_role_and_label(role, label).find(visible),
+            None => harness.query_all_by_label(label).find(visible),
+        };
+        control.expect("the visible toolbar control remains in the access tree").click();
         harness.run_steps(2);
+    }
+
+    fn click_label(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
+        click_toolbar_control(harness, None, label);
     }
 
     /// Picks the gizmo mode `label`: an option of the bar's mode strip, not the Fill section's Scale row of the same name
     fn pick_mode(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
-        harness.get_by_role_and_label(Role::RadioButton, label).click();
-        harness.run_steps(2);
+        let expected = MODES.iter().find(|(_, _, mode_label)| *mode_label == label).map(|(mode, _, _)| *mode).expect("a gizmo mode label");
+        click_toolbar_control(harness, Some(Role::RadioButton), label);
+        assert_eq!(harness.state().ui.warp_toolbar.mode, expected, "the visible {label:?} mode control activates");
     }
 
     /// Opens the menu button `opener` (of `role`) and picks its row `row`
-    fn pick(harness: &mut Harness<'_, TextureCraftApp>, role: Role, opener: &str, row: &str) {
-        harness.get_by_role_and_label(role, opener).click();
+    fn pick(harness: &mut Harness<'_, TextureCraftApp>, role: Role, opener: &str, row_role: Role, row: &str) {
+        click_toolbar_control(harness, Some(role), opener);
+        harness.get_by_role_and_label(row_role, row).click();
         harness.run_steps(2);
-        click_label(harness, row);
     }
 
     /// The warp's frame and corners
@@ -280,7 +325,7 @@ mod tests {
         let (from, onto) = (middle + vec2(30.0, 20.0), middle + vec2(-60.0, -40.0));
         let steps = harness.state().session.history_labels().len();
         let (before, corners_before) = warp_parts(&harness, layer);
-        click_label(&mut harness, "Place on surface");
+        pick_mode(&mut harness, "Place on surface");
 
         drag(&mut harness, from, onto, Modifiers::NONE);
 
@@ -311,7 +356,7 @@ mod tests {
         let layer = harness.state_mut().run("layer.add.fill", json!({})).unwrap()["layer"].as_u64().unwrap();
         harness.state_mut().run("layer.fill.projection", json!({"layer": layer, "projection": "warp"})).unwrap();
         harness.run_steps(2);
-        click_label(&mut harness, "Place on surface");
+        pick_mode(&mut harness, "Place on surface");
 
         let app = harness.state();
         let rect = app.viewport_rect;
@@ -357,7 +402,7 @@ mod tests {
         assert!(arrow(&harness).dot(frame_arrow) < 0.95, "an object space arrow turns with the frame");
 
         harness.state_mut().run("layer.decal.set", json!({"layer": layer.0, "rotation": 0}));
-        pick(&mut harness, Role::ComboBox, "Space", "World space");
+        pick(&mut harness, Role::ComboBox, "Space", Role::MenuItemRadio, "World space");
         let world_arrow = arrow(&harness);
         turn(&mut harness);
 
@@ -403,12 +448,12 @@ mod tests {
         assert_eq!(warp_parts(&harness, layer).0.flip, [false, true], "each button toggles its own direction");
         assert_eq!(harness.state().session.history_labels().len(), steps + 3);
 
-        pick(&mut harness, Role::Button, "Reset", "Reset warp transform");
+        pick(&mut harness, Role::Button, "Reset", Role::MenuItem, "Reset warp transform");
 
         let (frame, corners) = warp_parts(&harness, layer);
         assert_eq!((frame, corners), (fitted, pulled), "the frame goes back and the corners stay");
 
-        pick(&mut harness, Role::Button, "Reset", "Reset all vertices");
+        pick(&mut harness, Role::Button, "Reset", Role::MenuItem, "Reset all vertices");
 
         assert_eq!(warp_parts(&harness, layer).1, Projection::FRAME_CORNERS);
         assert_eq!(harness.state().session.history_labels().len(), steps + 5);
