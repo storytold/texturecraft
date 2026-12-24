@@ -398,17 +398,20 @@ fn with_delegate<R>(app: &mut TextureCraftApp, target: ViewTarget, space: Option
     }
 }
 
-/// Answers a waiting colour pick with the base colour on the model under viewport pixel `pixel`; a click off the
-/// model ends the pick.
-fn eyedrop(app: &mut TextureCraftApp, pixel: Vec2) {
+/// Answer the colour bar with the document's base colour, without painting or switching tools.
+fn eyedrop(app: &mut TextureCraftApp, target: ViewTarget, view: Option<&CanvasView>, rect: Rect, at: Pos2) {
     // The press is the pick's: a popup open over the view keeps open through it
     app.pick_press_held = true;
-    let picked = app.session.color_at(pixel, app.session.viewport).ok().and_then(|values| values.get(&Channel::BaseColor).copied());
-    match picked {
-        Some(linear) => {
-            app.screen_pick.answer_armed(craft::theme::Srgba::from_linear_rgb(linear));
-        }
-        None => app.screen_pick.cancel(),
+    let picked = match target {
+        ViewTarget::Scene => app.session.color_at(local(rect, at), app.session.viewport).ok().and_then(|values| values.get(&Channel::BaseColor).copied()),
+        ViewTarget::Uv => view.and_then(|view| app.session.base_color_at_view_uv(atlas(app).grid_uv(view.to_doc(at)))),
+    };
+
+    // A click off the model cancels the pick, but empty space around the texture keeps it waiting
+    if let Some(linear) = picked {
+        app.screen_pick.answer_armed(craft::theme::Srgba::from_linear_rgb(linear));
+    } else if target == ViewTarget::Scene {
+        app.screen_pick.cancel();
     }
 }
 
@@ -416,10 +419,7 @@ fn eyedrop(app: &mut TextureCraftApp, pixel: Vec2) {
 fn pick(app: &mut TextureCraftApp, target: ViewTarget, view: Option<&CanvasView>, rect: Rect, at: Pos2) -> Option<ToolAction> {
     let viewport = app.session.viewport;
     if app.screen_pick.armed().is_some() {
-        // The 2D view keeps the pick waiting: a click there neither picks nor paints
-        if target == ViewTarget::Scene {
-            eyedrop(app, local(rect, at));
-        }
+        eyedrop(app, target, view, rect, at);
         return Some(ToolAction::Done);
     }
 
@@ -1094,11 +1094,13 @@ mod tests {
         }
     }
 
-    /// A click in the 2D view while a colour pick waits paints nothing: the pick keeps waiting, as over the 3D view
     #[test]
     fn a_waiting_eyedropper_keeps_a_2d_view_click_from_painting() {
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let session = texturecraft_engine::sample_session(256, 64).unwrap();
+        let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+        let color = [0.2_f32, 0.6, 0.1];
+        texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({"color": color})).unwrap();
+        texturecraft_engine::execute(&mut session, "layer.add.paint", &json!({})).unwrap();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1600.0, 960.0))
             .with_context_setup(crate::framework::install_headless)
@@ -1115,9 +1117,12 @@ mod tests {
         click(&mut harness, on_the_uvs);
 
         assert_eq!(harness.state().session.history_labels().len(), steps, "the click painted nothing");
-        assert!(harness.state().screen_pick.armed().is_some(), "the eyedropper still waits");
+        assert!(harness.state().screen_pick.armed().is_none(), "the first click ends the pick");
+        let picked = crate::color_bar::take_picked(harness.state_mut(), "a colour bar").unwrap();
 
-        harness.state_mut().screen_pick.cancel();
+        // Allow the rounding of an 8-bit colour
+        assert!(picked.iter().zip(color).all(|(value, expected)| (value - expected).abs() < 0.01), "picked {picked:?}");
+
         click(&mut harness, on_the_uvs);
         assert_eq!(harness.state().session.undo_label(), Some("Polygon fill"), "without a pick the same click paints");
     }
