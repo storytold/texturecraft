@@ -1,4 +1,4 @@
-//! A brush tool's Material section: the fill layer's channel pills, then a card per channel that is on with the value the brush paints
+//! The material controls in Brush and Polygon Fill Properties
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -13,8 +13,8 @@ use crate::{BAKE_RESOLUTION, FRAME_SECONDS, PROPERTIES_WINDOW, SETTLE_FRAMES, ST
 /// A second at 60 frames: the Material tab's jump scrolls with egui's scroll animation
 const SCROLL_FRAMES: usize = 60;
 
-/// `tool`'s Properties scrolled to its Material section
-fn material_section(tool: &str) -> Harness<'static, TextureCraftApp> {
+/// The selected tool's Properties on a paint layer
+fn tool_properties(tool: &str) -> Harness<'static, TextureCraftApp> {
     let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
     execute(&mut session, "tool.select", &json!({"tool": tool})).unwrap();
     let mut harness = Harness::builder()
@@ -24,6 +24,12 @@ fn material_section(tool: &str) -> Harness<'static, TextureCraftApp> {
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     harness.state_mut().ui.prefs.language = "en".into();
     harness.run_steps(STARTUP_FRAMES);
+    harness
+}
+
+/// Brush Properties scrolled to its Material section
+fn brush_material_section() -> Harness<'static, TextureCraftApp> {
+    let mut harness = tool_properties("paint");
     click_widget(&mut harness, Role::Tab, "Material");
     harness.run_steps(SCROLL_FRAMES);
     harness
@@ -55,7 +61,7 @@ fn click_in_card(harness: &mut Harness<'_, TextureCraftApp>, card: &str, role: R
 
 #[test]
 fn each_channel_that_is_on_gets_a_card_whose_reset_returns_the_channels_default() {
-    let mut harness = material_section("paint");
+    let mut harness = brush_material_section();
     assert!(harness.query_by_role_and_label(Role::ColorWell, "Base color").is_some(), "Base color is a colour bar");
     for gray in ["Metallic", "Roughness", "Height"] {
         assert!(harness.query_by_role_and_label(Role::Slider, gray).is_some(), "{gray} is a gray ramp");
@@ -73,4 +79,48 @@ fn each_channel_that_is_on_gets_a_card_whose_reset_returns_the_channels_default(
 
     assert!(!harness.state().session.tool.enabled.contains(&Channel::Metallic), "off in the strip, the brush stops painting Metallic");
     assert!(card_row(&harness, "Metallic").is_none(), "a channel that is off has no card");
+}
+
+#[test]
+fn the_brush_base_color_opens_a_titled_window_and_restores_its_opening_color() {
+    let mut harness = brush_material_section();
+    let channel = Channel::BaseColor;
+    let opening = [0.0, 0.0, 1.0];
+    execute(&mut harness.state_mut().session, "tool.material", &json!({"channel": channel.id(), "color": opening})).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+
+    click_widget(&mut harness, Role::ColorWell, "Base color");
+    assert!(harness.query_by_role_and_label(Role::Heading, "Base color").is_some(), "the picker shows its window title");
+    assert!(harness.query_all_by_role(Role::ComboBox).any(|node| node.accesskit_node().value().as_deref() == Some("HSV")), "the window labels its model HSV");
+    assert!(harness.query_by_role_and_label(Role::Image, "New color").is_some(), "the window shows the comparison swatch");
+
+    click_widget(&mut harness, Role::TextInput, "Hex color");
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.event(egui::Event::Text("FF0000".into()));
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(tool_value(&harness, channel), [1.0, 0.0, 0.0], "the picker edits the brush color");
+
+    click_widget(&mut harness, Role::Button, "Restore current color");
+    assert_eq!(tool_value(&harness, channel), opening, "the swatch restores the color this window opened on");
+
+    let dialog = harness.get_by_role(Role::Dialog).rect();
+    let close = harness
+        .query_all_by_role_and_label(Role::Button, "Close")
+        .map(|button| button.rect().center())
+        .find(|at| dialog.contains(*at))
+        .expect("the picker window has a Close action");
+    click_at(&mut harness, close);
+    assert!(harness.query_by_role_and_label(Role::TextInput, "Hex color").is_none(), "the title-bar Close action dismisses the picker");
+    assert_eq!(tool_value(&harness, channel), opening);
+}
+
+#[test]
+fn the_polygon_fill_base_color_opens_an_anchored_picker() {
+    let mut harness = tool_properties("polygonFill");
+
+    click_widget(&mut harness, Role::ColorWell, "Base color");
+
+    assert!(harness.query_by_role_and_label(Role::TextInput, "Hex color").is_some(), "the swatch opens the color picker");
+    assert!(harness.query_by_role_and_label(Role::Heading, "Base color").is_none(), "the picker has no floating window title");
 }

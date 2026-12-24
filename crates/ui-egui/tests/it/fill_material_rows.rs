@@ -298,6 +298,22 @@ fn the_colour_bar_opens_the_picker_which_types_restores_and_waits_for_an_eyedrop
 }
 
 #[test]
+fn the_color_window_shows_and_restores_the_color_it_opened_on() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    let initial = base_color(&harness, layer);
+    open_picker(&mut harness);
+
+    assert!(harness.query_all_by_role(Role::ComboBox).any(|node| node.accesskit_node().value().as_deref() == Some("HSV")), "the window labels its model HSV");
+    assert!(harness.query_by_role_and_label(Role::Image, "New color").is_some(), "the window compares the live color with its opening color");
+
+    type_hex(&mut harness, "FF8000");
+    assert!(near(base_color(&harness, layer), orange_linear()), "the picker edits the fill's color");
+    click(&mut harness, Role::Button, "Restore current color");
+
+    assert!(near(base_color(&harness, layer), initial), "the compare swatch restores the color this window opened on");
+}
+
+#[test]
 fn escape_ends_an_eyedropper_pick_before_the_picker_and_an_alt_orbit_keeps_the_picker_open() {
     let (mut harness, _) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
     open_picker(&mut harness);
