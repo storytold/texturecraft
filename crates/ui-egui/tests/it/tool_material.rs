@@ -74,3 +74,80 @@ fn each_channel_that_is_on_gets_a_card_whose_reset_returns_the_channels_default(
     assert!(!harness.state().session.tool.enabled.contains(&Channel::Metallic), "off in the strip, the brush stops painting Metallic");
     assert!(card_row(&harness, "Metallic").is_none(), "a channel that is off has no card");
 }
+
+fn has_source(h: &Harness<'_, TextureCraftApp>, text: &str) -> bool {
+    let (card, value) = text.split_once(": ").unwrap();
+    let row = card_row(h, card).unwrap();
+    h.query_all_by_role(Role::Label).any(|node| {
+        let data = node.accesskit_node();
+        (data.value().as_deref() == Some(value) || data.label().as_deref() == Some(value)) && row.expand(10.0).contains(node.rect().left_center())
+    })
+}
+
+fn slot_value(h: &Harness<'_, TextureCraftApp>) -> String {
+    h.get_by_role_and_label(Role::ComboBox, "Brush material").accesskit_node().value().unwrap()
+}
+
+#[test]
+fn material_slot_picks_replaces_and_clears_a_simple_material() {
+    let mut h = material_section("paint");
+    let history = h.state().session.history_labels();
+    let enabled = h.state().session.tool.enabled.clone();
+    assert_eq!(slot_value(&h), "No material");
+    for (name, id) in [("Copper Hammered", "copper_hammered"), ("Steel", "steel")] {
+        click_widget(&mut h, Role::ComboBox, "Brush material");
+        let picker_tile = |label: &str| {
+            let card = h.ctx.layer_id_at(h.get_by_role_and_label(Role::ComboBox, "Brush material").rect().center());
+            h.query_all_by_role_and_label(Role::ListItem, label).find(|tile| h.ctx.layer_id_at(tile.rect().center()) != card).map(|tile| tile.rect().center())
+        };
+        assert!(picker_tile("Iron Rusted").is_none());
+        let at = picker_tile(name).unwrap();
+        click_at(&mut h, at);
+        h.run_steps(SETTLE_FRAMES);
+        assert_eq!(slot_value(&h), name);
+        assert_eq!(h.state().session.tool.material.as_deref(), Some(id));
+        if id == "copper_hammered" {
+            assert!(has_source(&h, "Base color: Hammered · procedural"));
+        }
+    }
+    let values = h.state().session.tool.values.clone();
+    let row = h.get_by_role_and_label(Role::ComboBox, "Brush material").rect();
+    let clear = h.get_all_by_role_and_label(Role::Button, "Clear").find(|node| row.contains(node.rect().center())).unwrap();
+    clear.focus();
+    h.run_steps(SETTLE_FRAMES);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(SETTLE_FRAMES);
+    assert_eq!(slot_value(&h), "No material");
+    assert_eq!(h.state().session.tool.material, None);
+    assert_eq!(h.state().session.tool.values, values);
+    assert_eq!(h.state().session.tool.enabled, enabled);
+    assert_eq!(h.state().session.history_labels(), history);
+}
+
+#[test]
+fn material_slot_tracks_shelf_picks_and_manual_edits() {
+    let mut h = material_section("paint");
+    execute(&mut h.state_mut().session, "tool.material", &json!({"material":"cobblestone"})).unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    assert_eq!(slot_value(&h), "Cobblestone");
+    assert!(has_source(&h, "Base color: Cells · procedural"));
+    click_in_card(&mut h, "Base color", Role::Button, "Restore defaults");
+    assert_eq!(slot_value(&h), "No material");
+    assert!(has_source(&h, "Base color: Uniform"));
+    execute(&mut h.state_mut().session, "tool.eraser", &json!({})).unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Brush material").is_none());
+}
+
+#[test]
+fn material_slot_keeps_a_picked_normal_visible_until_reset() {
+    let mut h = material_section("paint");
+    execute(&mut h.state_mut().session, "tool.material", &json!({"channel":"normal","value":[1.0,0.5,0.5]})).unwrap();
+    execute(&mut h.state_mut().session, "tool.material", &json!({"material":"Steel"})).unwrap();
+    h.run_steps(SETTLE_FRAMES);
+    assert!(has_source(&h, "Normal: Uniform"));
+    click_in_card(&mut h, "Normal", Role::Button, "Restore defaults");
+    assert_eq!(tool_value(&h, Channel::Normal), Channel::Normal.default_value());
+    assert!(has_source(&h, "Normal: Flat"));
+    assert_eq!(slot_value(&h), "No material");
+}

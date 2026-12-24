@@ -209,6 +209,12 @@ through `tool.brush` too and come back with it: `angleFade` (`[from, to]` in deg
 `minSize`. Setting `sizePressure` to `false` removes pen-pressure scaling. In 3D, `jitterSize`
 still varies stamp size independently.
 
+`tool.material {"material": "copper_hammered"}` selects a simple material for the Paint
+tool. Pass `{"material": null}` to remove its pattern and keep its plain channel values.
+For a procedural source this is the midpoint between its two values. Selecting or clearing
+a material preserves the enabled channels and does not add a layer. Changing a channel
+value also clears the brush material.
+
 `tool.brush {stampBlending}` controls coverage where stamps overlap within a stroke.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest
 stamp at each texel, and `add` sums the coverage up to full coverage. Brush presets store this mode.
