@@ -130,6 +130,17 @@ pub(crate) enum Gesture {
     Delegated,
 }
 
+/// Finish a stroke owned by a detached 2D canvas when that native child closes.
+pub(crate) fn close_child_stroke(app: &mut TextureCraftApp, ctx: &egui::Context) -> texturecraft_engine::Result<()> {
+    let after = match app.viewport_tool.gesture.as_ref() {
+        Some(Gesture::Stroke { end: Some(end) }) => AfterPaintCommit::UvAnchor(*end),
+        _ => AfterPaintCommit::None,
+    };
+    app.viewport_tool.gesture = None;
+    app.viewport_tool.last = None;
+    app.release_paint(ctx, after)
+}
+
 /// The tool of one viewport pane over the app, built each pass.
 pub(crate) struct ViewportTool<'a> {
     /// The app; the shared-borrow calls (`paint`, `cursor`, `claims`) borrow it mutably to build the delegated tool.
@@ -636,7 +647,7 @@ impl CanvasTool for ViewportTool<'_> {
         // stays armed for the click after
         if target == ViewTarget::Scene && plain && layer_held {
             if app.layer_pick_list.is_none() {
-                crate::layer_pick_list::click(app, pointer.pos, local(rect, pointer.pos));
+                crate::layer_pick_list::click(app, app.active_viewport, pointer.pos, local(rect, pointer.pos));
             }
             return ToolAction::Done;
         }

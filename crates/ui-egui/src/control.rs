@@ -892,7 +892,34 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
             let mut current_state = serde_json::to_value(&app.ui).unwrap_or(Value::Null);
             if let Some(object) = current_state.as_object_mut() {
                 for (key, value) in patch {
+                    if key == "detached_canvases"
+                        && let Some(fields) = value.as_object()
+                        && let Some(current) = object.get_mut(key).and_then(Value::as_object_mut)
+                    {
+                        for (field, value) in fields {
+                            current.insert(field.clone(), value.clone());
+                        }
+                        continue;
+                    }
                     object.insert(key.clone(), value.clone());
+                }
+            }
+
+            // An invalid explicit bounds value must not erase the last usable placement. Keep
+            // partial `detached_canvases` patches scoped to the named canvas and retain the
+            // previous valid geometry when a caller supplies unusable dimensions.
+            if let Some(bounds_patch) = patch.get("detached_canvases").and_then(Value::as_object)
+                && let Some(bounds_state) = current_state.get_mut("detached_canvases").and_then(Value::as_object_mut)
+            {
+                for (field, canvas) in [("three_d_bounds", crate::detached_canvases::Canvas::ThreeD), ("two_d_bounds", crate::detached_canvases::Canvas::TwoD)] {
+                    let Some(requested) = bounds_patch.get(field) else { continue };
+                    let Ok(requested) = serde_json::from_value::<crate::detached_canvases::CanvasBounds>(requested.clone()) else { continue };
+                    if requested.valid() {
+                        continue;
+                    }
+
+                    let previous = app.ui.detached_canvases.bounds(canvas).map_or(Value::Null, |bounds| json!(bounds));
+                    bounds_state.insert(field.to_owned(), previous);
                 }
             }
 
@@ -913,6 +940,23 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                         }
                     }
                     ui.bake_preset_name = std::mem::take(&mut app.ui.bake_preset_name);
+                    // Detached window ownership and its live geometry are runtime-only fields.
+                    // Keep them while applying serialized settings such as saved canvas bounds.
+                    ui.detached_canvases.restore_runtime_from(&app.ui.detached_canvases);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if params.get("detached_canvases").is_some()
+                        && let Some(canvas) = app.ui.detached_canvases.owner()
+                        && let Some(bounds) = ui.detached_canvases.bounds(canvas)
+                        && app.ui.detached_canvases.bounds(canvas) != Some(bounds)
+                    {
+                        // A builder only supplies initial geometry to an existing child viewport.
+                        // Apply an explicit active-canvas patch to the live native window too.
+                        let viewport = egui::ViewportId::from_hash_of("detached-canvas");
+                        ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::InnerSize(egui::vec2(bounds.size[0], bounds.size[1])));
+                        if let Some(position) = bounds.position {
+                            ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::OuterPosition(egui::pos2(position[0], position[1])));
+                        }
+                    }
                     keep_unnamed_session_fields(&mut ui, &mut app.ui, patch);
 
                     // Live changes take precedence only for the fields they affect
@@ -1052,6 +1096,111 @@ mod tests {
         assert_eq!(set["ok"], true, "{set}");
         assert_eq!(app.ui.swap_views, swap);
         assert_eq!(app.ui.log_selection, selection, "an unrelated patch reset the Log selection");
+    }
+
+    #[test]
+    fn ui_set_preserves_live_detached_canvas_and_applies_saved_bounds() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let canvas = crate::detached_canvases::Canvas::TwoD;
+        let other_canvas = crate::detached_canvases::Canvas::ThreeD;
+        app.ui.detached_canvases.set_detached(canvas, true);
+        app.ui.detached_canvases.remember_bounds(canvas, crate::detached_canvases::CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] });
+        let other_bounds = crate::detached_canvases::CanvasBounds { position: Some([50.0, 60.0]), size: [800.0, 600.0] };
+        app.ui.detached_canvases.remember_bounds(other_canvas, other_bounds);
+
+        let set = handle(
+            &mut app,
+            &ctx,
+            "ui.set",
+            &json!({
+                "hide_ui": true,
+                "detached_canvases": {
+                    "two_d_bounds": {"position": [30.0, 40.0], "size": [640.0, 480.0]}
+                }
+            }),
+        );
+
+        assert_eq!(set["ok"], true, "{set}");
+        assert!(app.ui.detached_canvases.detached(canvas), "an unrelated settings patch retains the live detached owner");
+        assert_eq!(
+            app.ui.detached_canvases.bounds(canvas),
+            Some(crate::detached_canvases::CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] }),
+            "a patch to serialized bounds is still applied",
+        );
+        assert_eq!(app.ui.detached_canvases.bounds(other_canvas), Some(other_bounds), "the other canvas keeps its saved placement");
+    }
+
+    #[test]
+    fn ui_set_keeps_previous_bounds_when_an_explicit_canvas_size_is_invalid() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let canvas = crate::detached_canvases::Canvas::TwoD;
+        let other_canvas = crate::detached_canvases::Canvas::ThreeD;
+        let swap_views = !app.ui.swap_views;
+        let previous = crate::detached_canvases::CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
+        let other_bounds = crate::detached_canvases::CanvasBounds { position: Some([50.0, 60.0]), size: [800.0, 600.0] };
+        app.ui.detached_canvases.set_detached(canvas, true);
+        app.ui.detached_canvases.remember_bounds(canvas, previous);
+        app.ui.detached_canvases.remember_bounds(other_canvas, other_bounds);
+        app.ui.detached_canvases.update_child_stroke(false, true);
+
+        let set = handle(
+            &mut app,
+            &ctx,
+            "ui.set",
+            &json!({"swap_views": swap_views, "detached_canvases": {"two_d_bounds": {"position": [30.0, 40.0], "size": [0.0, -1.0]}}}),
+        );
+
+        assert_eq!(set["ok"], true, "an invalid placement does not prevent unrelated UI updates: {set}");
+        assert_eq!(app.ui.swap_views, swap_views, "the unrelated field in the patch is applied");
+        assert_eq!(app.ui.detached_canvases.bounds(canvas), Some(previous), "the last valid placement remains available");
+        assert_eq!(app.ui.detached_canvases.bounds(other_canvas), Some(other_bounds), "the other canvas is unchanged");
+        assert_eq!(app.ui.detached_canvases.window_bounds(), Some(previous), "the active native window keeps its live geometry");
+        assert_eq!(app.ui.detached_canvases.owner(), Some(canvas), "the patch keeps the active canvas owner");
+        assert!(app.ui.detached_canvases.child_stroke(), "the patch keeps the active canvas stroke");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_active_canvas_bounds_patch_commands_the_existing_child_viewport() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let canvas = crate::detached_canvases::Canvas::TwoD;
+        let old = crate::detached_canvases::CanvasBounds { position: Some([10.0, 20.0]), size: [400.0, 300.0] };
+        let requested = crate::detached_canvases::CanvasBounds { position: Some([30.0, 40.0]), size: [640.0, 480.0] };
+        app.ui.detached_canvases.set_detached(canvas, true);
+        app.ui.detached_canvases.remember_bounds(canvas, old);
+
+        ctx.set_embed_viewports(false);
+        let child = egui::ViewportId::from_hash_of("detached-canvas");
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+            ctx.show_viewport_deferred(child, egui::ViewportBuilder::default(), |_, _| {});
+            let set = handle(&mut app, &ctx, "ui.set", &json!({"detached_canvases": {"two_d_bounds": requested}}));
+            assert_eq!(set["ok"], true, "{set}");
+        });
+
+        let commands = &output.viewport_output.get(&child).expect("the active child receives commands").commands;
+        assert!(commands.contains(&egui::ViewportCommand::InnerSize(egui::vec2(640.0, 480.0))));
+        assert!(commands.contains(&egui::ViewportCommand::OuterPosition(egui::pos2(30.0, 40.0))));
+        assert!(app.ui.detached_canvases.detached(canvas), "the update preserves the active child owner");
+        assert_eq!(app.ui.detached_canvases.window_bounds(), Some(requested));
+
+        // The active child can report the previous runtime bounds for more than one frame after
+        // the command. Keep the explicit saved bounds through both stale readbacks.
+        app.ui.detached_canvases.remember_bounds(canvas, old);
+        assert_eq!(app.ui.detached_canvases.bounds(canvas), Some(requested));
+        app.ui.detached_canvases.remember_bounds(canvas, old);
+        assert_eq!(app.ui.detached_canvases.bounds(canvas), Some(requested));
+
+        // Once the native child confirms the command, a later reopen uses that geometry.
+        app.ui.detached_canvases.remember_bounds(canvas, requested);
+        app.ui.detached_canvases.set_detached(canvas, false);
+        app.ui.detached_canvases.set_detached(canvas, true);
+        assert_eq!(app.ui.detached_canvases.window_bounds(), Some(requested));
+
+        // This unit test does not submit the UI texture changes to a renderer.
+        output.textures_delta.clear();
     }
 
     /// With `--read-root`/`--write-root`, the person's `--control` channel refuses commands that

@@ -140,6 +140,10 @@ pub const CATALOG: &[Item] = &[
     it("Window", "Hide UI", TOGGLE_PANELS, Some("Tab")),
     it("Window", "Reset UI", "ui.resetUi", None),
     it("Viewport", "Display Material", "viewport.displayMaterial", Some("M")),
+    it("Viewport", "Detach 3D View", "ui.viewport.detach3d", None),
+    it("Viewport", "Detach 2D View", "ui.viewport.detach2d", None),
+    it("Viewport", "Swap Views", "ui.layout.swap", None),
+    sep("Viewport"),
     it("Viewport", "Display Next Channel", "viewport.nextChannel", Some("C")),
     it("Viewport", "Display Previous Channel", "viewport.previousChannel", Some("Shift+C")),
     it("Viewport", "Display Next Mesh Map", "viewport.nextMeshMap", Some("B")),
@@ -180,7 +184,18 @@ fn is_ui(id: &str) -> bool {
 
 /// Shell items that act on the open project: greyed while none is open
 fn ui_needs_project(id: &str) -> bool {
-    matches!(id, "ui.export" | "ui.projectConfig" | "ui.uvChecker" | "ui.mode.bake" | "ui.mode.paint" | "ui.mode.render" | "ui.saveAsTemplate")
+    matches!(
+        id,
+        "ui.export"
+            | "ui.projectConfig"
+            | "ui.uvChecker"
+            | "ui.viewport.detach3d"
+            | "ui.viewport.detach2d"
+            | "ui.mode.bake"
+            | "ui.mode.paint"
+            | "ui.mode.render"
+            | "ui.saveAsTemplate"
+    )
 }
 
 /// Menu items the reference has and TextureCraft has no function for yet: shown greyed with the
@@ -215,6 +230,17 @@ fn tool_of(id: &str) -> Option<Tool> {
 
 /// Whether an item can run now
 pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
+    if matches!(id, "ui.layout.split" | "ui.layout.3d" | "ui.layout.2d") && app.ui.detached_canvases.any_detached() {
+        return false;
+    }
+
+    if matches!(id, "ui.viewport.detach3d" | "ui.viewport.detach2d") {
+        #[cfg(target_arch = "wasm32")]
+        return false;
+        #[cfg(not(target_arch = "wasm32"))]
+        return app.session.project_open && !app.session.stroke_active();
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     if app.save_job.is_some() && crate::manual_save::is_save(id) {
         return false;
@@ -412,7 +438,15 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.layout.split" => app.ui.layout = ViewLayout::Split,
         "ui.layout.3d" => app.ui.layout = ViewLayout::Only3D,
         "ui.layout.2d" => app.ui.layout = ViewLayout::Only2D,
-        "ui.layout.swap" => app.ui.swap_views = !app.ui.swap_views,
+        "ui.viewport.detach3d" => toggle_canvas(app, crate::detached_canvases::Canvas::ThreeD),
+        "ui.viewport.detach2d" => toggle_canvas(app, crate::detached_canvases::Canvas::TwoD),
+        "ui.layout.swap" => {
+            if app.ui.detached_canvases.any_detached() {
+                app.clear_canvas_popups(egui::ViewportId::from_hash_of("detached-canvas"));
+                app.ui.detached_canvases.swap();
+            }
+            app.ui.swap_views = !app.ui.swap_views;
+        }
         "ui.bake.highPolyCage" => app.ui.bake_visualization.toggle_hiding(),
         "ui.help.shortcuts" => {
             app.ui.windows.settings = true;
@@ -451,6 +485,8 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
 /// `window.toggle_panels` is the shell's own state, which [`command_states`] reads from the shell.
 pub fn checked(app: &TextureCraftApp, id: &str) -> Option<bool> {
     match id {
+        "ui.viewport.detach3d" => Some(app.ui.detached_canvases.detached(crate::detached_canvases::Canvas::ThreeD)),
+        "ui.viewport.detach2d" => Some(app.ui.detached_canvases.detached(crate::detached_canvases::Canvas::TwoD)),
         "viewport.quickMask" => Some(!app.session.project_open || app.session.quick_mask.enabled),
         "ui.navButtons" => Some(app.ui.nav_buttons),
         "ui.toolbar.docks" => Some(app.ui.toolbar_docks),
@@ -741,4 +777,147 @@ fn run_shortcut(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     }
 
     invoke(app, ctx, effect_command(app, id));
+}
+
+/// Run shortcuts from a native child through the same fired-command queue as the root window.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, events: Vec<egui::Event>, held: egui::Modifiers) {
+    use craft::keymap::{Active, KeyInput, Layout, Lookup};
+    use craft::ui::runtime::overlay::{OpenFilter, any_open};
+
+    if events.is_empty() || any_open(ctx, OpenFilter::Keys) {
+        return;
+    }
+    let platform = app.bindings.platform();
+    let layout = Layout::new();
+    let time = ctx.input(|input| input.time);
+    let fired = events
+        .into_iter()
+        .filter_map(|event| {
+            let event = clipboard_key(&event, held).unwrap_or(event);
+            if !matches!(event, egui::Event::Key { pressed: true, .. }) {
+                return None;
+            }
+            let input = KeyInput::from_egui(&event, platform)?;
+            let chord = layout.resolve(&input)?;
+            let command = match app.bindings.map().lookup(&chord, false, &Active::NONE) {
+                Lookup::Run(command) => command,
+                Lookup::Cycle(commands) => commands.into_iter().next()?,
+                _ => return None,
+            };
+            let command = CommandRef::new(command.id);
+            if ChromeCommand::from_ref(&command).is_some() {
+                // The root runtime fires window-shell commands through its input stage. A detached
+                // child has already left that stage, so re-enter through the same shell route as
+                // the Hide UI menu item instead of dropping the command in `run_fired`.
+                invoke(app, ctx, &command.id);
+                return None;
+            }
+            Some(Fired::new(command, FireSource::Key, FirePhase::Press, time))
+        })
+        .collect();
+    run_fired(app, ctx, fired);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn clipboard_key(event: &egui::Event, held: egui::Modifiers) -> Option<egui::Event> {
+    let shift_insert_or_delete = held.shift && !(held.command || held.ctrl || held.mac_cmd || held.alt);
+    let key = match event {
+        egui::Event::Copy => egui::Key::C,
+        egui::Event::Cut if shift_insert_or_delete => egui::Key::Delete,
+        egui::Event::Cut => egui::Key::X,
+        egui::Event::Paste(_) | egui::Event::PasteImage(_) if shift_insert_or_delete => egui::Key::Insert,
+        egui::Event::Paste(_) | egui::Event::PasteImage(_) => egui::Key::V,
+        _ => return None,
+    };
+    let modifiers = if shift_insert_or_delete && matches!(event, egui::Event::Cut | egui::Event::Paste(_) | egui::Event::PasteImage(_)) {
+        held
+    } else {
+        held | egui::Modifiers::COMMAND
+    };
+    Some(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers })
+}
+
+/// Toggle the one native viewport child, retaining its last bounds and clearing popups owned by it.
+fn toggle_canvas(app: &mut TextureCraftApp, canvas: crate::detached_canvases::Canvas) {
+    if app.session.stroke_active() {
+        return;
+    }
+    let window = egui::ViewportId::from_hash_of("detached-canvas");
+    if app.ui.detached_canvases.any_detached() {
+        app.clear_canvas_popups(window);
+    }
+    let detached = !app.ui.detached_canvases.detached(canvas);
+    app.ui.detached_canvases.set_detached(canvas, detached);
+    if detached {
+        app.ui.layout = ViewLayout::Split;
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod forwarded_shortcut_tests {
+    use super::*;
+    use egui::{Event, Key, Modifiers};
+    use egui_kittest::Harness;
+
+    fn harness() -> texturecraft_engine::Result<Harness<'static, TextureCraftApp>> {
+        let session = texturecraft_engine::sample_session(256, 64)?;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1600.0, 960.0))
+            .with_context_setup(crate::framework::install_headless)
+            .build_eframe(|context| TextureCraftApp::new(context, session));
+        harness.run_steps(4);
+        Ok(harness)
+    }
+
+    fn forward(harness: &mut Harness<'_, TextureCraftApp>, event: Event, held: Modifiers) {
+        let context = harness.ctx.clone();
+        forwarded_shortcuts(harness.state_mut(), &context, vec![event], held);
+        harness.run_steps(3);
+    }
+
+    fn bind(harness: &mut Harness<'_, TextureCraftApp>, chord: &str) {
+        let app = harness.state_mut();
+        app.ui.keymap.insert("ui.layout.3d".into(), chord.into());
+        let platform = app.bindings.platform();
+        app.bindings.sync(&app.ui.keymap, platform);
+    }
+
+    #[test]
+    fn forwarded_tab_toggles_the_root_shell() -> texturecraft_engine::Result<()> {
+        let mut harness = harness()?;
+        let hidden = |harness: &Harness<'_, TextureCraftApp>| craft::ui::shell::chrome_state(&harness.ctx, egui::ViewportId::ROOT).chrome_hidden;
+        assert!(!hidden(&harness), "the panels are shown before the forwarded shortcut");
+
+        forward(&mut harness, Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }, Modifiers::NONE);
+        assert!(hidden(&harness), "the forwarded Hide UI shortcut reaches the shell command path");
+        Ok(())
+    }
+
+    #[test]
+    fn shifted_clipboard_events_resolve_insert_and_delete_bindings() -> texturecraft_engine::Result<()> {
+        for (event, binding) in [(Event::Paste("Layer".into()), "Shift+Insert"), (Event::Cut, "Shift+Delete")] {
+            let mut harness = harness()?;
+            bind(&mut harness, binding);
+            harness.run_steps(2);
+            assert_ne!(harness.state().ui.layout, crate::state::ViewLayout::Only3D, "{binding} did not run before its event");
+
+            forward(&mut harness, event, Modifiers::SHIFT);
+
+            assert_eq!(harness.state().ui.layout, crate::state::ViewLayout::Only3D, "the child event resolves the stored {binding} chord");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shifted_clipboard_events_keep_command_shift_paste_binding() -> texturecraft_engine::Result<()> {
+        let mut harness = harness()?;
+        bind(&mut harness, "Ctrl+Shift+V");
+        harness.run_steps(2);
+
+        forward(&mut harness, Event::Paste("Layer".into()), Modifiers::COMMAND | Modifiers::SHIFT);
+
+        assert_eq!(harness.state().ui.layout, crate::state::ViewLayout::Only3D, "Ctrl+Shift+V remains distinct from Shift+Insert");
+        Ok(())
+    }
 }

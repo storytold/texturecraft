@@ -7,7 +7,7 @@ use craft::ui::contract::{Props as _, Show as _};
 use craft::ui::display::Picture;
 use craft::ui::list::ThumbAspect;
 use craft::ui::runtime::pointer;
-use egui::{Pos2, Ui};
+use egui::{Pos2, Ui, ViewportId};
 use serde_json::{Value, json};
 use texturecraft_engine::StackTarget;
 use texturecraft_engine::core::{EffectKind, LayerId, LayerKind, Projection};
@@ -83,30 +83,76 @@ const HAND: IconId = IconId::new("hand");
 
 /// Move on model on `target`'s preview `picture`: a pad that holds the pointer; while it is held down its drags and wheel move the projection
 pub(crate) fn pad(app: &mut TextureCraftApp, ui: &mut Ui, picture: Picture<'_>, target: MoveOnModel) {
-    let held = app.moving_on_model.map(|hold| hold.target) == Some(target);
+    let viewport = ui.ctx().viewport_id();
+    let held = app.moving_on_model.is_some_and(|hold| hold.viewport == viewport && hold.target == target);
     let mut button = Button::new(tr("Move on model")).picture(ThumbAspect::SQUARE, picture).trailing_icon(HAND).holds_pointer();
     if !held {
         button = button.tooltip(tr("Hold and drag to slide the projection; Shift or the right button turns it, the wheel scales it"));
     }
     let output = button.show(ui);
-    let Some(phase) = output.gesture else { return };
-
-    match phase {
-        GesturePhase::Begin => {
-            if target.projection_editor(app).is_some() {
-                app.moving_on_model = Some(MoveHold::new(target));
-            }
+    if craft::ui::runtime::measure::active(ui.ctx()) {
+        return;
+    }
+    let pad: egui::Id = output.response.id;
+    match output.gesture {
+        Some(GesturePhase::Begin) => {
+            begin_hold(app, viewport, target, pad);
         }
-        GesturePhase::Update => {
+        Some(GesturePhase::Update) => {
             // The pad's own press and wheel share are this pass's input: a second pass of the frame reports no motion and no wheel
             let mods = pointer::mods(ui.ctx());
             let turn = mods.shift || pointer::press_state(ui.ctx()).buttons.contains(Buttons::SECONDARY);
             let to = output.response.rect.center() + output.drag_delta;
-            hold(app, target, to - output.drag_delta, to, turn, output.wheel.y);
+            hold(app, viewport, pad, target, (to - output.drag_delta, to), turn, output.wheel.y);
         }
         // A release, a window blur or the pad going away (its press cancelled) all end the hold where it is: what it did stays its one undo step, so a cancel reverts nothing
-        GesturePhase::Commit | GesturePhase::Cancel if held => app.moving_on_model = None,
+        Some(GesturePhase::Commit | GesturePhase::Cancel) => end_owned_hold(app, viewport, pad, target),
         _ => {}
+    }
+    note_pad_rendered(app, viewport, target, pad);
+}
+
+fn owns_hold(app: &TextureCraftApp, viewport: ViewportId, pad: egui::Id, target: MoveOnModel) -> bool {
+    app.moving_on_model.is_some_and(|hold| hold.viewport == viewport && hold.pad == pad && hold.target == target)
+}
+
+fn begin_hold(app: &mut TextureCraftApp, viewport: ViewportId, target: MoveOnModel, pad: egui::Id) {
+    if app.moving_on_model.is_none() && target.projection_editor(app).is_some() {
+        app.moving_on_model = Some(MoveHold::new(target, viewport, pad));
+    }
+}
+
+fn end_owned_hold(app: &mut TextureCraftApp, viewport: ViewportId, pad: egui::Id, target: MoveOnModel) {
+    if owns_hold(app, viewport, pad, target) {
+        app.moving_on_model = None;
+    }
+}
+
+/// Mark the exact active pad when it is mounted in its owner's real UI pass.
+fn note_pad_rendered(app: &mut TextureCraftApp, viewport: ViewportId, target: MoveOnModel, pad: egui::Id) {
+    if let Some(hold) = app.moving_on_model.as_mut().filter(|hold| hold.viewport == viewport && hold.target == target && hold.pad == pad) {
+        hold.pad_seen_in_pass = true;
+    }
+}
+
+/// Begin tracking whether the active pad is present in this viewport's shown pass.
+pub(crate) fn begin_viewport_pass(app: &mut TextureCraftApp, viewport: ViewportId) {
+    if let Some(hold) = app.moving_on_model.as_mut().filter(|hold| hold.viewport == viewport) {
+        hold.pad_seen_in_pass = false;
+    }
+}
+
+/// Release a hold whose exact owner pad was absent from the completed viewport pass.
+pub(crate) fn end_viewport_pass(app: &mut TextureCraftApp, viewport: ViewportId) {
+    if app.moving_on_model.is_some_and(|hold| hold.viewport == viewport && !hold.pad_seen_in_pass) {
+        app.moving_on_model = None;
+    }
+}
+
+/// A native viewport teardown or canvas swap ends only a hold started by that viewport.
+pub(crate) fn end_for_viewport(app: &mut TextureCraftApp, viewport: ViewportId) {
+    if app.moving_on_model.is_some_and(|hold| hold.viewport == viewport) {
+        app.moving_on_model = None;
     }
 }
 
@@ -125,8 +171,9 @@ pub(crate) fn end_when_gone(app: &mut TextureCraftApp) {
 }
 
 /// One pass of a held pad: a pointer move from `from` to `to` slides or with `turn` turns the projection, `wheel` points scale it, each edit joining the hold's undo step
-fn hold(app: &mut TextureCraftApp, target: MoveOnModel, from: Pos2, to: Pos2, turn: bool, wheel: f32) {
-    let Some(mut held) = app.moving_on_model.filter(|hold| hold.target == target) else { return };
+fn hold(app: &mut TextureCraftApp, viewport: ViewportId, pad: egui::Id, target: MoveOnModel, motion: (Pos2, Pos2), turn: bool, wheel: f32) {
+    let Some(mut held) = app.moving_on_model.filter(|hold| hold.viewport == viewport && hold.pad == pad && hold.target == target) else { return };
+    let (from, to) = motion;
     // PLAN: the app field holding the 3D view's last shown `CanvasSpace` (L-60) is viewport-w6's; this reads it as `scene_space: Option<CanvasSpace>`
     let Some(space) = app.scene_space else { return };
 
@@ -265,6 +312,91 @@ mod tests {
     /// The fill the running hold moves
     fn held(harness: &Harness) -> Option<MoveOnModel> {
         harness.state().moving_on_model.map(|hold| hold.target)
+    }
+
+    #[test]
+    fn switching_to_baking_hides_root_properties_and_releases_move_hold() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("triplanar");
+        let target = MoveOnModel::layer(layer);
+
+        press_the_button(&mut harness);
+        assert_eq!(held(&harness), Some(target), "the real root Properties pad starts the hold");
+        assert!(target.projection_editor(harness.state()).is_some(), "the fill exists before navigation");
+
+        harness.state_mut().ui.mode = crate::state::Mode::Baking;
+        harness.run_steps(1);
+
+        assert!(harness.query_by_label("Move on model").is_none(), "Baking hides the Properties pad");
+        assert!(target.projection_editor(harness.state()).is_some(), "changing modes leaves the fill target intact");
+        assert_eq!(held(&harness), None, "the root viewport pass releases the hold after Properties disappears");
+    }
+
+    #[test]
+    fn another_viewport_cannot_preempt_update_or_end_a_move_hold() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("triplanar");
+        let target = MoveOnModel::layer(layer);
+        let owner = ViewportId::from_hash_of("detached-canvas");
+        let other = ViewportId::ROOT;
+        let pad = egui::Id::unique("owner-pad");
+        let other_pad = egui::Id::unique("other-pad");
+        let before = projection(&harness, layer);
+        begin_hold(harness.state_mut(), owner, target, pad);
+        let started = harness.state().moving_on_model;
+
+        begin_hold(harness.state_mut(), other, target, other_pad);
+        hold(harness.state_mut(), other, other_pad, target, (Pos2::ZERO, Pos2::new(80.0, 40.0)), false, 120.0);
+        end_owned_hold(harness.state_mut(), other, other_pad, target);
+        harness.state_mut().clear_canvas_popups(other);
+
+        assert_eq!(harness.state().moving_on_model, started, "another viewport cannot replace or end the owner hold");
+        assert!(holding(harness.state()), "the shared projection remains globally protected while its pad is held");
+        assert_eq!(projection(&harness, layer), before, "another viewport cannot edit the held projection");
+
+        hold(harness.state_mut(), owner, pad, target, (Pos2::ZERO, Pos2::ZERO), false, 120.0);
+        assert_ne!(projection(&harness, layer), before, "the owning pad can still change the projection");
+        harness.state_mut().clear_canvas_popups(owner);
+        assert_eq!(harness.state().moving_on_model, None, "the owning viewport teardown ends its hold");
+    }
+
+    #[test]
+    fn omission_of_the_owner_pad_ends_the_hold_only_in_its_own_viewport_pass() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("triplanar");
+        let target = MoveOnModel::layer(layer);
+        let owner = ViewportId::from_hash_of("detached-canvas");
+        let other = ViewportId::ROOT;
+        let pad = egui::Id::unique("move-pad");
+        begin_hold(harness.state_mut(), owner, target, pad);
+
+        begin_viewport_pass(harness.state_mut(), owner);
+        note_pad_rendered(harness.state_mut(), owner, target, pad);
+        end_viewport_pass(harness.state_mut(), owner);
+        assert!(harness.state().moving_on_model.is_some(), "the mounted owner pad keeps its hold");
+
+        begin_viewport_pass(harness.state_mut(), other);
+        end_viewport_pass(harness.state_mut(), other);
+        assert!(harness.state().moving_on_model.is_some(), "a foreign pass cannot clear the hold");
+        assert!(target.projection_editor(harness.state()).is_some(), "the target remains valid throughout");
+
+        let before = projection(&harness, layer);
+        begin_viewport_pass(harness.state_mut(), owner);
+        let other_pad = egui::Id::unique("same-window-other-pad");
+        hold(harness.state_mut(), owner, other_pad, target, (Pos2::ZERO, Pos2::new(80.0, 40.0)), false, 120.0);
+        end_owned_hold(harness.state_mut(), owner, other_pad, target);
+        note_pad_rendered(harness.state_mut(), owner, target, other_pad);
+        assert!(harness.state().moving_on_model.is_some(), "another pad cannot end the owner's gesture");
+        end_viewport_pass(harness.state_mut(), owner);
+        assert_eq!(harness.state().moving_on_model, None, "another pad for the same target does not keep the owner hold alive");
+        assert_eq!(projection(&harness, layer), before, "another pad cannot consume the hold's gesture");
+        assert!(target.projection_editor(harness.state()).is_some(), "same-window cleanup does not depend on target removal");
+
+        begin_hold(harness.state_mut(), owner, target, pad);
+        begin_viewport_pass(harness.state_mut(), owner);
+        end_viewport_pass(harness.state_mut(), owner);
+        assert_eq!(harness.state().moving_on_model, None, "the owner pass releases the hold when its pad is omitted");
+        assert!(target.projection_editor(harness.state()).is_some(), "cleanup does not depend on target removal");
     }
 
     /// Presses or lets go of `button` at `at` with `modifiers` held, and runs a frame

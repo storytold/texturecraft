@@ -869,6 +869,25 @@ impl DockPanels<Panel> for Panels<'_> {
     }
 }
 
+/// Track which native viewport last held keyboard focus while immediate children are shown.
+pub(crate) fn note_focus(context: &egui::Context, focused_windows: &mut Vec<egui::ViewportId>) {
+    let window = context.viewport_id();
+    focused_windows.retain(|focused| *focused != window);
+    if crate::framework::widget_has_keyboard(context) {
+        focused_windows.push(window);
+    }
+}
+
+/// Read child-window keyboard events that are not currently owned by a focused text or UI widget.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn forwarded_events(context: &egui::Context, window: egui::ViewportId, focused_windows: &[egui::ViewportId]) -> (Vec<egui::Event>, egui::Modifiers) {
+    use egui::Event;
+    let focused = focused_windows.contains(&window);
+    let forwarded =
+        |event: &&Event| !focused && matches!(event, Event::Key { .. } | Event::Text(_) | Event::Copy | Event::Cut | Event::Paste(_) | Event::PasteImage(_));
+    context.input_for(window, |input| (input.events.iter().filter(forwarded).cloned().collect(), input.modifiers))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
