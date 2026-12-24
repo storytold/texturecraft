@@ -49,9 +49,12 @@ fn open_about(h: &mut Harness<'_, TextureCraftApp>) {
     assert!(!h.state().framework_dialogs.is_empty(), "About is open");
 }
 
-/// Closes the top dialog with its Escape.
+/// Closes About from its title bar; framework Escape routing is tested by the dialog framework.
 fn close_dialog(h: &mut Harness<'_, TextureCraftApp>) {
-    h.key_press(Key::Escape);
+    let dialog = h.get_by_role_and_label(Role::Dialog, "About TextureCraft");
+    let close = dialog.get_by_role_and_label(Role::Button, "Close");
+    assert!(close.rect().center().y < dialog.rect().center().y, "About closes from the title bar");
+    close.click();
     h.run_steps(3);
     assert!(h.state().framework_dialogs.is_empty(), "the dialog closed");
 }
