@@ -498,7 +498,8 @@ pub struct TextureCraftApp {
     pub moving_on_model: Option<move_hold::MoveHold>,
     /// The Properties popup a right click in a view opens.
     pub properties_popup: properties_popup::PropertiesPopup,
-    /// A view press answered or ended a waiting pick: the Properties popup stays open until that press's button is up.
+    /// A view press answered or ended a waiting pick: the Properties popup and the dock's flyout stay open until that
+    /// press's button is up.
     pub(crate) pick_press_held: bool,
     /// The generator whose point the next click on the model places.
     pub(crate) generator_point_pick: Option<generator_point_pick::GeneratorPointPick>,
@@ -525,6 +526,8 @@ pub struct TextureCraftApp {
     pub(crate) uv_canvas: Option<egui::Id>,
     /// The one eyedropper pick: on the model, or outside the app on the screen.
     pub screen_pick: craft::color_ui::ui::ScreenPick,
+    /// The Properties control that owns the pending fill guide pick
+    fill_guide_pick: Option<fill_symmetry_panel::GuidePick>,
     /// The space every colour picker's channel rows show and edit in.
     pub(crate) picker_space: craft::color_ui::ui::ShownSpace,
     /// The colour model every colour picker shows.
@@ -776,6 +779,7 @@ impl TextureCraftApp {
             scene_canvas: None,
             uv_canvas: None,
             screen_pick: craft::color_ui::ui::ScreenPick::new(),
+            fill_guide_pick: None,
             picker_space: Default::default(),
             picker_model: None,
             render_state: cc.wgpu_render_state.clone(),
@@ -887,6 +891,8 @@ impl TextureCraftApp {
     fn project_replaced(&mut self) {
         // A glide still running would carry the old project's camera into the new one
         self.camera_glide = None;
+        // Closed under a held eyedropper press, the empty viewport never sees the release and flyouts would stay open
+        self.pick_press_held = false;
         pbr_import::discard(self);
         self.discard_resize();
         #[cfg(not(target_arch = "wasm32"))]
@@ -1876,6 +1882,7 @@ impl eframe::App for TextureCraftApp {
         menus::run_fired(self, ctx, fired);
 
         // A pick whose project changed is cancelled
+        fill_symmetry_panel::sync_pick(self, ctx);
         self.screen_pick.tick(ctx, self.session.project_id);
         move_on_model::end_when_gone(self);
         export_window::logic(self);
@@ -1969,6 +1976,7 @@ impl eframe::App for TextureCraftApp {
         }
 
         windows::show(self, ui);
+        fill_symmetry_panel::finish_hidden_pick(self, &ctx);
         notices::show(self, ui);
         #[cfg(any(target_os = "macos", test))]
         menus::native::sync(self, ui.ctx());

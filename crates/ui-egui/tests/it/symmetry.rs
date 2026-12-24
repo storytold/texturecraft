@@ -257,6 +257,10 @@ fn a_paint_stroke_can_cross_and_end_on_a_symmetry_handle() {
     hold_drag(&mut harness, from, center);
     release(&mut harness, center);
 
+    // A submitted GPU stroke can still be waiting for its readback after two frames
+    if harness.state().session.releasing_stroke().is_some() {
+        crate::step_until(&mut harness, "the symmetry stroke readback", |app| app.session.releasing_stroke().is_none());
+    }
     assert!(!harness.state().session.stroke_active(), "releasing over the handle must finish painting");
     assert_eq!(harness.state().session.history_labels().len(), history + 1);
     assert_eq!(harness.state().session.tool.brush.symmetry.offset, [0.0; 3]);

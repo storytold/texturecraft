@@ -6,6 +6,7 @@ use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use texturecraft_engine::core::{FillSymmetry, LayerId, SymmetryKind};
 use texturecraft_ui_egui::TextureCraftApp;
+use texturecraft_ui_egui::docking::{Dock, Panel};
 
 use crate::fill_support::{click_label, click_node, fill_app, fill_of};
 use crate::filter_support::{along, click_at, drag, undo_depth};
@@ -47,6 +48,171 @@ fn click_symmetry_switch(harness: &mut Harness<'_, TextureCraftApp>) {
     let at = harness.get_by_role_and_label(Role::Group, "Symmetry").get_by_role_and_label(Role::Switch, "Enable").rect().center();
     click_at(harness, at);
     harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn fill_guide_resets_only_the_requested_values_in_one_step() {
+    let (mut h, layer) = app_with_radial();
+    h.state_mut().run(
+        "layer.fill.projection",
+        json!({
+            "layer": layer, "symmetryAxis": "y", "flipCopy": [true, false],
+            "axisPosition": [0.2, 0.3, -0.5], "symmetryCount": 11, "angleSpan": 140
+        }),
+    );
+    h.run_steps(SETTLE_FRAMES);
+    let initial = symmetry(&h, layer);
+    let depth = undo_depth(&h);
+    click_node(&mut h, Role::Button, "Reset count and angle span");
+    let reset = FillSymmetry { count: 6, span: 360.0, ..initial };
+    assert_eq!(symmetry(&h, layer), reset);
+    assert_eq!(undo_depth(&h), depth + 1);
+
+    h.get_by_role_and_label(Role::Button, "Reset axis position").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(SETTLE_FRAMES);
+    assert_eq!(symmetry(&h, layer), FillSymmetry { position: [0.0; 3], ..reset });
+    assert_eq!(undo_depth(&h), depth + 2);
+    click_node(&mut h, Role::Button, "Reset axis position");
+    assert_eq!(undo_depth(&h), depth + 2);
+    crate::filter_support::undo(&mut h);
+    assert_eq!(symmetry(&h, layer), reset);
+    crate::filter_support::undo(&mut h);
+    assert_eq!(symmetry(&h, layer), initial);
+}
+
+#[test]
+fn fill_guide_is_a_display_preference_independent_of_brush_symmetry() {
+    let (mut h, layer) = app_with_radial();
+    let before = symmetry(&h, layer);
+    let brush = h.state().ui.symmetry;
+    let depth = undo_depth(&h);
+    assert!(h.query_by_role_and_label(Role::ColorWell, "Guide color").is_none());
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    h.get_by_role_and_label(Role::ColorWell, "Guide color");
+    let saved = serde_json::to_value(&h.state().ui).unwrap();
+    assert_eq!(saved["show_fill_symmetry"], true);
+    assert_eq!(h.state().ui.symmetry, brush);
+    assert_eq!(symmetry(&h, layer), before);
+    assert_eq!(undo_depth(&h), depth);
+}
+
+fn arm_guide_pick(h: &mut Harness<'_, TextureCraftApp>) {
+    let bar = h.get_by_role_and_label(Role::ColorWell, "Guide color").rect();
+    let pick = h.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| bar.y_range().contains(node.rect().center().y)).unwrap().rect();
+    click_at(h, pick.center());
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.state().screen_pick.armed().is_some());
+}
+
+#[test]
+fn guide_pick_stays_armed_when_properties_is_outside_the_hidden_dock() {
+    let (mut h, _) = app_with_radial();
+    h.state_mut().ui.toolbar_docks = false;
+    h.run_steps(SETTLE_FRAMES);
+
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    arm_guide_pick(&mut h);
+}
+
+#[test]
+fn fill_guide_hiding_the_color_bar_cancels_its_pick() {
+    let (mut h, _) = app_with_radial();
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    arm_guide_pick(&mut h);
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    assert!(h.state().screen_pick.armed().is_none(), "a hidden guide must not consume the next viewport click");
+}
+
+#[test]
+fn fill_guide_dismissing_properties_releases_the_next_click_without_hiding_the_overlay() {
+    for action in ["ui.hideUi", "ui.view.properties"] {
+        let (mut h, _) = app_with_radial();
+        click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+        arm_guide_pick(&mut h);
+        let ctx = h.ctx.clone();
+        let color = h.state().ui.fill_symmetry_color;
+        texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, action);
+        h.run_steps(1);
+        assert!(h.state().screen_pick.armed().is_none() && !h.state().screen_pick.busy(), "{action} must release both waits");
+        assert!(h.state().ui.show_fill_symmetry);
+        let at = h.state().viewport_rect.center();
+        click_at(&mut h, at);
+        texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, action);
+        h.run_steps(SETTLE_FRAMES);
+        assert_eq!(h.state().ui.fill_symmetry_color, color);
+    }
+}
+
+#[test]
+fn fill_guide_popup_owns_its_pick_with_the_docked_properties_closed() {
+    let (mut h, _) = app_with_radial();
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.properties");
+    h.run_steps(SETTLE_FRAMES);
+    let bounds = h.state().viewport_rect;
+    h.state_mut().properties_popup = texturecraft_ui_egui::properties_popup::PropertiesPopup { open: true, at: bounds.center(), bounds };
+    h.run_steps(SETTLE_FRAMES);
+    click_node(&mut h, Role::Tab, "Symmetry");
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    arm_guide_pick(&mut h);
+    h.state_mut().properties_popup.open = false;
+    h.run_steps(1);
+    assert!(h.state().screen_pick.armed().is_none());
+    assert!(h.state().ui.show_fill_symmetry);
+}
+
+#[test]
+fn fill_guide_flyout_stays_for_a_pick_on_the_model_and_releases_it_when_closed() {
+    let (mut h, _) = app_with_radial();
+
+    // Properties trades places with a rail panel, so it opens as a flyout from the icon column
+    let saved = serde_json::to_string(&h.state().ui.dock).unwrap();
+    let swapped = saved.replace("\"Properties\"", "\"Swap\"").replace("\"Shader\"", "\"Properties\"").replace("\"Swap\"", "\"Shader\"");
+    h.state_mut().ui.dock = Dock::from_value(serde_json::from_str(&swapped).unwrap());
+    h.run_steps(SETTLE_FRAMES);
+    crate::show_rail_panel(&mut h, "ui.view.properties", Panel::Properties);
+    click_node(&mut h, Role::Tab, "Symmetry");
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    arm_guide_pick(&mut h);
+
+    // The press on the model is the pick's: it does not dismiss the flyout the pick came from
+    let color = h.state().ui.fill_symmetry_color;
+    let model = h.state().viewport_rect.center();
+    click_at(&mut h, model);
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.state().screen_pick.armed().is_none(), "the click on the model picks");
+    assert_eq!(h.state().ui.flyout, Some(Panel::Properties));
+    assert_ne!(h.state().ui.fill_symmetry_color, color, "the guide takes the sampled colour");
+
+    arm_guide_pick(&mut h);
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.view.properties");
+    h.run_steps(1);
+    assert!(h.state().screen_pick.armed().is_none() && !h.state().screen_pick.busy(), "a closed flyout releases the pick");
+}
+
+#[test]
+fn a_flyout_collapses_again_after_the_project_closed_under_a_held_pick_press() {
+    let (mut h, _) = app_with_radial();
+    click_node(&mut h, Role::CheckBox, "Show fill symmetry in 3D");
+    arm_guide_pick(&mut h);
+
+    let model = h.state().viewport_rect.center();
+    h.drag_at(model);
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.state().screen_pick.armed().is_none(), "the press on the model picks");
+    h.state_mut().run("file.close", json!({}));
+    h.run_steps(SETTLE_FRAMES);
+    assert!(!h.state().session.project_open);
+    h.drop_at(model);
+    h.run_steps(SETTLE_FRAMES);
+
+    crate::show_rail_panel(&mut h, "ui.view.shader", Panel::Shader);
+    click_at(&mut h, model);
+    h.run_steps(SETTLE_FRAMES);
+    assert_eq!(h.state().ui.flyout, None, "a press outside the flyout collapses it");
 }
 
 #[test]
