@@ -181,6 +181,10 @@ mod tests {
         let [application, file, ..] = &bar.menus[..] else { panic!("missing menu") };
         assert_eq!(application.role, MenuRole::App);
         assert_eq!(file.role, MenuRole::File);
+        let save = bar.find(&CommandRef::new("file.save")).unwrap();
+        assert!(!save.enabled, "there is no project to save");
+        assert_eq!(save.shortcut, crate::keymap::parse("Ctrl+S"));
+        assert_eq!(bar.menus.iter().filter(|menu| menu.role == MenuRole::Window).count(), 1);
         let file = MenuBar::new(vec![file.clone()]);
         assert!(file.find(&CommandRef::with_params(RECENT_OPEN, json!({"path": recent}))).is_some());
         assert_eq!(file.find(&CommandRef::new("file.open")).unwrap().shortcut, crate::keymap::parse("Ctrl+Comma"));
