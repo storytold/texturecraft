@@ -6,13 +6,18 @@ use std::collections::{BTreeSet, HashMap};
 
 use craft::behavior::dock::SplitSize;
 use craft::behavior::{Axis, ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
+use craft::theme::TypeRole;
 use craft::theme::variant::Tone;
-use craft::ui::contract::{CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, ShowContainer as _, SizeLimits, WordSetCx as _};
+use craft::ui::contract::{
+    CollectionEvent, ColumnSpec, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits, WordSetCx as _,
+};
+use craft::ui::display::Text;
 use craft::ui::docking::SplitArea;
 use craft::ui::docking::SplitFramesCx as _;
 use craft::ui::docking::tree::FrameRules;
 use craft::ui::layout_components::Stack;
 use craft::ui::list::{EventLevel, EventList, EventListLayout, EventLog, EventLogState, EventWords, List, ListRow, LogEvent, RowInk};
+use craft::ui::primitives::Span;
 use craft::ui::runtime::env::Env;
 use egui::Ui;
 use texturecraft_engine::formats::FileFormat;
@@ -261,11 +266,91 @@ fn file_tree(ui: &mut Ui, lines: &Lines<'_>, opened: &mut Vec<(String, bool)>) {
     }
 }
 
-/// The console: one line per event, oldest first, following the newest line
+mod console_label {
+    use craft::behavior::{Input, Metrics, Proposal, Sense};
+    use craft::ui::contract::{Common, Component, Cx, MeasureCx, PaintUi, Role, Show};
+    use craft::ui::display::Text;
+    use craft::ui::style::{ComponentStyle, StyleCx};
+    use egui::{Response, Vec2};
+
+    pub(super) fn wrapped(text: Text) -> impl Show {
+        ConsoleLabel { common: Common::new(), text: Some(text) }
+    }
+
+    #[derive(Clone, Debug, PartialEq, ComponentStyle)]
+    struct ConsoleLabelStyle {
+        #[style(metrics)]
+        metrics: Metrics,
+    }
+
+    /// A wrapped label takes the row's width instead of setting the console's horizontal extent.
+    #[derive(craft::ui::contract::Component, craft::ui::contract::Props)]
+    struct ConsoleLabel {
+        #[common]
+        common: Common,
+        text: Option<Text>,
+    }
+
+    impl Component for ConsoleLabel {
+        const ROLE: Role = Role::None;
+        const INPUT: Input = Input::Display;
+        const PARTS: bool = false;
+        const STOPS: bool = false;
+        const OVERLAYS: bool = false;
+        type Style = ConsoleLabelStyle;
+        type Output = Response;
+
+        fn style(_: &StyleCx<'_>, _: ConsoleLabelStyleKey) -> Self::Style {
+            ConsoleLabelStyle { metrics: Metrics::new() }
+        }
+
+        fn sense(&self) -> Sense {
+            // The console row owns selection and focus. The wrapped label only paints.
+            Sense::empty()
+        }
+
+        fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
+            let Some(text) = &mut self.text else { return Vec2::ZERO };
+            let mut size = cx.child("text", text, cx.proposal);
+            if matches!(cx.proposal, Proposal::Ideal | Proposal::Min) {
+                size.x = 0.0;
+            }
+            size
+        }
+
+        fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
+            if let Some(text) = self.text.take() {
+                ui.child("text", cx.content_rect, text);
+            }
+        }
+
+        fn finish(self, cx: Cx<'_, Self>) -> Self::Output {
+            cx.response.clone()
+        }
+    }
+}
+
+/// The console: one row per event, oldest first, following the newest row
 fn console(ui: &mut Ui, log: &EventLog<'_>) {
-    let _ = EventList::new(tr("Console")).layout(EventListLayout::Console).show_items(ui, log, &mut |_, icx| {
+    if log.event(0).is_none() {
+        Text::new(tr("No export activity yet").to_owned()).show(ui);
+        return;
+    }
+    let _ = EventList::new(tr("Console")).size(craft::theme::ControlSize::Sm).layout(EventListLayout::Console).show_items(ui, log, &mut |_, icx| {
         let Some(event) = log.event(icx.at) else { return ListRow::spacer() };
-        event.console_row(&icx.words::<EventWords>(), icx.format())
+        let words = icx.words::<EventWords>();
+        let words = words.as_ref();
+        let message = event.message_with_count(words, icx.format());
+        let spans = match &event.strong {
+            Some(run) if message == event.message => {
+                vec![Span::new(message[..run.start].to_owned()), Span::new(message[run.clone()].to_owned()).strong(), Span::new(message[run.end..].to_owned())]
+            }
+            _ => vec![Span::new(message)],
+        };
+        // Wrap the primary label rather than adding a second copy under it. The row keeps the accessible name.
+        let text = Text::styled(spans).tone(event.level.tone()).label("");
+        let label = console_label::wrapped(text);
+        event.console_row(words, icx.format()).label("").label_spans(Vec::new()).role(TypeRole::Body).label_field(label, |_| {})
     });
 }
 

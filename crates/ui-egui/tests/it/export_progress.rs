@@ -73,10 +73,24 @@ fn export_shows_progress_logs_the_steps_and_keeps_the_window_open() {
     assert!(h.state().ui.windows.export, "the window stays open");
     assert!(h.query_by_label("Cancel").is_some() && h.query_by_label("Cancel Export").is_none());
     let lines = console(&h);
-    let set = format!("Texture set {}", sets[0]);
-    let start = lines.iter().position(|l| *l == set).unwrap();
-    assert_eq!(&lines[start..start + 5], [set.clone(), set.clone(), "Rendering the selected maps".into(), set.clone(), "Saving texture files".into()]);
-    assert!(lines[start + 6].starts_with("Saved texture "), "{lines:?}");
+    let headings: Vec<&str> = h
+        .state()
+        .ui
+        .export
+        .console
+        .iter()
+        .filter_map(|line| match line {
+            ConsoleLine::Set(name) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(headings, sets.iter().map(String::as_str).collect::<Vec<_>>(), "one heading per exported set, in order");
+    let groups = lines.split(|line| line.starts_with("Texture set ")).skip(1);
+    for (group, set) in groups.zip(&sets) {
+        assert_eq!(&group[..2], ["Rendering the selected maps", "Saving texture files"]);
+        assert!(group[2].starts_with("Saved texture "), "{set}: {group:?}");
+        assert!(group.iter().any(|line| line == "Finished writing this texture set"), "{set}: {group:?}");
+    }
     let written: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     let finished = lines.iter().position(|l| l == "Texture export complete").unwrap();
     assert_eq!(&lines[finished - 3..finished], ["Finished writing this texture set", "All selected texture sets processed", "Collecting the exported files"]);
@@ -169,6 +183,50 @@ fn the_list_is_a_tree_per_texture_set_with_the_console_beside_it() {
 
     assert!(!h.state().ui.export.console_hidden);
     assert!(h.query_all_by_label_contains("Console probe line").next().is_some());
+}
+
+#[test]
+fn the_empty_export_console_explains_that_no_activity_has_started() {
+    let (mut h, dir) = harness("empty-console");
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+
+    assert!(h.query_by_label("No export activity yet").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn long_export_console_messages_wrap_and_remain_fully_named() {
+    let (mut h, dir) = harness("wrapped-console");
+    let message = format!("Saved texture {}end", "segment ".repeat(120));
+    let set = "Wrapped console probe";
+    let heading = format!("Texture set {set}");
+    h.state_mut().ui.export.tab = 2;
+    h.state_mut().ui.export.console.extend([ConsoleLine::Step(message.clone()), ConsoleLine::Set(set.into())]);
+    h.run_steps(4);
+
+    let row = h.query_all_by_label_contains(&message).next().expect("the wrapped console line is accessible");
+    let heading_row = h.query_all_by_label_contains(&heading).next().expect("the set name is accessible");
+    let export_files = h.get_by_role_and_label(egui::Role::List, "Files to export");
+    let set = &h.state().session.doc.project.texture_sets[0].name;
+    let set_row = export_files.get_by_role_and_label(egui::Role::TreeItem, set);
+    assert!(heading_row.rect().height() < set_row.rect().height(), "a short console line is denser than a file tree row");
+    assert!(row.rect().height() > heading_row.rect().height(), "only the long message needs multiple lines");
+    assert_eq!(h.query_all_by_label_contains(&heading).count(), 1, "only the row announces the set name");
+
+    fn painted_lines(shape: &egui::Shape, message: &str) -> usize {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text() == message => text.galley.rows.len(),
+            egui::Shape::Vec(shapes) => shapes.iter().map(|shape| painted_lines(shape, message)).sum(),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().map(|clipped| painted_lines(&clipped.shape, message)).sum(),
+            _ => 0,
+        }
+    }
+
+    let lines = |message| h.output().shapes.iter().map(|clipped| painted_lines(&clipped.shape, message)).sum::<usize>();
+    assert_eq!(lines(&heading), 1, "the set name paints once");
+    assert!(lines(&message) > 1, "the full path paints on multiple lines instead of widening the console");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

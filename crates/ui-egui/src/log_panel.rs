@@ -1,15 +1,21 @@
 //! The Log panel: the session's messages under a General and an Assets tab, one per channel
 
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 
-use craft::behavior::{DisplayOrder, ItemSource, SelectionChange};
 use craft::keymap::CommandRef;
-use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Bind, CollectionEvent, Props as _, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, WordSetCx as _};
-use craft::ui::display::Divider;
-use craft::ui::list::{EventLevel, EventList, EventListLayout, EventLog, EventLogState, EventWords, ListRow, LogEvent};
+use craft::theme::TypeRole;
+use craft::ui::buttons::{ActiveLook, IconButton, TextToggleLook};
+use craft::ui::choice::Segmented;
+use craft::ui::contract::{
+    Bind, Entry, Gap, Pad, PadEdges, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, WordSetCx as _,
+};
+use craft::ui::display::{Divider, Text};
+use craft::ui::layout_components::Stack;
+use craft::ui::list::{EventLevel, EventList, EventListLayout, EventLog, EventLogState, EventWords, ListRow, LogEvent, LogListLook};
 use craft::ui::menu::{Menu, MenuItem};
-use craft::ui::tabs::{Tab, TabKind, TabStrip};
+use craft::ui::runtime::env::with_env;
+use craft::ui::style::SurfaceKind;
 use egui::Ui;
 use texturecraft_engine::log::{LogEntry, LogLevel};
 
@@ -18,23 +24,15 @@ use crate::i18n::{tr, trf};
 use crate::project_form::NOT_AVAILABLE;
 
 mod log_channel;
+mod log_width_cache;
 
 pub use log_channel::LogChannel;
+use log_width_cache::LogWidthCache;
 
-/// The tab strip's items: one tab per channel, keyed by the channel's name
-struct Channels;
-
-impl DisplayOrder<&'static str> for Channels {
-    fn len(&self) -> usize {
-        LogChannel::ALL.len()
-    }
-
-    fn key(&self, at: usize) -> &'static str {
-        LogChannel::ALL[at].name()
-    }
-}
-
-impl ItemSource<&'static str> for Channels {}
+/// The width and spacing of the Log panel's horizontal scrollbar
+const LOG_SCROLLBAR_WIDTH: f32 = 8.0;
+const LOG_SCROLLBAR_OUTER_MARGIN: f32 = 2.0;
+const LOG_SCROLLBAR_INNER_MARGIN: f32 = 1.0;
 
 /// The channel a log entry belongs to: entries about assets go to the Assets tab
 pub fn channel_of(entry: &LogEntry) -> LogChannel {
@@ -84,21 +82,19 @@ fn remove_entries(app: &mut TextureCraftApp, mut remove: impl FnMut(u64, &LogEnt
     }
 }
 
-/// The General and Assets tabs; a pick shows the channel and starts with no line selected
+/// The General and Assets tabs share the panel's available width.
 fn channel_tabs(app: &mut TextureCraftApp, ui: &mut Ui) {
-    let out = TabStrip::new(tr("Log channel").to_owned())
-        .kind(TabKind::Text)
-        .shown(app.ui.log_channel.name())
-        .show_items(ui, &Channels, &mut |name, _| Tab::new(tr(name).to_owned()));
-    for event in out.response.events {
-        if let CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } = event
-            && let Some(name) = keys.into_iter().last()
-            && let Some(channel) = LogChannel::ALL.into_iter().find(|channel| channel.name() == name)
-            && channel != app.ui.log_channel
-        {
-            app.ui.log_channel = channel;
-            app.ui.log_selection = Default::default();
-        }
+    let entries = LogChannel::ALL.map(|channel| Entry::new(channel, tr(channel.name()).to_owned()));
+    let shown = with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(TextToggleLook::new(ActiveLook::Control));
+        },
+        |ui| Segmented::new(tr("Log channel"), Bind::given(app.ui.log_channel), &entries).sizing(Sizing::FillWidth).show(ui),
+    );
+    if let Some(channel) = shown.events.committed().copied() {
+        app.ui.log_channel = channel;
+        app.ui.log_selection = Default::default();
     }
 }
 
@@ -132,7 +128,15 @@ fn menu_rows(app: &mut TextureCraftApp, ui: &mut Ui, shown: LogChannel) {
 
 /// The Log panel body (a dock tab or rail popup)
 pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
-    channel_tabs(app, ui);
+    Stack::new().fill().gap(Gap::None).pad(Pad::Control).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
+        channel_tabs(app, ui);
+        Stack::new().fill().gap(Gap::None).surface(SurfaceKind::Well).pad(Pad::Tight).show(ui, |ui, _| {
+            entries(app, ui);
+        });
+    });
+}
+
+fn entries(app: &mut TextureCraftApp, ui: &mut Ui) {
     let shown = app.ui.log_channel;
     if shown == LogChannel::Assets {
         warnings_filter(ui);
@@ -140,15 +144,77 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let events = events_of(app, shown);
     let log = EventLog::new(&events, &EventLogState::default()).oldest_first();
-    let list = EventList::new(tr("Log lines").to_owned()).layout(EventListLayout::Console).selection(Bind::bound(&mut app.ui.log_selection)).show_items(
-        ui,
-        &log,
-        &mut |_, icx| match log.event(icx.at) {
-            Some(event) => event.console_row(&icx.words::<EventWords>(), icx.format()),
-            None => ListRow::spacer(),
-        },
-    );
-    Menu::context(tr("Log menu").to_owned(), &list.response).show(ui, |ui, _| menu_rows(app, ui, shown));
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let cache_id = ui.make_persistent_id(("log-width-cache", shown.name()));
+    let mut widths = ui.ctx().data(|data| data.get_temp::<LogWidthCache>(cache_id).unwrap_or_default());
+    let widest = widths.widest(&app.session.log, app.session.log_id, ui.ctx().pixels_per_point(), font_key(ui, &font), shown, |entry| {
+        ui.painter().layout_no_wrap(entry.line(), font.clone(), ui.visuals().text_color()).size().x
+    });
+    ui.ctx().data_mut(|data| data.insert_temp(cache_id, widths));
+
+    let content_width = widest + 2.0 * ui.spacing().item_spacing.x;
+    // Register a background hit target before the list, so its rows retain pointer priority while blank viewport
+    // space still reaches the same context menu.
+    let menu_response = ui.interact(ui.available_rect_before_wrap(), ui.make_persistent_id(("log-menu", shown.name())), egui::Sense::click());
+    let old_scroll_style = ui.spacing().scroll;
+    ui.spacing_mut().scroll = egui::style::ScrollStyle {
+        bar_width: LOG_SCROLLBAR_WIDTH,
+        bar_outer_margin: LOG_SCROLLBAR_OUTER_MARGIN,
+        bar_inner_margin: LOG_SCROLLBAR_INNER_MARGIN,
+        ..egui::style::ScrollStyle::solid()
+    };
+    let scroll = egui::ScrollArea::horizontal()
+        .id_salt(("log-horizontal", shown.name()))
+        .auto_shrink([false, false])
+        .stick_to_bottom(true)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .horizontal_scroll_bar_label(tr("Log horizontal scrollbar"))
+        .show(ui, |ui| {
+            ui.spacing_mut().scroll = old_scroll_style;
+            ui.set_min_width(content_width.max(ui.available_width()));
+            if events.is_empty() {
+                if shown == LogChannel::General {
+                    Text::new(tr("No general log messages").to_owned()).show(ui);
+                }
+                None
+            } else {
+                Some(with_env(
+                    ui,
+                    |overrides| {
+                        overrides.values.set(LogListLook::Plain);
+                    },
+                    |ui| {
+                        EventList::new(tr("Log lines").to_owned())
+                            .layout(EventListLayout::Console)
+                            .selection(Bind::bound(&mut app.ui.log_selection))
+                            .show_items(ui, &log, &mut |_, icx| match log.event(icx.at) {
+                                Some(event) => event.console_row(&icx.words::<EventWords>(), icx.format()).role(TypeRole::Body),
+                                None => ListRow::spacer(),
+                            })
+                            .response
+                    },
+                ))
+            }
+        });
+    ui.spacing_mut().scroll = old_scroll_style;
+    // The EventList response only spans its measured content. Union it with the background response so the whole panel
+    // reaches the menu, including space below the last line or the empty-state message.
+    let menu_response = match scroll.inner {
+        Some(list) => menu_response.union(list),
+        None => menu_response,
+    };
+    Menu::context(tr("Log menu").to_owned(), &menu_response).show(ui, |ui, _| menu_rows(app, ui, shown));
+}
+
+/// The proportional font definitions can change when the user switches language or a font set arrives.
+fn font_key(ui: &Ui, font: &egui::FontId) -> u64 {
+    ui.fonts(|fonts| {
+        let mut hasher = std::hash::DefaultHasher::new();
+        font.size.to_bits().hash(&mut hasher);
+        font.family.hash(&mut hasher);
+        fonts.definitions().families.get(&egui::FontFamily::Proportional).hash(&mut hasher);
+        hasher.finish()
+    })
 }
 
 /// Render the session log as text, preserving each entry's occurrence time, severity and source.
