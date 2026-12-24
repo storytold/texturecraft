@@ -573,6 +573,11 @@ impl Channel {
     pub fn is_shaded(self) -> bool {
         self.index() < Channel::SHADED_COUNT
     }
+
+    /// Whether this is one of the 32 user channels (`User0`..`User31`)
+    pub fn is_user(self) -> bool {
+        (Channel::User0..=Channel::User31).contains(&self)
+    }
 }
 
 /// Storage format of a channel in a texture set (what export and the UI report).

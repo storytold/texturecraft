@@ -38,6 +38,7 @@ mod brush_pictures;
 mod brush_sheet;
 mod brush_stroke_preview;
 mod channel_manager;
+mod channel_name_edit;
 mod channel_pills;
 mod color_bar;
 mod color_management;
