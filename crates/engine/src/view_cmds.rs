@@ -1,7 +1,7 @@
 //! Edit, viewport and display commands.
 
 use serde_json::{Value, json};
-use texturecraft_core::project::{ENVIRONMENTS, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
+use texturecraft_core::project::{DomeType, ENVIRONMENTS, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
 use texturecraft_core::{BakedMap, Channel, EnvAlignment, ShadowMode, ToneMapping};
 
 use crate::commands::{CommandSpec, always, bad, boolp, can_redo, can_undo, color_param, f32p, strp, u64p, vec3};
@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Display settings",
             [],
             None,
-            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
+            "{environment?: <built-in>|resource:<image resource>, exposure?, blur?, rotation?, opacity?, toneMapping?: linear|aces, fov?, shadows?, shadowMode? (intensive|average|lightweight: the shadow map resolution), shadowOpacity? (0..1: how dark the shadows are), alignment? (world|camera: what the environment turns with), dome? (infinite|sphere|flat), domeRadius? (1..100 mesh radii), domeScale? (0.1..10 on flat ground), soloUnlit? (single-channel views flat; off: lit), aoIntensity?, bloom?, vignette?, sharpen?, grain?, postEffects?, taa?, specGloss?, parallax?, displacement? (the viewport moves the surface by the height channel), scatterColor?: [r,g,b] linear or \"#rrggbb\" sRGB, scatterRadius? (0..1 of the mesh radius), ior? (1..3, transmission), iorSpecular? (use IOR for dielectric reflectance at normal incidence in Metallic Roughness), dof?: {enabled?, focusDistance? (view depth, world units; 0 = the orbit target), aperture? (lens radius, 0..1 of the mesh radius)}, projectionGizmos? (the selected fill's projection gizmos show in the 3D view)}",
             always,
             display
         ),
@@ -305,6 +305,24 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         Some(id) => Some(EnvAlignment::parse(id).ok_or_else(|| bad("display.set", format!("unknown environment alignment `{id}` (world or camera)")))?),
         None => None,
     };
+    let current = &s.doc.project.display;
+    let dome = match p.get("dome") {
+        Some(value) => serde_json::from_value::<DomeType>(value.clone()).map_err(|_| bad("display.set", "expected dome to be infinite, sphere or flat"))?,
+        None => current.dome,
+    };
+    let dimension = |key: &str, previous: f32, range: std::ops::RangeInclusive<f32>| -> Result<f32> {
+        if p.get(key).is_none() {
+            return Ok(previous);
+        }
+        let value = f32p(p, key).ok_or_else(|| bad("display.set", format!("{key} must be a finite number")))?;
+        Ok(value.clamp(*range.start(), *range.end()))
+    };
+    let radius = dimension("domeRadius", current.dome_radius, DomeType::RADIUS)?;
+    let scale = dimension("domeScale", current.dome_scale, DomeType::SCALE)?;
+    let dome_changed = (dome, radius, scale) != (current.dome, current.dome_radius, current.dome_scale);
+    if dome_changed && s.stroke_active() {
+        return Err(bad("display.set", "finish the stroke before changing the dome"));
+    }
     let environment = strp(p, "environment").map(str::to_string);
     if let Some(name) = environment.as_deref().and_then(|picked| picked.strip_prefix(texturecraft_core::project::ENV_RESOURCE_PREFIX))
         && !s.images.contains_key(name)
@@ -359,6 +377,7 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(mode) = shadow_mode {
         settings.shadow_mode = mode;
     }
+    (settings.dome, settings.dome_radius, settings.dome_scale) = (dome, radius, scale);
     if let Some(alignment) = alignment {
         settings.env_alignment = alignment;
     }
@@ -389,7 +408,8 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // The settings the Shader Settings panel edits are saved with the project; the viewport's own settings are not
-    let saved_settings_changed = settings.ior_specular != ior_specular_before
+    let saved_settings_changed = dome_changed
+        || settings.ior_specular != ior_specular_before
         || settings.ior != ior_before
         || settings.spec_gloss != spec_gloss_before
         || settings.ao_intensity != ao_intensity_before
@@ -627,6 +647,49 @@ mod tests {
         let r = execute(&mut s, "display.set", &json!({"soloUnlit": false})).unwrap();
         assert_eq!(r["solo_unlit"], json!(false));
         assert!(!s.doc.project.display.solo_unlit);
+    }
+
+    #[test]
+    fn dome_changes_mark_the_project_and_wait_for_a_stroke() {
+        let mut s = sphere_session();
+        s.modified = false;
+        let before = s.save_revision;
+        let change = json!({"dome": "flat"});
+        execute(&mut s, "display.set", &change).unwrap();
+        assert!(s.modified && s.save_revision != before);
+        let saved = s.save_revision;
+        execute(&mut s, "display.set", &change).unwrap();
+        assert_eq!(s.save_revision, saved);
+        s.begin_stroke_uv(texturecraft_geom::glam::Vec2::splat(0.5), 1.0).unwrap();
+        let during = s.save_revision;
+        let settings = s.doc.project.display.clone();
+        let resize = json!({"domeRadius": 3.0, "opacity": 1.0});
+        assert!(execute(&mut s, "display.set", &resize).is_err());
+        assert_eq!(s.doc.project.display, settings);
+        assert_eq!(s.save_revision, during);
+        s.end_stroke().unwrap();
+        execute(&mut s, "display.set", &resize).unwrap();
+        assert_eq!(s.doc.project.display.dome_radius, 3.0);
+    }
+
+    #[test]
+    fn dome_controls_round_trip_and_reject_bad_edits_together() {
+        let mut s = sphere_session();
+        let old: texturecraft_core::DisplaySettings = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(serde_json::to_value(old).unwrap()["dome"], "Infinite");
+        let value = execute(&mut s, "display.set", &json!({"dome": "flat", "domeRadius": 4.5, "domeScale": 2.0})).unwrap();
+        assert_eq!(value["dome"], "Flat");
+        assert_eq!(value["dome_radius"], 4.5);
+        assert_eq!(value["dome_scale"], 2.0);
+        let saved: texturecraft_core::DisplaySettings = serde_json::from_value(value).unwrap();
+        for bad in [json!({"dome":"plane"}), json!({"dome":"sphere", "domeScale":true}), json!({"domeRadius":1e80})] {
+            assert!(execute(&mut s, "display.set", &bad).is_err());
+            assert_eq!(s.doc.project.display, saved);
+        }
+        let value = execute(&mut s, "display.set", &json!({"dome":"sphere", "domeRadius":0.0, "domeScale":40.0})).unwrap();
+        assert_eq!(value["dome"], "Sphere");
+        assert_eq!(value["dome_radius"], 1.0);
+        assert_eq!(value["dome_scale"], 10.0);
     }
 
     #[test]
