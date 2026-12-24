@@ -14,6 +14,7 @@ use serde_json::json;
 use texturecraft_engine::camera_cmds::{self, DEFAULT_CAMERA};
 use texturecraft_engine::core::LayerId;
 use texturecraft_engine::session::ViewMode;
+use texturecraft_engine::{StackTarget, Tool};
 
 use crate::TextureCraftApp;
 use crate::axis_gizmo::AxisGizmo;
@@ -369,6 +370,19 @@ fn arrange_members(app: &TextureCraftApp, ui: &mut Ui, view: NavView, canvas: Op
     let entries = camera_entries(app);
     let gizmo = axis_gizmo(app, canvas);
     let set_label = canvas.copied().and_then(|view| crate::uv_tile_grid::hover_label(&app.session, app.ui.uv_tile_info, &view, ui.ctx().pointer_hover_pos()));
+    let set_label = set_label.or_else(|| {
+        if !scene || app.ui.mode != Mode::Painting {
+            return None;
+        }
+        let point = ui.ctx().pointer_hover_pos()?;
+        let rect = ui.max_rect();
+        if !rect.contains(point) {
+            return None;
+        }
+        let local = point - rect.min;
+        let index = app.session.texture_set_at(texturecraft_engine::geom::glam::Vec2::new(local.x, local.y), app.session.viewport)?;
+        Some(app.session.doc.project.texture_sets.get(index)?.name.clone())
+    });
     let FurnitureOutputs { camera, tile_info, view_mode, nav, render, bake_bar, bake_card, failed_maps } = outs;
 
     let mut members = Members { placed: Vec::new(), slots: Vec::new() };
@@ -397,7 +411,11 @@ fn arrange_members(app: &TextureCraftApp, ui: &mut Ui, view: NavView, canvas: Op
     }
     // The path hint sits right of the gizmo on the bottom-start line
     members.add(super::path_overlay::hint(app), Slot::new(Bottom, Start, 0));
-    members.add(set_label.map(|text| Placed::new("set label", Text::new(text))), Slot::new(Bottom, Start, 0));
+    // Give the UV label a line to itself. Beside the gizmo a long label exceeds its
+    // half of the line and is dropped before the text can elide the set name.
+    let set_line = if scene { 0 } else { 5 };
+    members.add(set_label.map(|text| Placed::new("set label", Text::new(text).elide(craft::ui::display::Elide::Start))), Slot::new(Bottom, Start, set_line));
+    members.add(edit_label(app).map(|text| Placed::new("paint target", Text::new(text).tone(Tone::Accent))), Slot::new(Bottom, Start, 0));
     members.add(mask_badge(app), Slot::new(Bottom, Start, 1));
 
     let Members { mut placed, slots } = members;
@@ -479,10 +497,42 @@ pub(crate) fn quick_mask_shown(app: &TextureCraftApp) -> bool {
     app.ui.mode == Mode::Painting && app.session.quick_mask.editing && app.picking_id_color.is_none()
 }
 
+/// Identify the destination independently of the view mode. A mask-only preview already
+/// names its layer. Quick mask redirects brush strokes but leaves geometry edits on the layer.
+fn edit_label(app: &TextureCraftApp) -> Option<String> {
+    let session = &app.session;
+    if app.ui.mode != crate::state::Mode::Painting {
+        return None;
+    }
+
+    let id = session.selected_layer()?;
+    let project = &session.doc.project;
+    if session.tool.tool == Tool::GeometryMask {
+        let layer = project.layers.get(&id)?;
+        return Some(trf("Geometry mask: {layer}", &[("layer", &layer.name)]));
+    }
+
+    if session.quick_mask.editing {
+        return None;
+    }
+
+    let owner = match session.target {
+        StackTarget::Mask => project.mask_owner(id),
+        StackTarget::Effect(effect) if session.paints_mask() => project.effect(effect)?.0,
+        _ => return None,
+    };
+    if mask_view_layer(app) == Some(owner) {
+        return None;
+    }
+
+    let layer = project.layers.get(&owner)?;
+    Some(trf("Mask: {layer}", &[("layer", &layer.name)]))
+}
+
 /// The layer whose mask the view really displays: none while the quick mask takes over the view
 fn mask_view_layer(app: &TextureCraftApp) -> Option<LayerId> {
     match app.session.view {
-        ViewMode::Mask(layer) if !quick_mask_shown(app) => Some(layer),
+        ViewMode::Mask(layer) if !quick_mask_shown(app) => Some(app.session.doc.project.mask_owner(layer)),
         _ => None,
     }
 }

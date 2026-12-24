@@ -617,6 +617,11 @@ impl Bindings {
         self.catalog.clone()
     }
 
+    /// The current mouse shortcuts in the same form as the Settings window.
+    pub(crate) fn mouse_hint(&self, action: Mouse) -> Option<String> {
+        (!self.mouse[action as usize].is_empty()).then(|| action.describe(&self.map))
+    }
+
     pub(crate) fn mouse(&self, action: Mouse, held: egui::Modifiers) -> bool {
         let platform = self.map.platform();
         let mods = Mods::from_egui(&held, platform);
