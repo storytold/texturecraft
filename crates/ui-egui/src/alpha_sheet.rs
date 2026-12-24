@@ -10,7 +10,7 @@ use craft::ui::display::PictureSize;
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::ThumbSize;
-use craft::ui::patterns::presets::PickerField;
+use craft::ui::patterns::presets::{GroupHeads, PickerField};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::UnitKind;
 use craft::ui::sections::{DropAction, HeaderStrength, Section};
@@ -44,6 +44,12 @@ const ALPHA_SIZE_PERCENT_RANGE: RangeInclusive<f64> = 5.0..=100.0;
 /// Turn of the alpha inside the stamp, in degrees
 const ALPHA_ROTATION_RANGE: RangeInclusive<f64> = -360.0..=360.0;
 
+/// Height of the alpha picker's popup inside its edges, in points: the search field and four rows of named tiles
+const ALPHA_PICKER_HEIGHT: f32 = 368.0;
+
+/// Grid rows the alpha picker may take inside that height, more than fit, so the height alone decides
+const ALPHA_PICKER_ROWS: u16 = 12;
+
 /// Rows the text box shows before it scrolls
 const TEXT_ROWS: usize = 2;
 
@@ -74,7 +80,8 @@ fn alpha_slot(app: &mut TextureCraftApp, ui: &mut Ui) {
     let shown = DropAction::<ShelfDrag>::new(move |drag| brush_zone(drag) || image_zone(drag)).show(ui, |ui, _| {
         // PLAN: assumed as.A15 `show(ui, id, Bind<Option<K>>, &tabs, &thumbs, configure)` (assets-w8)
         let output = resource_picker::show(ui, tr("Alpha source").to_owned(), Bind::given(Some(current.clone())), &tabs, &app.thumbs, |picker| {
-            let picker = picker.field(PickerField::Card).detail(detail.clone());
+            let picker = picker.field(PickerField::Card).browser_height(ALPHA_PICKER_HEIGHT).max_rows(ALPHA_PICKER_ROWS);
+            let picker = picker.group_heads(GroupHeads::Plain).opens_up(true).detail(detail.clone());
             if clearable { picker.clear_part(tr("Clear").to_owned()) } else { picker }
         });
         picked = output.picked;

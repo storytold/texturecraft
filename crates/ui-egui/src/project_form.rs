@@ -122,9 +122,7 @@ fn ocio_rows(ui: &mut Ui, id: &str, title: &'static str, rows: &[(&'static str, 
     });
 }
 
-/// The Color management section. `value` is the dropdown's choice: Legacy shows the working color space. OpenColorIO
-/// previews disabled settings while the project continues to use Legacy. `id` keeps the section's open state apart
-/// per window.
+/// The Color management section, its open state kept per `id`; OpenColorIO only previews its settings, disabled
 pub(crate) fn color_management_section(ui: &mut Ui, id: &str, value: &mut ColorManagement) {
     let modes: Vec<Entry<ColorManagement>> = COLOR_MANAGEMENT_IDS.iter().map(|(mode, _)| Entry::new(*mode, tr(mode.label()))).collect();
     Section::new(tr("Color management")).id_salt(id).show(ui, |ui, _| {
@@ -133,7 +131,7 @@ pub(crate) fn color_management_section(ui: &mut Ui, id: &str, value: &mut ColorM
                 .help(Help::Text(tr("Legacy works in linear sRGB. OpenColorIO manages color through a configuration").into()))
                 .show(ui, |ui, _| {
                     let open_color_io = *value == ColorManagement::OpenColorIo;
-                    let select = Select::new(tr("Color management"), Bind::bound(&mut *value), &modes);
+                    let select = Select::new(tr("Color management"), Bind::bound(&mut *value), &modes).menu_rows();
                     let select = if open_color_io { select.tooltip(tr(OCIO_NOT_AVAILABLE)) } else { select };
                     select.show(ui);
                 });

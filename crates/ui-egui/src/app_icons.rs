@@ -1,6 +1,6 @@
-//! TextureCraft's own icons, drawn beside the framework's built-in catalog: the rail panels whose glyphs the catalog
-//! lacks. The documents are Phosphor Icons (regular, MIT; ATTRIBUTION.md), filled in `currentColor`, so every part
-//! takes the theme's ink. Names carry the app's prefix, because a name the catalog has is refused at registration.
+//! TextureCraft's own icons: Phosphor drawings and one of ours (ATTRIBUTION.md), all in the theme's ink
+
+// Every name starts with the app's, because registration refuses a name the framework's catalog has
 
 use craft::ui::primitives::AppIcons;
 
@@ -13,6 +13,54 @@ pub(crate) const LOG: &str = "texturecraft_log";
 /// The History panel's icon: Phosphor `clock-counter-clockwise` (the catalog's `clock` has no back arrow).
 pub(crate) const HISTORY: &str = "texturecraft_history";
 
+/// Add effect's icon: Phosphor `magic-wand`, with the sparks the catalog's `wand` lacks
+pub(crate) const ADD_EFFECT: &str = "texturecraft_add_effect";
+
+/// Add mask's icon: a square half filled corner to corner, drawn for TextureCraft
+pub(crate) const ADD_MASK: &str = "texturecraft_add_mask";
+
+/// The icon of a list's own settings: Phosphor `list`, three plain lines
+pub(crate) const LIST_SETTINGS: &str = "texturecraft_list_settings";
+
+/// Show only one texture set: Phosphor `number-circle-one`
+pub(crate) const SOLO: &str = "texturecraft_solo";
+
+/// Turn every choice of a list round: Phosphor `swap`
+pub(crate) const INVERT: &str = "texturecraft_invert";
+
+/// A generator: Phosphor `sparkle`
+pub(crate) const GENERATOR: &str = "texturecraft_generator";
+
+/// Paint: Phosphor `paint-brush`
+pub(crate) const PAINT: &str = "texturecraft_paint";
+
+/// A fill: Phosphor `paint-bucket`
+pub(crate) const FILL: &str = "texturecraft_fill";
+
+/// Levels: Phosphor `chart-bar`
+pub(crate) const LEVELS: &str = "texturecraft_levels";
+
+/// A comparison of two masks: Phosphor `scales`
+pub(crate) const COMPARE: &str = "texturecraft_compare";
+
+/// A filter: Phosphor `funnel`
+pub(crate) const FILTER: &str = "texturecraft_filter";
+
+/// A selection by colour: Phosphor `selection`
+pub(crate) const COLOR_SELECTION: &str = "texturecraft_color_selection";
+
+/// An anchor point: Phosphor `anchor`
+pub(crate) const ANCHOR: &str = "texturecraft_anchor";
+
+/// A picture as a mask: Phosphor `image`
+pub(crate) const BITMAP: &str = "texturecraft_bitmap";
+
+/// Shown: Phosphor `eye`
+pub(crate) const SHOW: &str = "texturecraft_show";
+
+/// Hidden: Phosphor `eye-slash`
+pub(crate) const HIDE: &str = "texturecraft_hide";
+
 /// The app's icon set; registered before the first pass so every `IconSpec` of these names draws.
 pub(crate) static ICONS: AppIcons = AppIcons::new(
     "texturecraft",
@@ -20,6 +68,22 @@ pub(crate) static ICONS: AppIcons = AppIcons::new(
     &[
         (EXPORT, include_bytes!("../assets/icons/export.svg")),
         (LOG, include_bytes!("../assets/icons/log.svg")),
+        (ADD_EFFECT, include_bytes!("../assets/icons/magic-wand.svg")),
+        (ADD_MASK, include_bytes!("../assets/icons/mask-half.svg")),
+        (LIST_SETTINGS, include_bytes!("../assets/icons/list.svg")),
+        (SOLO, include_bytes!("../assets/icons/number-circle-one.svg")),
+        (INVERT, include_bytes!("../assets/icons/swap.svg")),
+        (GENERATOR, include_bytes!("../assets/icons/sparkle.svg")),
+        (PAINT, include_bytes!("../assets/icons/paint-brush.svg")),
+        (FILL, include_bytes!("../assets/icons/paint-bucket.svg")),
+        (LEVELS, include_bytes!("../assets/icons/chart-bar.svg")),
+        (COMPARE, include_bytes!("../assets/icons/scales.svg")),
+        (FILTER, include_bytes!("../assets/icons/funnel.svg")),
+        (COLOR_SELECTION, include_bytes!("../assets/icons/selection.svg")),
+        (ANCHOR, include_bytes!("../assets/icons/anchor.svg")),
+        (BITMAP, include_bytes!("../assets/icons/image.svg")),
+        (SHOW, include_bytes!("../assets/icons/eye.svg")),
+        (HIDE, include_bytes!("../assets/icons/eye-slash.svg")),
         (HISTORY, include_bytes!("../assets/icons/history.svg")),
     ],
 );

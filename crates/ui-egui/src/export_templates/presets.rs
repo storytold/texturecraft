@@ -33,9 +33,10 @@ pub(super) fn list_id() -> egui::Id {
     egui::Id::unique(LIST_ID)
 }
 
-/// The Presets column: Duplicate, "−" and "+" with the template file menu in the header, the templates under it. A
-/// right click on a row offers Rename, Duplicate and Remove, then the template files. Returns what the user asked for
-/// in this pass; `tab` runs it after the column, so the unfinished-edit guard in `apply` sees every request.
+/// Width of the template list, in points: the output maps beside it keep the room for every Create button
+const LIST_WIDTH: u16 = 218;
+
+/// The Presets column and what the user asked of it, which `tab` runs after it so the guard in `apply` sees every request
 pub(super) fn column(app: &mut TextureCraftApp, ui: &mut Ui) -> Option<ListAction> {
     let selected = app.ui.export.preset.clone();
     let builtins = texturecraft_engine::formats::builtin_preset_catalog();
@@ -43,10 +44,9 @@ pub(super) fn column(app: &mut TextureCraftApp, ui: &mut Ui) -> Option<ListActio
     let user: HashSet<&str> = app.session.export_presets.list.iter().map(|preset| preset.name.as_str()).collect();
     let selected_is_user = user.contains(selected.as_str());
 
-    // The header buttons, the header menu and the list each ask for at most one action a pass; input reaches only
-    // the pass that receives it, so a second pass in the frame asks for nothing
+    // Holds one action: input reaches a single pass of the frame, and only one control in it
     let act: Cell<Option<ListAction>> = Cell::new(None);
-    Stack::new().width(LeastWidth::DockColumn).sizing(Sizing::FillHeight).show(ui, |ui, _| {
+    Stack::new().width(LeastWidth::Points(LIST_WIDTH)).sizing(Sizing::FillHeight).show(ui, |ui, _| {
         let header = Section::fixed(tr("Presets"))
             .controls(|ui, _| {
                 let duplicate = IconButton::new(IconSpec::svg(IconId::new("copy"))).label(tr("Duplicate the selected template")).show(ui);
@@ -61,8 +61,7 @@ pub(super) fn column(app: &mut TextureCraftApp, ui: &mut Ui) -> Option<ListActio
                     act.set(Some(ListAction::New));
                 }
             })
-            // PLAN: the sheet names this menu "Template actions"; the section's header menu takes the framework's
-            // own menu word, so the name is the section's.
+            // The framework names a section's header menu itself
             .actions([HeaderAction::Menu])
             .menu(|ui, _| file_rows(ui, &act, true));
         header.show(ui, |ui, _| {
@@ -86,8 +85,7 @@ pub(super) fn column(app: &mut TextureCraftApp, ui: &mut Ui) -> Option<ListActio
             let mut target = out.menu.as_ref().map(|request| request.key.clone());
             for event in out.events {
                 match event {
-                    // One selection: a pick, a toggle onto another row or a set selects that template; nothing
-                    // unselects the current one
+                    // Nothing unselects the current template
                     CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                         if let Some(name) = keys.last().filter(|name| **name != selected) {
                             act.set(Some(ListAction::Select(name.clone())));

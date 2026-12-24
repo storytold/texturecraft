@@ -86,7 +86,7 @@ fn references(project: &Project, anchor: LayerId) -> Vec<Reference> {
             let layer = project.layers.get(&layer_id)?;
             let mut name = layer.name.clone();
             let (kind, icon) = match effect {
-                None if matches!(layer.kind, LayerKind::Fill(_)) => (n_("Fill"), IconId::new("paint_bucket")),
+                None if matches!(layer.kind, LayerKind::Fill(_)) => (n_("Fill"), IconId::new(crate::app_icons::FILL)),
                 None => return None,
                 Some(effect_id) => {
                     let in_mask = layer.mask.iter().flat_map(|mask| &mask.effects).find(|effect| effect.id == effect_id);
@@ -102,8 +102,8 @@ fn references(project: &Project, anchor: LayerId) -> Vec<Reference> {
                     }
 
                     match &found.kind {
-                        EffectKind::Fill { .. } | EffectKind::Material(_) if in_content => (n_("Fill"), IconId::new("paint_bucket")),
-                        EffectKind::Fill { .. } => (n_("Mask fill"), IconId::new("paint_bucket")),
+                        EffectKind::Fill { .. } | EffectKind::Material(_) if in_content => (n_("Fill"), IconId::new(crate::app_icons::FILL)),
+                        EffectKind::Fill { .. } => (n_("Mask fill"), IconId::new(crate::app_icons::FILL)),
                         other => (other.name(), effect_icon(other)),
                     }
                 }

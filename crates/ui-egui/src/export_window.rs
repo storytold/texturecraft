@@ -196,7 +196,7 @@ fn settings_tab(app: &mut TextureCraftApp, ui: &mut Ui) {
         Divider::vertical().show(ui);
         Stack::new().fill_width().show(ui, |ui, _| match app.ui.export.page {
             Some(ts) if ts < app.session.set_count() => set_page::show(app, ui, ts),
-            _ => global_page::show(app, ui),
+            _ => crate::menu_look::joined_lists(ui, |ui| global_page::show(app, ui)),
         });
     });
 }

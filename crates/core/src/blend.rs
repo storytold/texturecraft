@@ -43,8 +43,8 @@ pub enum BlendMode {
 }
 
 impl BlendMode {
-    /// Every mode in menu order; `None` entries are the separators between menu groups.
-    pub const MENU: [Option<BlendMode>; 39] = [
+    /// Every mode in menu order; `None` entries are the separators between menu groups
+    pub const MENU: [Option<BlendMode>; 38] = [
         Some(BlendMode::Normal),
         Some(BlendMode::Passthrough),
         Some(BlendMode::Disable),
@@ -83,7 +83,6 @@ impl BlendMode {
         Some(BlendMode::NormalMapCombine),
         Some(BlendMode::NormalMapDetail),
         Some(BlendMode::NormalMapInverseDetail),
-        None,
     ];
 
     pub fn all() -> impl Iterator<Item = BlendMode> {

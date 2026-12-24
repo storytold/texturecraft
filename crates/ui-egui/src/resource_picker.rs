@@ -1,7 +1,6 @@
 //! The resource picker of every slot: a `PresetPicker` over the tiles of a tab list, its tab strip as the popover's head
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::hash::Hash;
 
 use craft::behavior::{DisplayOrder, IconId, ItemSource, SelectionChange, Value};
@@ -10,11 +9,12 @@ use craft::theme::Srgba;
 use craft::theme::variant::Tone;
 use craft::ui::contract::{Bind, BodyCx, CollectionEvent, MemoKey, MemoProps, ShowCollection as _};
 use craft::ui::patterns::presets::{PresetFns, PresetPicker, PresetPickerOutput, PresetRow, PresetSource, ThumbInfo};
-use craft::ui::primitives::{ContentPainterCx, WellFill};
-use craft::ui::runtime::env::{Env, Label};
+use craft::ui::primitives::{ContentPainterCx, Priority, WellFill};
+use craft::ui::runtime::env::{Env, Label, with_env};
 use craft::ui::runtime::memory::with_session;
+use craft::ui::style::{PopupLook, ScrollBarRest};
 use craft::ui::tabs::{Tab as TabItem, TabKind, TabStrip};
-use craft::ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, TileBadge};
+use craft::ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, TileBadge, TilePick};
 use egui::{CornerRadius, Rect, Ui};
 
 use crate::i18n::tr;
@@ -26,6 +26,12 @@ use crate::tile_picture::TilePicture;
 const COLUMNS: u16 = 4;
 /// Rows of tiles the popover shows before it scrolls
 const MAX_ROWS: u16 = 4;
+/// Size of a tile's picture as a factor of the grid's large thumbnail: 52 points
+const PICTURE_ZOOM: f64 = 52.0 / 48.0;
+/// The corners of a tile's picture
+const PICTURE_CORNERS: CornerRadius = CornerRadius::same(3);
+/// The least width of the popup, in points: that of the Properties panel's slots
+const POPUP_WIDTH: f32 = 288.0;
 
 /// What names a row of the picker: a header or caption row by its place among the group rows of the tab, an item by
 /// the caller's id. The framework keys groups and items by one type.
@@ -63,7 +69,9 @@ struct ResourcePickerMemory<K> {
 
 impl<K> Default for ResourcePickerMemory<K> {
     fn default() -> Self {
-        Self { tab: None, open: false, state: Default::default() }
+        let mut state = craft::ui::patterns::presets::PresetState::default();
+        state.zoom = PICTURE_ZOOM;
+        Self { tab: None, open: false, state }
     }
 }
 
@@ -71,8 +79,6 @@ impl<K> Default for ResourcePickerMemory<K> {
 struct PickerRows<'t, K> {
     rows: Vec<PresetRow<RowKey<K>>>,
     pictures: Vec<(RowKey<K>, TilePicture)>,
-    /// Each picture's place in `pictures`, so a tile finds its picture without a scan
-    index: HashMap<RowKey<K>, usize>,
     thumbs: &'t Thumbs,
 }
 
@@ -95,21 +101,31 @@ fn never<K>(_: &PickerRows<'_, K>, _: &RowKey<K>) -> bool {
 }
 
 /// Paints the picture of the tile `info` names
-fn paint_thumb<K: Eq + Hash>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, rect: Rect, info: ThumbInfo<'_, RowKey<K>>) {
-    let Some(picture) = inputs.index.get(info.key).and_then(|at| inputs.pictures.get(*at)).map(|(_, picture)| picture) else { return };
+fn paint_thumb<K: PartialEq>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, rect: Rect, info: ThumbInfo<'_, RowKey<K>>) {
+    // A scan for the few tiles in view costs less than an index of every picture, made again on each pass
+    let Some((_, picture)) = inputs.pictures.iter().find(|(key, _)| key == info.key) else { return };
+
     match picture {
         TilePicture::Shape(alpha, hardness) => {
-            cx.with_draw(|draw| draw.swatch_well(rect, CornerRadius::ZERO, WellFill::Color(Srgba::from(egui::Color32::BLACK))));
+            cx.with_draw(|draw| draw.swatch_well(rect, PICTURE_CORNERS, WellFill::Color(Srgba::from(egui::Color32::BLACK))));
             crate::thumbs::paint_alpha(&cx.painter, rect, *alpha, *hardness);
         }
         TilePicture::Swatch(color) => {
-            cx.with_draw(|draw| draw.swatch_well(rect, CornerRadius::ZERO, WellFill::Color(Srgba::from(*color))));
+            cx.with_draw(|draw| draw.swatch_well(rect, PICTURE_CORNERS, WellFill::Color(Srgba::from(*color))));
         }
         // These tiles are icons, which the row carries
         TilePicture::Glyph(_) | TilePicture::Import => {}
         other => {
-            if let Some(key) = other.thumb_key() {
-                inputs.thumbs.paint(cx, rect, &key);
+            let Some(key) = other.thumb_key() else { return };
+            match inputs.thumbs.texture(cx.painter.ctx(), &key, rect.width(), Priority::VISIBLE) {
+                // The store's own painting leaves the corners square
+                Some(texture) => {
+                    let whole = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    cx.painter.add(egui::epaint::RectShape::filled(rect, PICTURE_CORNERS, egui::Color32::WHITE).with_texture(texture, whole));
+                }
+                None => {
+                    inputs.thumbs.paint(cx, rect, &key);
+                }
             }
         }
     }
@@ -184,16 +200,14 @@ impl DisplayOrder<usize> for TabOrder {
 
 impl ItemSource<usize> for TabOrder {}
 
-/// The resource picker of a slot: the field the caller configures (`configure`: its face, `at`, `opened`) over the
-/// tiles of `tabs`, `value` the id it holds. A pick, a clear and a reset come back in the output, whose keys are
-/// the caller's.
+/// The resource picker of a slot that holds `value`: a field the caller configures over the tiles of `tabs`
 pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
     ui: &mut Ui,
     label: impl Into<Label>,
     mut value: Bind<'_, Option<K>>,
     tabs: &[PickerTab<K>],
     thumbs: &Thumbs,
-    // PLAN: the sheet's `PresetPicker<'_, K>` cannot hold the group rows, which the framework keys by the same type as the items; the picker is over `RowKey<K>`, and a caller's closure infers it
+    // Keyed by `RowKey`, because the framework keys group rows and items by one type
     configure: impl FnOnce(PresetPicker<'_, RowKey<K>>) -> PresetPicker<'_, RowKey<K>>,
 ) -> PresetPickerOutput<K> {
     let label: Label = label.into();
@@ -210,12 +224,10 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
     }
     let open_tab = memory.tab.unwrap_or(0).min(tabs.len().saturating_sub(1));
 
-    // The face shows the current item's picture from the rows, which are the open tab's: while the popover is on
-    // another tab than the current item's, the face shows the empty well under it
+    // The rows are the open tab's, so the face is empty while the current item is on another tab
     let (rows, pictures) = tabs.get(open_tab).map(tab_rows).unwrap_or_default();
-    let index = pictures.iter().enumerate().map(|(at, (key, _))| (key.clone(), at)).collect();
     let source = PresetSource::new(
-        PickerRows { rows, pictures, index, thumbs },
+        PickerRows { rows, pictures, thumbs },
         PresetFns::new(build_rows::<K>).can_rename(never::<K>).can_delete(never::<K>).can_move(never::<K>).thumb(paint_thumb::<K>),
     );
 
@@ -253,11 +265,21 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
     let picker = PresetPicker::new(label, Bind::given(current.clone().map(RowKey::Item)), &source, Bind::bound(&mut memory.state))
         .head(head)
         .columns(COLUMNS)
+        .width(POPUP_WIDTH)
         .max_rows(MAX_ROWS)
         .caption_place(CaptionPlace::BelowWrapped)
         .toolbar(true)
         .search(true);
-    let out = configure(picker).show(ui).map_keys(|key| match key {
+    let out = with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(TilePick::Tile);
+            overrides.values.set(PopupLook::Picker);
+            overrides.values.set(ScrollBarRest::Pointed);
+        },
+        |ui| configure(picker).show(ui),
+    )
+    .map_keys(|key| match key {
         RowKey::Item(id) => Some(id),
         RowKey::Group(_) => None,
     });

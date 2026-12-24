@@ -8,6 +8,7 @@ use craft::ui::display::{Picture, PictureSize};
 use craft::ui::layout_components::Stack;
 use craft::ui::list::ThumbAspect;
 use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::env::Env;
 use craft::ui::sections::{HeaderStrength, JumpSection, JumpTabs, Section};
 use craft::ui::style::SurfaceKind;
 use egui::{Rect, Ui, pos2, vec2};
@@ -128,8 +129,7 @@ fn section_body(section: PaintSection, app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
-/// The brush's stroke in its target's tint on the left half of a band, with the material sphere in the middle of
-/// the right half while the layer content is painted
+/// The brush's stroke on the left half of a band, with the material sphere on the right while layer content is painted
 pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
     let look = PreviewLook::of(&app.session, crate::layers_panel::targets_content(app));
     let brush = &app.session.tool.brush;
@@ -150,6 +150,9 @@ pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
         .extent(PictureSize::Band)
         .show(ui);
     });
+
+    // Keeps the rows that scroll under the band clear of its pictures
+    ui.add_space(Env::of(ui).tokens.space.gap.section);
 }
 
 #[cfg(test)]

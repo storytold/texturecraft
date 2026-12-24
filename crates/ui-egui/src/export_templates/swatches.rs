@@ -336,9 +336,7 @@ fn pictures(ui: &mut Ui, shown: &SwatchCx<'_, '_>) {
     });
 }
 
-/// The menu that asks which part of a map dropped on this strip's swatch to read, hanging from that swatch's drop
-/// slot. A pick fills the swatch; any close clears `pending`, as does a drop whose swatch this strip no longer shows.
-/// True when the map changed.
+/// The menu under a swatch that asks which part of the map dropped on it to read; true when a pick changed the map
 fn pending_menu(ui: &mut Ui, map: &mut MapSpec, pending: &mut Option<PendingDrop>, index: usize, slots: &[(ChannelTarget, Response)]) -> bool {
     let Some(waiting) = pending.clone().filter(|waiting| waiting.map == index) else { return false };
     let Some((_, slot)) = slots.iter().find(|(target, _)| *target == waiting.target) else {
@@ -348,7 +346,7 @@ fn pending_menu(ui: &mut Ui, map: &mut MapSpec, pending: &mut Option<PendingDrop
 
     let name = map_lists::name_of(&waiting.source).map_or_else(String::new, |name| tr(name).to_string());
     let question = trf("Which part of {map}?", &[("map", &name)]);
-    // PLAN: the heading repeats the menu's name (M15); it keeps the question the old popup showed above its rows.
+    // The menu's name is not painted, so its heading asks the question
     let mut entries = vec![Entry::heading(question.clone())];
     entries.extend(source_choices(&waiting.source, waiting.target).into_iter().map(|(label, pick)| match pick {
         Some(_) => Entry::new(pick, tr(label)),
@@ -356,7 +354,8 @@ fn pending_menu(ui: &mut Ui, map: &mut MapSpec, pending: &mut Option<PendingDrop
     }));
 
     let mut open = true;
-    let shown = Menu::new(question).id_salt(("export_source_menu", index)).opened_by(slot, Trigger::Manual).open(Bind::bound(&mut open)).pick(ui, &entries);
+    let menu = Menu::new(question).id_salt(("export_source_menu", index)).opened_by(slot, Trigger::Manual).open(Bind::bound(&mut open));
+    let shown = crate::menu_look::written_headings(ui, |ui| menu.pick(ui, &entries));
     if shown.picked.is_some() || shown.closed.is_some() || !open {
         *pending = None;
     }

@@ -421,13 +421,13 @@ fn camera_entries(app: &TextureCraftApp) -> Vec<Entry<CameraPick>> {
     entries
 }
 
-/// The camera select of the header, shown while a project is open (with none there is no camera to pick).
+/// The camera select of the header, shown while a project is open (with none there is no camera to pick)
 fn camera_select<'c>(app: &'c TextureCraftApp, entries: &'c [Entry<CameraPick>], out: &'c mut Option<EditResponse<CameraPick>>) -> Option<Placed<'c>> {
     if !app.session.project_open {
         return None;
     }
     let current = camera_cmds::current(&app.session).map_or(CameraPick::Default, CameraPick::Camera);
-    let select = Select::new(tr("View camera").to_owned(), Bind::given(current), entries).look(SelectLook::Quiet);
+    let select = Select::new(tr("View camera").to_owned(), Bind::given(current), entries).look(SelectLook::Button).menu_rows();
     Some(Placed::with_output("camera", select, out))
 }
 

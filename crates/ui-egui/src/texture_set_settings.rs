@@ -240,8 +240,7 @@ fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> 
     edits
 }
 
-/// The set's channels, a non-selectable row each (name, format, the gear whose menu lists the formats, and remove, which
-/// Base color lacks); returns the format picks and removals as edits
+/// The set's channels, a row each with its format's menu and a remove button; returns the picks and removals as edits
 fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
     let rows: Vec<(usize, Channel, ChannelFormat)> = set.formats().into_iter().enumerate().map(|(at, (channel, format))| (at, channel, format)).collect();
     let gears: RefCell<Vec<(Channel, ChannelFormat, egui::Response)>> = RefCell::new(Vec::new());
@@ -276,12 +275,8 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
         let name = tr(channel.label());
         let entries: Vec<Entry<ChannelFormat>> =
             ChannelFormat::ALL.into_iter().map(|option| Entry::new(option, option.label()).checked(option == format)).collect();
-        let picked = Menu::new(trf("{channel} formats", &[("channel", &name)]))
-            .values()
-            .opened_by(&gear, Trigger::Click)
-            .pick(ui, &entries)
-            .picked
-            .filter(|picked| *picked != format);
+        let menu = Menu::new(trf("{channel} formats", &[("channel", &name)])).values().opened_by(&gear, Trigger::Click);
+        let picked = crate::menu_look::small_menus(ui, |ui| menu.pick(ui, &entries).picked).filter(|picked| *picked != format);
         if let Some(picked) = picked {
             edits.push(Edit::Run("textureSet.channel.format", json!({"ts": ts, "channel": channel.id(), "format": picked.label()})));
         }

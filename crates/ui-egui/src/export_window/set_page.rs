@@ -20,6 +20,7 @@ use texturecraft_engine::formats::FileFormat;
 
 use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
+use crate::menu_look::joined_lists;
 use crate::state::{FileType, MapExport, SetExport};
 
 use super::choices::{NOT_PER_SET, SizeScope, depth_label, file_type_field, file_type_name, padding_field, padding_label, size_entries, template_select};
@@ -63,9 +64,15 @@ enum MapEdit {
     Size(usize, Option<u32>),
 }
 
-/// Shows texture set `ts`'s page: General Export Parameters with an override pencil before each setting, then the
-/// set's output maps. The page edits a copy of the set's overrides and stores it once both sections are drawn,
-/// dropping it when it leaves the set as the global settings say.
+/// The number of the File type setting among a set's overrides
+const FILE_TYPE_ROW: usize = 1;
+
+/// Whether each setting of a set has its own value, in the page's order: Output template, File type, Size, Padding
+fn overridden(overrides: &SetExport) -> [bool; 4] {
+    [overrides.preset.is_some(), overrides.file_type.is_some(), overrides.size.is_some(), overrides.padding.is_some()]
+}
+
+/// Texture set `ts`'s page: its own export parameters and output maps, stored only where they differ from the global ones
 pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize) {
     let Some(set) = app.session.doc.project.texture_sets.get(ts) else { return };
     let native = set.block_size();
@@ -95,24 +102,26 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize) {
             }
         })
         .show(ui, |ui, _| {
-            FieldGroup::new(tr("Texture set overrides")).show(ui, |ui, _| {
-                for (row, label) in labels.into_iter().enumerate() {
-                    let on = [overrides.preset.is_some(), overrides.file_type.is_some(), overrides.size.is_some(), overrides.padding.is_some()][row];
-                    Field::new(label).show(ui, |ui, _| {
-                        Row::new().show(ui, |ui, _| {
-                            let name = trf("Enable override for {setting}", &[("setting", &label)]);
-                            let pencil = ToggleButton::new(name, Bind::given(on)).icon(IconSpec::svg(IconId::new("pencil"))).icon_only().show(ui);
-                            if pencil.edit.events.committed().is_some() {
-                                toggled = Some(row);
-                            }
-                            if on {
-                                override_editor(app, ui, row, label, &mut overrides, &set_sizes);
-                            } else {
-                                Text::new(inherited[row].clone()).show(ui);
-                            }
+            joined_lists(ui, |ui| {
+                FieldGroup::new(tr("Texture set overrides")).show(ui, |ui, _| {
+                    for (row, label) in labels.into_iter().enumerate() {
+                        let on = overridden(&overrides)[row];
+                        Field::new(label).show(ui, |ui, _| {
+                            Row::new().show(ui, |ui, _| {
+                                let name = trf("Enable override for {setting}", &[("setting", &label)]);
+                                let pencil = ToggleButton::new(name, Bind::given(on)).icon(IconSpec::svg(IconId::new("pencil"))).icon_only().show(ui);
+                                if pencil.edit.events.committed().is_some() {
+                                    toggled = Some(row);
+                                }
+                                if on {
+                                    override_editor(app, ui, row, label, &mut overrides, &set_sizes);
+                                } else {
+                                    Text::new(inherited[row].clone()).show(ui);
+                                }
+                            });
                         });
-                    });
-                }
+                    }
+                });
             });
         });
 
@@ -140,7 +149,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize) {
                 }
             }
         })
-        .show(ui, |ui, _| output_maps(ui, ts, &rows, &overrides.maps, &map_sizes, &edits));
+        .show(ui, |ui, _| joined_lists(ui, |ui| output_maps(ui, ts, &rows, &overrides.maps, &map_sizes, &edits)));
 
     for edit in edits.into_inner() {
         match edit {
@@ -166,7 +175,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize) {
 
     if toggled.is_some() || all.is_some() {
         // A new file-type override inherits the effective formats of the current template
-        if (toggled == Some(1) || all == Some(true)) && overrides.file_type.is_none() && app.ui.export.format.is_empty() {
+        if (toggled == Some(FILE_TYPE_ROW) || all == Some(true)) && overrides.file_type.is_none() && app.ui.export.format.is_empty() {
             from.file_type = template_file_type(app, ts);
         }
 
@@ -175,9 +184,8 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize) {
         }
         match all {
             Some(true) => {
-                for row in 0..4 {
-                    let on = [overrides.preset.is_some(), overrides.file_type.is_some(), overrides.size.is_some(), overrides.padding.is_some()];
-                    if !on.get(row).copied().unwrap_or(true) {
+                for (row, on) in overridden(&overrides).into_iter().enumerate() {
+                    if !on {
                         toggle(&mut overrides, row, &from);
                     }
                 }

@@ -158,6 +158,41 @@ fn escape_in_an_open_list_closes_only_the_list() {
     assert!(h.state().ui.windows.export, "the window stays open");
 }
 
+/// The light-edged boxes painted round `widget`, the tightest first
+fn boxes(h: &Harness<'_, TextureCraftApp>, widget: egui::Rect) -> Vec<egui::epaint::RectShape> {
+    fn collect(shape: &egui::Shape, widget: egui::Rect, found: &mut Vec<egui::epaint::RectShape>) {
+        match shape {
+            egui::Shape::Rect(rect) if rect.stroke.width > 0.0 && rect.stroke.color.a() > 0 && rect.rect.expand(1.0).contains_rect(widget) => {
+                found.push(rect.clone());
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, widget, found)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().for_each(|clipped| collect(&clipped.shape, widget, found)),
+            _ => {}
+        }
+    }
+
+    let mut found = Vec::new();
+    h.output().shapes.iter().for_each(|clipped| collect(&clipped.shape, widget, &mut found));
+    found.sort_by(|left, right| left.rect.area().total_cmp(&right.rect.area()));
+    found
+}
+
+#[test]
+fn an_open_template_list_stands_under_its_field_in_the_same_box() {
+    let mut h = harness();
+    let field = list_named(&h, "Output template").rect();
+    list_named(&h, "Output template").click();
+    h.run_steps(crate::REDRAW_FRAMES);
+
+    let list = h.get_by_role_and_label(egui::Role::ListBox, "Output template").rect();
+    let (field_box, list_box) = (boxes(&h, field).remove(0), boxes(&h, list).remove(0));
+    assert_eq!(field_box.stroke.color, list_box.stroke.color, "the list has the edge of its field");
+    assert_eq!(field_box.corner_radius, list_box.corner_radius, "and its corners");
+    assert!((list_box.rect.top() - field_box.rect.bottom()).abs() < 1.0, "the list touches its field: {:?} / {:?}", field_box.rect, list_box.rect);
+    assert!((list_box.rect.left() - field_box.rect.left()).abs() < 1.0, "and starts where it does");
+    assert!((list_box.rect.right() - field_box.rect.right()).abs() < 1.0, "and ends where it does");
+}
+
 #[test]
 fn the_set_list_menu_checks_unchecks_and_inverts() {
     let mut h = harness();

@@ -187,14 +187,14 @@ fn ui_needs_project(id: &str) -> bool {
 /// hint "Not available yet", never run, and not listed as implemented
 pub const UNAVAILABLE: [&str; 4] = ["ui.saveReduced", "ui.view.pythonConsole", "ui.view.onlineAssets", "ui.toolbar.plugins"];
 
-/// The text of a menu item: the Properties view names the tool, as "Properties - Paint", while a
-/// project is open
+/// The text of a menu item; with a project open the Properties view names the tool, as "Properties - Paint"
 fn item_label(app: &TextureCraftApp, item: &Item) -> String {
     if item.id == "ui.view.properties" && app.session.project_open {
         return format!("{} - {}", tr(item.label), tr(app.session.tool.tool.label()));
     }
 
-    tr(item.label).to_string()
+    // Only the menu leaves out a label's closing dots: buttons and the shortcut list keep them
+    tr(item.label).trim_end_matches(['.', '…']).to_string()
 }
 
 /// The tooltip the reference shows on a menu item

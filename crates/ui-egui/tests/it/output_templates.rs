@@ -406,14 +406,13 @@ fn each_create_button_adds_an_output_map_under_a_file_name_of_its_own() {
     }
 }
 
-/// Escape on the question a drop asks closes it and assigns nothing, and the export window stays open; the close
-/// clears the waiting drop, so the question does not come back on a later frame.
+/// Escape on the question a drop asks closes it for good, assigns nothing and keeps the export window open
 #[test]
 fn escape_closes_the_drop_question_without_assigning() {
     let library = TemplateLibrary::new("drop-escape");
     let mut h = harness(&library);
     h.get_all_by_role_and_label(egui::Role::Button, "Gray").next().unwrap_or_else(|| panic!("no Create button Gray")).click();
-    h.run_steps(4);
+    h.run_steps(crate::REDRAW_FRAMES);
     let last = files(&h).len() - 1;
     let before = h.state().session.export_preset("Mine").unwrap();
     let ctx = h.ctx.clone();
@@ -424,9 +423,10 @@ fn escape_closes_the_drop_question_without_assigning() {
         "source": serde_json::to_value(&source).unwrap(),
     });
     texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.export.drop", &params);
-    h.run_steps(4);
+    h.run_steps(crate::REDRAW_FRAMES);
     let question = "Which part of Metallic?";
     assert!(h.query_all_by_label(question).next().is_some(), "the drop asks which part to read");
+    assert!(super::menu_look::painted(&h, question).is_some(), "in a sentence as written, not in a title's capitals");
 
     press(&mut h, Key::Escape);
 
@@ -434,7 +434,7 @@ fn escape_closes_the_drop_question_without_assigning() {
     assert!(h.state().ui.export.pending_drop.is_none(), "the waiting drop is cleared");
     assert!(h.state().ui.windows.export, "the export window stays open");
     assert_eq!(h.state().session.export_preset("Mine").unwrap(), before, "nothing was assigned");
-    h.run_steps(4);
+    h.run_steps(crate::REDRAW_FRAMES);
     assert!(h.query_all_by_label(question).next().is_none(), "the question does not come back");
 }
 
@@ -477,5 +477,66 @@ fn escape_in_a_file_name_field_leaves_the_field_and_keeps_the_window() {
         press(&mut h, Key::Escape);
 
         assert!(!h.state().ui.windows.export, "a second Escape is Cancel ({typing:?} typed)");
+    }
+}
+
+/// The colour of the topmost text painted with its middle inside `widget`
+pub(crate) fn ink_in(h: &Harness<'_, TextureCraftApp>, widget: egui::Rect) -> Option<egui::Color32> {
+    fn ink(shape: &egui::Shape, widget: egui::Rect) -> Option<egui::Color32> {
+        match shape {
+            egui::Shape::Text(text) if widget.contains(text.visual_bounding_rect().center()) => {
+                let color = text.override_text_color.or_else(|| text.galley.job.sections.first().map(|section| section.format.color));
+                Some(color.filter(|color| *color != egui::Color32::PLACEHOLDER).unwrap_or(text.fallback_color))
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().rev().find_map(|shape| ink(shape, widget)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().rev().find_map(|clipped| ink(&clipped.shape, widget)),
+            _ => None,
+        }
+    }
+
+    h.output().shapes.iter().rev().find_map(|clipped| ink(&clipped.shape, widget))
+}
+
+/// The colour of the text of the Create button "R+G+B" with `template` selected, and whether the button is disabled
+fn create_button(template: &str) -> (Option<egui::Color32>, bool) {
+    let library = TemplateLibrary::new("create-look");
+    let mut h = harness(&library);
+    h.state_mut().ui.export.preset = template.into();
+    h.run_steps(crate::REDRAW_FRAMES);
+
+    let button = h.get_by_role_and_label(egui::Role::Button, "R+G+B");
+    (ink_in(&h, button.rect()), button.accesskit_node().is_disabled())
+}
+
+/// A built-in template's Create buttons are disabled and painted as a user template's
+#[test]
+fn create_buttons_on_a_built_in_template_keep_their_ink() {
+    let (own, editable) = create_button("Mine");
+    let (built_in, read_only) = create_button("Unreal Engine (Packed)");
+
+    assert!(own.is_some() && !editable, "a template of the user's own has live buttons");
+    assert!(read_only, "a built-in template's are disabled");
+    assert_eq!(built_in, own, "and keep the ink of live ones");
+}
+
+/// The last Create button, the widest, fits beside the template list with its whole name
+#[test]
+fn every_create_button_shows_its_whole_name() {
+    fn whole(shape: &egui::Shape, name: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.text() == name && !text.galley.elided,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| whole(shape, name)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().any(|clipped| whole(&clipped.shape, name)),
+            _ => false,
+        }
+    }
+
+    let library = TemplateLibrary::new("create-names");
+    let mut h = harness(&library);
+    h.state_mut().ui.export.preset = "Mine".into();
+    h.run_steps(crate::REDRAW_FRAMES);
+
+    for name in ["Gray", "R+G+B+A"] {
+        assert!(h.output().shapes.iter().any(|clipped| whole(&clipped.shape, name)), "{name} is painted whole");
     }
 }

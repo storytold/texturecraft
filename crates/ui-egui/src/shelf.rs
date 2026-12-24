@@ -448,7 +448,7 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
             .row_body(|ui, key| {
                 target.replace(Some(key.clone()));
                 let guard = cell.borrow();
-                crate::shelf_menu::body(&guard, ui, key, &ran);
+                crate::menu_look::small_rows(ui, |ui| crate::shelf_menu::body(&guard, ui, key, &ran));
             })
             .after(|ui| {
                 let mut guard = cell.borrow_mut();

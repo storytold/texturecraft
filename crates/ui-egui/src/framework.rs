@@ -131,8 +131,7 @@ impl TextureCraftApp {
         embed::before_input(ctx, |output| self.frame_input(ctx, output, scale));
     }
 
-    /// The root values and commands of this frame. The commands `output` fired join `fired`, which `menus::run_fired`
-    /// runs this frame; the shortcut overrides follow the stored shortcuts.
+    /// The root values and commands of this frame; the commands `output` fired wait in `fired` for `menus::run_fired`
     pub(crate) fn frame_input(&mut self, ctx: &egui::Context, output: FrameOutput, scale: f32) -> FrameInput {
         self.fired.extend(output.fired);
 
@@ -145,6 +144,8 @@ impl TextureCraftApp {
 
         // Enter commits a typed number and returns subsequent keys to the shortcuts
         root.values.set(NumberKeys::Bar);
+
+        crate::menu_look::set_root(&mut root);
 
         // As the shortcuts always did, a held key runs its command again on each repeat
         root.shortcuts_repeat = true;
