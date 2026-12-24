@@ -45,6 +45,9 @@ pub(crate) enum SlotAlign {
     End,
 }
 
+/// The width a narrowing member keeps: "Material" and the chevron of a select fit it, a longer name elides.
+const LEAST_NARROWED_WIDTH: f32 = 80.0;
+
 /// A place at a view's edge: members of one slot and line sit side by side from the slot's corner, and lines stack away from the edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Slot {
@@ -54,21 +57,30 @@ pub(crate) struct Slot {
     pub(crate) align: SlotAlign,
     /// The line, counted from the edge.
     pub(crate) line: u8,
+    /// Whether the member narrows, down to [`LEAST_NARROWED_WIDTH`], where its line is short of room.
+    narrows: bool,
 }
 
 impl Slot {
     /// The slot at `edge`, `align` and `line`.
     pub(crate) const fn new(edge: SlotEdge, align: SlotAlign, line: u8) -> Self {
-        Slot { edge, align, line }
+        Slot { edge, align, line, narrows: false }
+    }
+
+    /// The slot with its member narrowing where the line is short of room, before a member is left out.
+    const fn narrowing(mut self) -> Self {
+        self.narrows = true;
+        self
     }
 }
 
 /// The placement of a view's furniture: child `i` of the list given to `arrange` sits in `slots[i]`.
 ///
-/// A member that does not fit its slot's share of the line gets an empty rect and is not shown. The centre slot of a
-/// line takes what the corner slots leave (at most a third of the line each), and the corners share what the centre
-/// leaves, so no two slots overlap. Top and bottom lines share the view's height, the top stack first; a line taller than
-/// the height left shows only when its members fit that height (a card that scrolls takes it), and is not shown otherwise.
+/// Where a slot's members are wider than its share of the line, those of [`narrowing`](Slot::narrowing) slots narrow; a
+/// member that still does not fit gets an empty rect and is not shown. The centre slot of a line takes what the corner
+/// slots leave (at most a third of the line each), and the corners share what the centre leaves, so no two slots overlap.
+/// Top and bottom lines share the view's height, the top stack first; a line taller than the height left shows only when
+/// its members fit that height (a card that scrolls takes it), and is not shown otherwise.
 pub(crate) struct ViewFurniture {
     slots: Vec<Slot>,
     /// The gap between members and between lines.
@@ -91,22 +103,43 @@ impl ViewFurniture {
         self
     }
 
-    /// The members of `members` that fit `share` along a line, in order, and the width they take.
-    fn run(&self, members: &[usize], sizes: &[Vec2], share: f32) -> (Vec<usize>, f32) {
+    /// `members` with their widths along a line of `share`: where they are too wide for it together, the narrowing ones
+    /// split what the others leave, the widest giving way first. Where that is not enough, all keep their widths.
+    fn widths(&self, members: &[usize], sizes: &[Vec2], share: f32) -> Vec<(usize, f32)> {
+        let mut widths: Vec<(usize, f32)> = members.iter().map(|&member| (member, sizes[member].x)).collect();
+        let (mut narrowing, fixed): (Vec<usize>, Vec<usize>) = (0..members.len()).partition(|&at| self.slots[members[at]].narrows);
+        let gaps = self.gap * members.len().saturating_sub(1) as f32;
+        let mut left = share - gaps - fixed.iter().map(|&at| widths[at].1).sum::<f32>();
+        if narrowing.iter().map(|&at| widths[at].1.min(LEAST_NARROWED_WIDTH)).sum::<f32>() > left {
+            return widths;
+        }
+
+        // From the narrowest, so what one leaves of its even part goes to the wider ones
+        narrowing.sort_by(|&a, &b| widths[a].1.total_cmp(&widths[b].1));
+        for (settled, &at) in narrowing.iter().enumerate() {
+            widths[at].1 = widths[at].1.min(left / (narrowing.len() - settled) as f32);
+            left -= widths[at].1;
+        }
+        widths
+    }
+
+    /// The members of `members` that fit `share` along a line, in order, each with its width, and the width they take.
+    fn run(&self, members: &[usize], sizes: &[Vec2], share: f32) -> (Vec<(usize, f32)>, f32) {
         let mut kept = Vec::new();
         let mut used = 0.0;
-        for &member in members {
-            let next = if kept.is_empty() { sizes[member].x } else { used + self.gap + sizes[member].x };
-            if next <= share {
-                kept.push(member);
+        for (member, width) in self.widths(members, sizes, share) {
+            let next = if kept.is_empty() { width } else { used + self.gap + width };
+            // The parts of a split can add up to a rounding error more than the share
+            if next <= share + 0.01 {
+                kept.push((member, width));
                 used = next;
             }
         }
         (kept, used)
     }
 
-    /// The members of one line that fit `width`, each with its offset from the line's start edge.
-    fn columns(&self, width: f32, on_line: &[usize], sizes: &[Vec2]) -> Vec<(usize, f32)> {
+    /// The members of one line that fit `width`, each with its offset from the line's start edge and its width.
+    fn columns(&self, width: f32, on_line: &[usize], sizes: &[Vec2]) -> Vec<(usize, f32, f32)> {
         let width = width.max(0.0);
         let of = |align: SlotAlign| on_line.iter().copied().filter(|&member| self.slots[member].align == align).collect::<Vec<_>>();
         let (start, centre, end) = (of(SlotAlign::Start), of(SlotAlign::Centre), of(SlotAlign::End));
@@ -128,9 +161,9 @@ impl ViewFurniture {
         let mut columns = Vec::new();
         for (kept, from) in [(start_kept, 0.0), (centre_kept, (width - centre_used) * 0.5), (end_kept, width - end_used)] {
             let mut x = from;
-            for member in kept {
-                columns.push((member, x));
-                x += sizes[member].x + self.gap;
+            for (member, width) in kept {
+                columns.push((member, x, width));
+                x += width + self.gap;
             }
         }
         columns
@@ -166,7 +199,7 @@ impl ViewFurniture {
         for line in lines {
             let on_line: Vec<usize> = children.iter().copied().filter(|&member| self.slots[member].line == line).collect();
             let mut placed: Vec<(usize, f32, Vec2)> =
-                self.columns(inner.width(), &on_line, sizes).into_iter().map(|(member, x)| (member, x, sizes[member])).collect();
+                self.columns(inner.width(), &on_line, sizes).into_iter().map(|(member, x, width)| (member, x, vec2(width, sizes[member].y))).collect();
             let mut height = placed.iter().map(|&(_, _, size)| size.y).fold(0.0, f32::max);
             if height <= 0.0 {
                 continue;
@@ -372,11 +405,11 @@ fn arrange_members(app: &TextureCraftApp, ui: &mut Ui, view: NavView, canvas: Op
     let FurnitureOutputs { camera, tile_info, view_mode, nav, render, bake_bar, bake_card, failed_maps } = outs;
 
     let mut members = Members { placed: Vec::new(), slots: Vec::new() };
-    members.add(camera_select(app, &entries, camera), Slot::new(Top, Centre, 0));
+    members.add(camera_select(app, &entries, camera), Slot::new(Top, Centre, 0).narrowing());
     if !scene {
         members.add(tile_info_toggle(app, tile_info), Slot::new(Top, Centre, 0));
     }
-    members.add(view_mode_picker::placed(app, view_mode), Slot::new(Top, Centre, 0));
+    members.add(view_mode_picker::placed(app, view_mode), Slot::new(Top, Centre, 0).narrowing());
     members.add(solo_notice(app), Slot::new(Top, Start, 0));
     members.add(mode_notice(app, scene), Slot::new(Top, Start, 1));
     members.add(nav_buttons::placed(app, view, nav), Slot::new(Top, End, 0));
@@ -545,6 +578,29 @@ mod tests {
             width -= 5.0;
         }
         assert!(dropped, "a narrow enough view drops the members that do not fit");
+    }
+
+    #[test]
+    fn narrowing_members_share_a_short_line_until_their_least_width_and_the_others_keep_theirs() {
+        use SlotAlign::Centre;
+        use SlotEdge::Top;
+
+        let slots = vec![Slot::new(Top, Centre, 0).narrowing(), Slot::new(Top, Centre, 0), Slot::new(Top, Centre, 0).narrowing()];
+        let mut furniture = ViewFurniture::new(slots);
+        furniture.gap = 5.0;
+        let widths = |camera: f32, room: f32| {
+            let sizes = [Vec2::new(camera, 20.0), Vec2::new(20.0, 20.0), Vec2::new(190.0, 20.0)];
+            let mut rects = Vec::new();
+            furniture.place(Rect::from_min_size(Pos2::ZERO, Vec2::new(room, 100.0)), &sizes, &mut rects);
+            assert_apart(&shown(&rects), "narrowed");
+            rects.iter().map(Rect::width).collect::<Vec<_>>()
+        };
+
+        assert_eq!(widths(100.0, 320.0), [100.0, 20.0, 190.0], "all fit");
+        assert_eq!(widths(100.0, 250.0), [100.0, 20.0, 120.0], "the widest gives way first");
+        assert_eq!(widths(190.0, 230.0), [100.0, 20.0, 100.0], "two wide ones share the room");
+        assert_eq!(widths(100.0, 190.0), [80.0, 20.0, 80.0], "down to the least width");
+        assert_eq!(widths(100.0, 189.0), [100.0, 20.0, 0.0], "below it one is left out and the others keep their width");
     }
 
     #[test]
