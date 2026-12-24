@@ -1578,6 +1578,49 @@ mod tests {
     }
 
     #[test]
+    fn shader_import_preserves_a_stroke_before_release() {
+        check_shader_import_during_stroke(false);
+    }
+
+    #[test]
+    fn shader_import_preserves_a_stroke_awaiting_readback() {
+        check_shader_import_during_stroke(true);
+    }
+
+    fn check_shader_import_during_stroke(released: bool) {
+        use std::sync::Arc;
+
+        let mut session = Session::new_project("Shader import", texturecraft_geom::primitives::plane(1.0, 1), "builtin:plane", None, 256).unwrap();
+        let layer = session.selected_layer().unwrap();
+        let device = Arc::new(CountingBrush { release_ink: true, ..Default::default() });
+        session.brush_device = Some(crate::brush_device::BrushBackend { device, surface: Arc::downgrade(&session.caches[0].gbuf) });
+        let mut settings = crate::shader_parameters::shader_parameters(&session.doc.project, &[0]);
+        settings["shaders"][0]["parameters"]["aoIntensity"] = json!(0.25);
+        let params = json!({"settings": settings});
+        let before = session.doc.project.display.clone();
+        let color = session.tool.values[&Channel::BaseColor].map(texturecraft_texel::to_u16);
+
+        session.begin_stroke_uv(Vec2::splat(0.5), 1.0).unwrap();
+        let release = released.then(|| session.prepare_paint_release().unwrap());
+        let result = execute(&mut session, "shader.loadSettings", &params);
+
+        assert!(matches!(result, Err(crate::EngineError::Disabled { .. })));
+        assert_eq!(session.doc.project.display, before);
+
+        let release = release.unwrap_or_else(|| session.prepare_paint_release().unwrap());
+        session.finish_paint_release(release.run().unwrap()).unwrap();
+        execute(&mut session, "shader.loadSettings", &params).unwrap();
+
+        assert_ne!(session.doc.project.display.ao_intensity, before.ao_intensity);
+        let painted = session.doc.pixels.layer(layer, Channel::BaseColor).unwrap();
+        assert!(painted.is_allocated(0, 0));
+        // The stroke double covers texel (1, 1)
+        let [red, green, blue, coverage] = painted.get(1, 1);
+        assert!([red, green, blue].into_iter().zip(color).all(|(texel, value)| texel.abs_diff(value) <= 1), "the stroke's base color");
+        assert!(coverage > 0);
+    }
+
+    #[test]
     fn an_empty_released_stroke_preserves_a_finished_bake() {
         use texturecraft_core::BakedMap;
 

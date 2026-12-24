@@ -87,6 +87,14 @@ indexes selects which sets to list. The desktop command, headless `textures.expo
 `textures_export` include a written sidecar in `files` and report a sidecar write failure in
 `warnings` after writing the textures.
 
+`shader.loadSettings` takes either `{path}` on desktop or `{settings}` containing the
+exported JSON object. The file limit is 1 MiB. The document must contain one built-in
+shader (`metallicRoughness` or `specularGlossiness`). Its parameters apply to every
+texture set in the open project. The listed set names are informational. The command
+is disabled until the current paint stroke finishes recording. It validates AO intensity, IOR, scatter color and radius, displacement, parallax and the
+`iorSpecular` switch before applying them through `display.set`. Older exports without
+`iorSpecular` leave the current switch unchanged. Other display settings stay as they are.
+
 `file.exportTextures` with `usdAsset` also writes `<mesh>.usd` (binary USD, Crate) next to the textures: the whole mesh
 (every texture set, whatever `ts` selects) with one UsdPreviewSurface material per texture set. A
 material's inputs read the texture files the export planned for that set with its output template

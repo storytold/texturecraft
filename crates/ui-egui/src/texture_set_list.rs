@@ -333,8 +333,10 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
             (DescriptionMode::ShowAll, tr("Show All Descriptions")),
             (DescriptionMode::HideAll, tr("Hide All Descriptions")),
         ]
-        .map(|(mode, label)| Entry::new(mode, label).checked(mode == current)),
+        .map(|(mode, label)| Entry::new(Some(mode), label).checked(mode == current)),
     );
+    descriptions.push(Entry::separator());
+    descriptions.push(Entry::new(None, tr("Load shader settings")));
     let checked = rows.iter().filter(|row| row.include).count();
     // Each item is one `bake.settings` call over every set, so it is one undo step and an agent can do the same
     let bake_checks = [
@@ -389,8 +391,10 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
     if run_solo {
         app.run("textureSet.visibility", json!({ "mode": "solo" }));
     }
-    if let Some(mode) = picked_mode {
-        app.ui.texture_sets.descriptions = mode;
+    match picked_mode {
+        Some(Some(mode)) => app.ui.texture_sets.descriptions = mode,
+        Some(None) => pick_shader_settings(app),
+        None => {}
     }
     let check = match picked_check {
         Some("check") => Some(json!({"ts": "all", "enabled": true})),
@@ -400,6 +404,33 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
     };
     if let Some(params) = check {
         app.run("bake.settings", params);
+    }
+}
+
+/// Keep the request bound to this project until the host returns the settings
+fn pick_shader_settings(app: &mut TextureCraftApp) {
+    use crate::file_dialogs::Bound;
+    let request = craft::host::PickRequest::open("shader-settings").filter(tr("Shader Settings"), &["json"]);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.ask_file(request, Bound::Project, |app, paths| {
+        let Some(path) = paths.first() else { return };
+        load_shader_settings(app, texturecraft_engine::shader_parameters::from_path(path));
+    });
+    #[cfg(target_arch = "wasm32")]
+    app.ask_contents(request, Bound::Project, |app, files| {
+        let Some((_, bytes)) = files.first() else { return };
+        load_shader_settings(app, texturecraft_engine::shader_parameters::from_bytes(bytes));
+    });
+}
+
+fn load_shader_settings(app: &mut TextureCraftApp, result: texturecraft_engine::Result<serde_json::Value>) {
+    match result {
+        Ok(settings) => {
+            if app.run("shader.loadSettings", json!({"settings": settings})).is_some() {
+                app.toast(tr("Loaded shader settings for all texture sets"), false);
+            }
+        }
+        Err(error) => app.toast(error.to_string(), true),
     }
 }
 

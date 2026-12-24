@@ -66,6 +66,16 @@ pub fn specs() -> Vec<CommandSpec> {
             orbit
         ),
         cmd!(
+            "shader.loadSettings",
+            "Load shader settings",
+            [],
+            None,
+            "{path: native JSON file | settings: exported shader settings object} -> display settings (one built-in shader for the whole project)",
+            // An import advances the save revision that a pending stroke must match
+            |s| if s.stroke_active() { Err("finish the current paint stroke before loading shader settings".into()) } else { Ok(()) },
+            crate::shader_parameters::load
+        ),
+        cmd!(
             "display.set",
             "Display settings",
             [],
