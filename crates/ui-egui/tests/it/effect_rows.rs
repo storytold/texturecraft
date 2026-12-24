@@ -120,6 +120,8 @@ fn an_effect_row_sets_its_blend_mode_and_opacity() {
     let effect_of = |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.layers[&layer].content_effects[0].clone();
 
     assert_eq!(effect, effect_of(&harness).id.0);
+    let roughness = Some(texturecraft_engine::core::Channel::Roughness);
+    let before = effect_of(&harness).blend_of(roughness);
 
     harness.state_mut().ui.layer_material_view = false;
     harness.run_steps(2);
@@ -133,9 +135,9 @@ fn an_effect_row_sets_its_blend_mode_and_opacity() {
 
     assert_eq!(base_color_blend(&effect_of(&harness)).mode, texturecraft_engine::core::BlendMode::Multiply, "the row sets the displayed channel's");
 
-    let roughness = effect_of(&harness).blend_of(Some(texturecraft_engine::core::Channel::Roughness)).mode;
-    assert_eq!(roughness, texturecraft_engine::core::BlendMode::Normal, "the other channels keep theirs");
+    assert_eq!(effect_of(&harness).blend_of(roughness), before, "the other channels keep their blend mode");
 
+    let history = harness.state().session.history_labels().len();
     let opacity_at = harness.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Opacity of Effect A").rect().center();
     harness.drag_at(opacity_at);
     harness.run_steps(2);
@@ -145,6 +147,8 @@ fn an_effect_row_sets_its_blend_mode_and_opacity() {
     harness.run_steps(3);
     let opacity = base_color_blend(&effect_of(&harness)).opacity;
     assert!(opacity < 0.9, "dragging the field to the left lowers the opacity: {opacity}");
+    assert_eq!(effect_of(&harness).blend_of(roughness), before, "the other channels keep their opacity");
+    assert_eq!(harness.state().session.history_labels().len(), history + 1, "the whole drag is one undo step");
 }
 
 /// A drag whose first frame leaves the opacity unchanged still starts its own undo step: undo keeps the blend mode set before it
@@ -206,7 +210,7 @@ fn an_effect_rows_blending_options_reach_every_channel() {
     click_selected_content_thumbnail(&mut harness);
     let effect_of = |harness: &Harness<'_, TextureCraftApp>| harness.state().session.doc.project.layers[&layer].content_effects[0].clone();
 
-    assert_eq!(effect_of(&harness).blend_of(Some(Channel::Roughness)).mode, BlendMode::Normal);
+    assert_eq!(effect_of(&harness).blend_of(Some(Channel::Roughness)).mode, BlendMode::Replace);
 
     let open_blending_options = |harness: &mut Harness<'_, TextureCraftApp>| {
         super::layer_row(harness, "Effect A").click_secondary();

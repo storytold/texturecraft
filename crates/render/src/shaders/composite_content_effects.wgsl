@@ -87,6 +87,18 @@ fn content_read(layer: Operation, texel: LayerTexel, count: u32) -> StackRead {
     return StackRead(READ_NONE, effect);
 }
 
+// Only blend a point filter where it acts. The typed fallback in effect_color
+// returns the input, which would otherwise be multiplied by itself.
+fn point_applies(opcode: u32, channel: u32) -> bool {
+    if opcode == 39u { return false; }
+    if opcode == 35u { return channel == 0u; }
+    if opcode == 29u || opcode == 34u {
+        return channel == 0u || (channel >= 8u && channel <= 10u);
+    }
+    let normal = channel == 7u || channel == 11u;
+    return normal == (opcode == 30u);
+}
+
 // Apply the sample or advance an effect that needs no read
 fn content_apply(layer: Operation, texel: LayerTexel, count: u32, sampled: vec4<f32>) {
     let effect = content_effect(layer);
@@ -114,9 +126,9 @@ fn content_apply(layer: Operation, texel: LayerTexel, count: u32, sampled: vec4<
         content = content_over(content, source, effect, layer.ids.x);
     } else if is_extended_effect(effect.ids.y) {
         content = extended_content_effect(effect, content, layer.ids.x, texel);
-    } else if effect.ids.y != 39u {
+    } else if point_applies(effect.ids.y, layer.ids.x) {
         let filtered = effect_color(effect, content.rgb, layer.ids.x, texel.surface, texel.baked.x);
-        content = vec4(content.rgb + (filtered - content.rgb) * effect.low.w, content.a);
+        content = vec4(filter_mix(effect, layer.ids.x, content.rgb, filtered), content.a);
     }
     stack_value = content;
     stack_fetched = false;

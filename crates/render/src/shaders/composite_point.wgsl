@@ -398,7 +398,12 @@ fn point_content_effect(effect: Operation, content: vec4<f32>, channel: u32, tex
     if effect.ids.y == POINT_POSTERIZE_ALPHA {
         coverage += (point_posterize(effect.low.x, content.a) - content.a) * effect.low.w;
     }
-    return vec4(content.rgb + (filtered - content.rgb) * effect.low.w, coverage);
+    // A point filter's scalar fallback leaves normal values untouched. Posterize
+    // can still step coverage, and a debug gradient explicitly paints every channel.
+    if (channel == POINT_NORMAL_SLOT || channel == POINT_COAT_NORMAL_SLOT) && !point_is_gradient_debug(effect) {
+        return vec4(content.rgb, coverage);
+    }
+    return vec4(filter_mix(effect, channel, content.rgb, filtered), coverage);
 }
 
 // Return the point effect result before mixing in its opacity
