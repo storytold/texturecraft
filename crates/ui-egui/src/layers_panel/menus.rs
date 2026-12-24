@@ -388,6 +388,13 @@ fn effect_rows(app: &TextureCraftApp, row: &LayerRowKey<LayerKey>) -> Vec<MenuRo
     // The row is selected before the paste runs, so a copied effect is all it needs
     let paste = texturecraft_engine::effect_clipboard::clipboard_effect(&app.session).is_some();
     let mut rows = vec![item(app, "Rename effect", UI_RENAME_EFFECT, None, true, false)];
+    if let Some(layer) = app.session.doc.project.layers.get(&found.owner) {
+        let entries = effect_items(app, Some(layer), !found.in_mask, found.in_mask)
+            .into_iter()
+            .map(|item| MenuRow::Entry(Entry::new(format!("ui.addAbove#{}", item.command), tr(item.long)).enabled(item.enabled)))
+            .collect();
+        rows.push(MenuRow::Submenu(tr("Add above").into(), entries));
+    }
 
     // The clipboard items show the layer clipboard's shortcuts, which act on a selected effect
     for (label, command, keys, enabled) in [
@@ -443,6 +450,29 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
     };
     let (base, variant) = command.split_once('#').unwrap_or((command, ""));
     if let Some(found) = effect_row(app, row) {
+        if base == "ui.addAbove" {
+            let Some(layer) = app.session.doc.project.layers.get(&found.owner) else { return };
+            let Some(add) = effect_items(app, Some(layer), !found.in_mask, found.in_mask).into_iter().find(|item| item.command == variant && item.enabled)
+            else {
+                return;
+            };
+            let owner = found.owner;
+            let effect = found.effect.id;
+            let mut params = add.params;
+            if let Some(object) = params.as_object_mut() {
+                object.insert("above".into(), json!(effect.0));
+                object.insert("layer".into(), json!(owner.0));
+            }
+            let result = app.run(add.command, params);
+            if let Some(id) = result.as_ref().and_then(|v| v["effect"].as_u64()) {
+                app.run("layer.select", json!({"layer": owner.0, "target": id}));
+                if add.command == "effect.add.filter" {
+                    crate::docking::open_panel(app, crate::docking::Panel::Properties);
+                    app.ui.filter_picker = Some(id);
+                }
+            }
+            return;
+        }
         let at = (found.owner, found.effect.id.0, found.in_mask, found.len - 1);
         apply_to_effect(app, row, at, (base, variant));
         return;
@@ -461,10 +491,22 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
             crate::layer_toolbar::open_bitmap_picker(app, id, anchor.unwrap_or(Rect::ZERO));
             return;
         }
+        let above = if add.command.starts_with("effect.add.") {
+            let content = menu == Menu::Content || (!force_mask && app.session.selected_layer() == Some(id) && super::targets_content(app));
+            crate::layer_toolbar::selected_effect_in(app, id, content)
+        } else {
+            None
+        };
         if force_mask {
             app.run("layer.select", json!({"layer": id.0, "target": "mask"}));
         }
-        crate::layer_toolbar::run_on(app, id, add.command, add.params);
+        let mut params = add.params;
+        if let Some(effect) = above
+            && let Some(object) = params.as_object_mut()
+        {
+            object.insert("above".into(), json!(effect.0));
+        }
+        crate::layer_toolbar::run_on(app, id, add.command, params);
         return;
     }
 

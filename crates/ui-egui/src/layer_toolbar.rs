@@ -166,12 +166,32 @@ fn layer_of(app: &TextureCraftApp, id: Option<LayerId>) -> Option<&Layer> {
     id.and_then(|id| app.session.doc.project.layers.get(&id))
 }
 
+/// The selected effect when it lies in the requested layer and stack.
+pub(crate) fn selected_effect_in(app: &TextureCraftApp, layer: LayerId, content: bool) -> Option<LayerId> {
+    if app.session.selected_layer() != Some(layer) {
+        return None;
+    }
+    let texturecraft_engine::StackTarget::Effect(id) = app.session.target else { return None };
+    let project = &app.session.doc.project;
+    let effects =
+        if content { &project.content_layer(layer)?.content_effects } else { &project.layers.get(&project.mask_owner(layer))?.mask.as_ref()?.effects };
+    effects.iter().any(|effect| effect.id == id).then_some(id)
+}
+
 /// Selects `layer` when it isn't, runs `command` on it, and shows a filter Add filter added in Properties with its picker open
 pub(crate) fn run_on(app: &mut TextureCraftApp, layer: LayerId, command: &str, params: Value) {
+    let mut params = params;
+    if command.starts_with("effect.add.") {
+        let content = params["target"].as_str() == Some("content");
+        if let Some(effect) = selected_effect_in(app, layer, content)
+            && let Some(object) = params.as_object_mut()
+        {
+            object.entry("above").or_insert(json!(effect.0));
+        }
+    }
     if app.session.selected_layer() != Some(layer) {
         app.run("layer.select", json!({"layer": layer.0}));
     }
-    let mut params = params;
     if let Some(object) = params.as_object_mut() {
         object.insert("layer".into(), json!(layer.0));
     }
