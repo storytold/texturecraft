@@ -845,14 +845,18 @@ impl TextureCraftApp {
             menus::native::install(&mut app, &cc.egui_ctx);
         }
         app.report_ui_storage_warning();
-        export_templates::load_library(&mut app, cc.storage);
 
         #[cfg(not(target_arch = "wasm32"))]
         {
             // The first window fixes the data folder until restart
             let _ = DATA_FOLDER.set(data_folder(&app.ui.prefs.data_folder));
+            if let Some(legacy) = texturecraft_automation::desktop_prefs::legacy_data_dir(&app.ui.prefs.data_folder) {
+                let _ = LEGACY_DATA_FOLDER.set(legacy);
+            }
+            export_templates::load_library(&mut app, cc.storage);
             app.samples_folder = user_dir(sample_project::SAMPLES_FOLDER);
             app.session.autosave_dir = Some(user_dir(autosave_name::AUTOSAVE_DIR));
+            app.session.autosave_read_dirs = user_dirs(autosave_name::AUTOSAVE_DIR);
 
             if cc.winit_window().is_some() {
                 match session_log_file::SessionLogFile::start(&crate::data_dir().join("logs")) {
@@ -865,20 +869,23 @@ impl TextureCraftApp {
             app.startup_autosave = app.detach_autosave_copy();
 
             // An export folder still at the default follows the data folder
-            if app.ui.export.dir == data_folder("").join("export").display().to_string() {
-                app.ui.export.dir = user_dir("export").display().to_string();
+            if is_default_export_folder(&app.ui.export.dir, &data_folder(&app.ui.prefs.data_folder), LEGACY_DATA_FOLDER.get(), &data_folder("")) {
+                app.ui.export.dir = data_dir().join("export").display().to_string();
             }
 
-            let skipped = app.session.load_templates(user_dir("templates"));
+            let skipped = app.session.load_templates_from(&user_dirs("templates"), user_dir("templates"));
             app.session
                 .log
                 .warnings(texturecraft_engine::log::LIBRARY_SOURCE, skipped.into_iter().map(|warning| format!("Project template skipped: {warning}")));
 
             // Load presets before control commands can access the session
-            for warning in app.session.load_brush_presets(user_dir("brushes")) {
+            for warning in app.session.load_brush_presets_from(&user_dirs("brushes"), user_dir("brushes")) {
                 app.toast(warning, true);
             }
         }
+
+        #[cfg(target_arch = "wasm32")]
+        export_templates::load_library(&mut app, cc.storage);
 
         app
     }
@@ -2015,6 +2022,11 @@ impl eframe::App for TextureCraftApp {
 #[cfg(not(target_arch = "wasm32"))]
 static DATA_FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
+/// The old home/Documents default, used only to keep existing user subfolders reachable after
+/// Windows redirects Documents. A Nightly data root remains isolated from Stable data.
+#[cfg(not(target_arch = "wasm32"))]
+static LEGACY_DATA_FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 /// A private Nightly profile's data folder, fixed before the first window (unset: stable's
 /// Settings folder or the default). Every user folder this app writes — logs, autosave, smart
 /// materials, layouts, templates, brushes and export presets — hangs off [`data_dir`], so a
@@ -2044,8 +2056,7 @@ pub fn data_folder(pref: &str) -> std::path::PathBuf {
         return chosen.to_path_buf();
     }
 
-    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&home).join("Documents").join("TextureCraft")
+    texturecraft_automation::desktop_prefs::documents_dir().join("TextureCraft")
 }
 
 /// An absolute preview cache override, or the app's default under the user's cache directory.
@@ -2110,6 +2121,27 @@ pub fn user_dir(sub: &str) -> std::path::PathBuf {
     data_dir().join(sub)
 }
 
+/// Current and pre-redirection read roots. The first root also receives new files.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn user_dirs(sub: &str) -> Vec<std::path::PathBuf> {
+    let current = user_dir(sub);
+    if DATA_ROOT.get().is_some() {
+        return vec![current];
+    }
+
+    match LEGACY_DATA_FOLDER.get().map(|folder| folder.join(sub)) {
+        Some(legacy) if legacy != current => vec![current, legacy],
+        _ => vec![current],
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_default_export_folder(saved: &str, current: &std::path::Path, legacy: Option<&std::path::PathBuf>, previous_default: &std::path::Path) -> bool {
+    saved == current.join("export").display().to_string()
+        || legacy.is_some_and(|legacy| saved == legacy.join("export").display().to_string())
+        || saved == previous_default.join("export").display().to_string()
+}
+
 /// Folder holding the user's smart materials.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn library_dir() -> std::path::PathBuf {
@@ -2126,5 +2158,29 @@ pub fn now_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]
     {
         eframe::web::now_sec() * 1000.0
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod data_folder_tests {
+    use super::is_default_export_folder;
+    use std::path::Path;
+
+    #[test]
+    fn the_saved_export_default_moves_with_redirected_documents_but_custom_paths_stay() {
+        let current = Path::new("D:/OneDrive/Documents/TextureCraft");
+        let legacy = Path::new("C:/Users/example/Documents/TextureCraft").to_path_buf();
+        let previous_default = Path::new("C:/Users/example/Documents/TextureCraft");
+        let old_default = legacy.join("export").display().to_string();
+        let explicit_folder_default = previous_default.join("export").display().to_string();
+        let custom = "D:/Exports/Client";
+
+        assert!(is_default_export_folder(&old_default, current, Some(&legacy), previous_default));
+        assert!(is_default_export_folder(&current.join("export").display().to_string(), current, Some(&legacy), previous_default));
+        assert!(!is_default_export_folder(custom, current, Some(&legacy), previous_default));
+
+        let absolute_data_folder = Path::new("E:/TextureCraft data");
+        assert!(is_default_export_folder(&explicit_folder_default, absolute_data_folder, None, previous_default));
+        assert!(!is_default_export_folder(custom, absolute_data_folder, None, previous_default));
     }
 }

@@ -18,6 +18,47 @@ const APP_NAME: &str = "TextureCraft";
 /// The data folder's subfolder holding the user's saved smart materials and smart masks
 const LIBRARY_SUBFOLDER: &str = "library";
 
+/// The operating system's Documents directory, falling back to `Documents` under the user home
+/// when the platform cannot report one.
+pub fn documents_dir() -> PathBuf {
+    documents_dir_from(dirs::document_dir(), dirs::home_dir())
+}
+
+fn documents_dir_from(documents: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    documents.or_else(|| home.map(|home| home.join("Documents"))).unwrap_or_else(|| PathBuf::from("Documents"))
+}
+
+/// The previous default data folder, used for children without data under a redirected Documents
+/// location. An absolute user-selected folder has no legacy fallback.
+pub fn legacy_data_dir(data_folder: &str) -> Option<PathBuf> {
+    if Path::new(data_folder.trim()).is_absolute() {
+        return None;
+    }
+
+    let home = dirs::home_dir()?;
+    let legacy = home.join("Documents").join(APP_NAME);
+    (legacy != documents_dir().join(APP_NAME)).then_some(legacy)
+}
+
+/// The path for a data-folder child, retaining an existing child in the previous default folder
+/// until the current child contains data.
+pub fn data_dir_for(data_folder: &str, child: &str) -> PathBuf {
+    DesktopPrefs { data_folder: data_folder.to_owned(), ..DesktopPrefs::default() }.data_dir().join(child)
+}
+
+/// Read roots for a child in the default Documents data folder, newest default first.
+/// An explicit data folder remains exclusive.
+pub fn data_dirs_for(data_folder: &str, child: &str) -> Vec<PathBuf> {
+    let current = DesktopPrefs { data_folder: data_folder.to_owned(), ..DesktopPrefs::default() }.data_dir().join(child);
+    let Some(legacy) = legacy_data_dir(data_folder).map(|folder| folder.join(child)) else { return vec![current] };
+
+    data_dirs_from(current, legacy)
+}
+
+fn data_dirs_from(current: PathBuf, legacy: PathBuf) -> Vec<PathBuf> {
+    if current == legacy { vec![current] } else { vec![current, legacy] }
+}
+
 /// The settings that decide what file work, caches, undo and renders may use, with the app's defaults
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -167,18 +208,27 @@ impl DesktopPrefs {
     /// folder, then each absolute location added in Settings › Libraries
     pub fn library_folders(&self) -> Vec<PathBuf> {
         let added = self.libraries.iter().map(|location| PathBuf::from(location.path.trim())).filter(|path| path.is_absolute());
-        std::iter::once(self.data_dir().join(LIBRARY_SUBFOLDER)).chain(added).collect()
+        self.data_dirs_for(LIBRARY_SUBFOLDER).into_iter().chain(added).collect()
     }
 
-    /// The data folder: the chosen one when it is absolute, else `Documents/TextureCraft` in the home folder
+    /// The data folder: the chosen one when it is absolute, else the OS Documents folder's `TextureCraft`
     pub fn data_dir(&self) -> PathBuf {
         let chosen = Path::new(self.data_folder.trim());
         if chosen.is_absolute() {
             return chosen.to_path_buf();
         }
 
-        let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
-        Path::new(&home).join("Documents").join(APP_NAME)
+        documents_dir().join(APP_NAME)
+    }
+
+    /// The child folder for new writes under the current data root.
+    pub fn data_dir_for(&self, child: &str) -> PathBuf {
+        data_dir_for(&self.data_folder, child)
+    }
+
+    /// Read roots in current-first precedence order. New data remains under [`Self::data_dir`].
+    pub fn data_dirs_for(&self, child: &str) -> Vec<PathBuf> {
+        data_dirs_for(&self.data_folder, child)
     }
 }
 
@@ -192,16 +242,18 @@ pub(crate) fn saved_library_files(folders: &[PathBuf]) -> Vec<PathBuf> {
         })
     };
 
-    let mut files: Vec<PathBuf> = folders
-        .iter()
-        .filter_map(|folder| std::fs::read_dir(folder).ok())
-        .flatten()
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(is_saved_asset)
-        .collect();
-    files.sort();
-    files.dedup();
+    let mut files = Vec::new();
+    let mut names = std::collections::HashSet::new();
+    for folder in folders {
+        let mut entries: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+        entries.sort();
+        for path in entries.into_iter().filter(is_saved_asset) {
+            let key = path.file_name().map(|name| name.to_string_lossy().to_ascii_lowercase());
+            if key.is_some_and(|key| names.insert(key)) {
+                files.push(path);
+            }
+        }
+    }
     files
 }
 
@@ -298,7 +350,42 @@ mod tests {
         let chosen = std::env::temp_dir().join("tc-data");
         let absolute = DesktopPrefs { data_folder: chosen.display().to_string(), ..DesktopPrefs::default() };
 
-        assert!(relative.data_dir().ends_with(Path::new("Documents").join(APP_NAME)));
+        assert_eq!(relative.data_dir(), documents_dir().join(APP_NAME));
         assert_eq!(absolute.data_dir(), chosen);
+    }
+
+    #[test]
+    fn documents_directory_uses_platform_location_then_home_fallback() {
+        let platform = PathBuf::from("redirected/docs");
+        assert_eq!(documents_dir_from(Some(platform.clone()), Some(PathBuf::from("home"))), platform);
+        assert_eq!(documents_dir_from(None, Some(PathBuf::from("home"))), PathBuf::from("home/Documents"));
+        assert_eq!(documents_dir_from(None, None), PathBuf::from("Documents"));
+    }
+
+    #[test]
+    fn current_and_previous_default_roots_are_kept_in_precedence_order() {
+        let root = tempfile::tempdir().unwrap();
+        let current = root.path().join("redirected").join(APP_NAME).join("brushes");
+        let legacy = root.path().join("home").join("Documents").join(APP_NAME).join("brushes");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("brush"), b"legacy").unwrap();
+
+        assert_eq!(data_dirs_from(current.clone(), legacy.clone()), vec![current.clone(), legacy.clone()]);
+        assert!(current.parent().is_some_and(|parent| !parent.exists()), "the fallback does not copy or move user data");
+
+        std::fs::create_dir_all(&current).unwrap();
+        assert_eq!(data_dirs_from(current.clone(), legacy.clone()), vec![current.clone(), legacy.clone()], "both roots remain available");
+        std::fs::write(current.join("brush"), b"current").unwrap();
+        assert_eq!(data_dirs_from(current.clone(), legacy.clone()), vec![current.clone(), legacy.clone()], "current is first when both roots contain data");
+        assert_eq!(std::fs::read(legacy.join("brush")).unwrap(), b"legacy", "the legacy data remains untouched");
+    }
+
+    #[test]
+    fn an_explicit_data_folder_does_not_gain_a_home_documents_fallback() {
+        let chosen = std::env::temp_dir().join("tc-selected-data");
+        let prefs = DesktopPrefs { data_folder: chosen.display().to_string(), ..DesktopPrefs::default() };
+
+        assert!(legacy_data_dir(&chosen.display().to_string()).is_none());
+        assert_eq!(prefs.data_dirs_for("brushes"), vec![chosen.join("brushes")]);
     }
 }

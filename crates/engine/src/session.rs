@@ -714,6 +714,9 @@ pub struct Session {
     /// Where the app writes autosave copies, listed by `project.autosaves` (kept when another project opens).
     #[cfg(not(target_arch = "wasm32"))]
     pub autosave_dir: Option<std::path::PathBuf>,
+    /// Additional autosave roots inspected for recovery. New copies stay in `autosave_dir` beside their records.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub autosave_read_dirs: Vec<std::path::PathBuf>,
 }
 
 impl Session {
@@ -812,6 +815,8 @@ impl Session {
             template_files: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             autosave_dir: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            autosave_read_dirs: Vec::new(),
         };
         session.refresh_mesh_derived();
         Ok(session)
@@ -888,6 +893,7 @@ impl Session {
         {
             next.template_files = std::mem::take(&mut self.template_files);
             next.autosave_dir = self.autosave_dir.take();
+            next.autosave_read_dirs = std::mem::take(&mut self.autosave_read_dirs);
         }
 
         next.apply_tool_settings(&crate::tool_settings::ToolSettings::of(&self.tool));

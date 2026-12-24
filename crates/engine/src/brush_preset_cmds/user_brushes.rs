@@ -66,12 +66,16 @@ impl UserBrushes {
     /// the file it had before (an overwrite or a rename), which goes once the new one is written.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn write(&self, brush: &UserBrush, old_file: Option<&std::path::Path>) -> std::result::Result<Option<std::path::PathBuf>, String> {
-        let (Some(dir), Some(path)) = (&self.dir, self.file(&brush.name)) else {
+        let Some(dir) = old_file.and_then(std::path::Path::parent).map(std::path::Path::to_path_buf).or_else(|| self.dir.clone()) else {
             return Ok(None);
         };
+        let path = dir.join(format!("{}.{BRUSH_EXT}", sanitize_library_stem(brush.name.trim())));
+        if self.dir.is_none() {
+            return Ok(None);
+        }
 
         let bytes = serde_json::to_vec_pretty(brush).map_err(|error| error.to_string())?;
-        std::fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
 
         if self.list.iter().any(|other| {
             other.file.as_ref().is_some_and(|source| {
