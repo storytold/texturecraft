@@ -1,6 +1,7 @@
 //! The dialog that adds and removes a texture set's channels: every channel by group, ticked when the set has it
 
 use craft::behavior::IconId;
+use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, StackDialog, dialog_id};
@@ -161,6 +162,13 @@ fn columns(ui: &mut Ui, ticked: &mut [bool]) {
                 for group in groups {
                     GroupBox::new(tr(group.label()), None).show(ui, |ui, _| {
                         let channels = group.channels();
+                        Row::new().show(ui, |ui, _| {
+                            for (enabled, label) in [(true, "All"), (false, "None")] {
+                                if Button::new(tr(label)).show(ui).clicked() {
+                                    set_group(ticked, *group, enabled);
+                                }
+                            }
+                        });
                         if *group != ChannelGroup::User {
                             for channel in channels {
                                 check(ui, ticked, *channel);
@@ -231,11 +239,19 @@ fn footer(ui: &mut Ui, all_sets: &mut bool) {
     });
 }
 
+fn set_group(ticked: &mut [bool], group: ChannelGroup, enabled: bool) {
+    for channel in group.channels() {
+        if let Some(tick) = ticked.get_mut(channel.index()) {
+            *tick = enabled || *channel == Channel::BaseColor;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use texturecraft_engine::core::{Channel, TextureSet};
+    use texturecraft_engine::core::{Channel, ChannelGroup, TextureSet};
 
-    use super::ChannelsDialog;
+    use super::{ChannelsDialog, set_group};
 
     fn set() -> TextureSet {
         texturecraft_engine::sample_session(128, 64).map(|s| s.doc.project.texture_sets[0].clone()).unwrap()
@@ -263,5 +279,13 @@ mod tests {
         assert!(set.channels.iter().all(|(c, _)| add.contains(c)));
         assert_eq!(add.len() + remove.len(), Channel::ALL.len(), "every channel is sent one way or the other");
         assert!(!remove.contains(&Channel::BaseColor) && !remove.iter().any(|c| set.has_channel(*c)));
+    }
+
+    #[test]
+    fn selecting_none_for_a_group_keeps_base_color_enabled() {
+        let mut ticked = vec![true; Channel::ALL.len()];
+        set_group(&mut ticked, ChannelGroup::Base, false);
+        assert!(ticked[Channel::BaseColor.index()]);
+        assert!(ChannelGroup::Base.channels().iter().filter(|channel| **channel != Channel::BaseColor).all(|channel| !ticked[channel.index()]));
     }
 }
