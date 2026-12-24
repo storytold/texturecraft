@@ -166,12 +166,72 @@ pub(crate) fn close_requested(app: &mut TextureCraftApp) -> bool {
     prompted
 }
 
+/// macOS: what a sheet asked, so its answer goes only to that question (the project and its pending action may have
+/// changed while it was up) and is read with the labels it showed (the language may have changed).
+#[cfg(target_os = "macos")]
+pub(crate) struct SheetAsk {
+    project_id: u64,
+    pending: crate::state::Unsaved,
+    save: String,
+    dont_save: String,
+}
+
+#[cfg(target_os = "macos")]
+fn sheet_answer(app: &mut TextureCraftApp, ui: &egui::Ui, pending: &crate::state::Unsaved, controlled: bool) -> Option<CloseAnswer> {
+    use craft::dialogs::{Answer, Message, MessageButtons, MessageLevel, MessageResult};
+
+    let project_id = app.session.project_id;
+    let sheet = app.save_sheet.as_mut()?;
+    let busy = app.saving_for_prompt || app.save_job.is_some();
+    let saved = std::mem::take(&mut app.prompt_saved);
+    if let Some((asked, answer)) = sheet.take_answers().pop() {
+        if let Answer::Unavailable(_) = answer {
+            app.save_sheet = None;
+            return None;
+        }
+        if asked.project_id == project_id && asked.pending == *pending {
+            match answer {
+                Answer::Message(MessageResult::Custom(label)) if label == asked.save => {
+                    if !busy && !saved {
+                        app.saving_for_prompt = true;
+                        file_action(app, ui.ctx(), "file.save");
+                        return None;
+                    }
+                }
+                Answer::Message(MessageResult::Custom(label)) if label == asked.dont_save => {
+                    if !busy {
+                        return Some(CloseAnswer::DontSave);
+                    }
+                }
+                _ => return Some(CloseAnswer::Cancel),
+            }
+        }
+    }
+    if saved && !app.session.modified {
+        return Some(CloseAnswer::Save);
+    }
+    // A control or agent client can inspect the hosted question. Finish any sheet already in flight.
+    if !controlled && !busy && !sheet.is_open() && sheet.queued() == 0 {
+        let name = &app.session.doc.project.name;
+        let title = if *pending == crate::state::Unsaved::Quit {
+            trf("Save the changes to {name} before closing?", &[("name", name)])
+        } else {
+            trf("Save the changes to {name} first?", &[("name", name)])
+        };
+        let asked = SheetAsk { project_id, pending: pending.clone(), save: tr("Save").to_owned(), dont_save: tr("Don't Save").to_owned() };
+        let buttons = MessageButtons::YesNoCancelCustom(asked.save.clone(), asked.dont_save.clone(), tr("Cancel").to_owned());
+        sheet.ask_message(Message { level: MessageLevel::Warning, title, description: String::new(), buttons }, asked);
+    }
+    None
+}
+
 /// Quitting, opening, creating or closing a project with unsaved changes asks whether to save them first
 /// (in the browser, Save downloads the project); a running bake asks first whether to stop it. Save is the question's
 /// held reply: it starts the save, and the question closes with it only once that save wrote the changes. It runs
 /// after the dialog host, so a reply acts in the pass that gives it; a question it opens shows from the next pass,
 /// which it asks for.
-pub(crate) fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
+pub(crate) fn unsaved(app: &mut TextureCraftApp, ui: &egui::Ui) {
+    let ctx = ui.ctx();
     use crate::state::Unsaved;
 
     discard_replaced_prompt(app);
@@ -181,6 +241,12 @@ pub(crate) fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     // cleared `unsaved`, so its closing finds nothing pending below
     let answer = app.framework_dialogs.take::<HostedUnsavedChangesDialog>().map(|result| result.ok().map_or(CloseAnswer::Cancel, |answer| answer.answer));
     let Some(pending) = app.ui.windows.unsaved.clone() else {
+        #[cfg(target_os = "macos")]
+        if let Some(sheet) = app.save_sheet.as_mut()
+            && sheet.take_answers().iter().any(|(_, answer)| matches!(answer, craft::dialogs::Answer::Unavailable(_)))
+        {
+            app.save_sheet = None;
+        }
         // The wait ended elsewhere (a save that let the close go on): the question goes with it
         if app.framework_dialogs.cancel::<HostedUnsavedChangesDialog>(ctx) {
             let _ = app.framework_dialogs.take::<HostedUnsavedChangesDialog>();
@@ -188,6 +254,17 @@ pub(crate) fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
         return;
     };
 
+    #[cfg(target_os = "macos")]
+    let answer = if answer.is_some() || app.framework_dialogs.is_open::<HostedUnsavedChangesDialog>() {
+        answer
+    } else {
+        let controlled = app.control.is_some() || app.agents.as_ref().is_some_and(|agents| agents.status().port.is_some());
+        let reply = sheet_answer(app, ui, &pending, controlled);
+        if reply.is_none() && app.save_sheet.as_ref().is_some_and(|sheet| !controlled || sheet.is_open() || sheet.queued() > 0) {
+            return;
+        }
+        reply
+    };
     match answer {
         Some(CloseAnswer::Cancel) => {
             cancel_prompt(app, &pending);
@@ -743,6 +820,137 @@ mod tests {
         h.state_mut().ui.prefs.language = "en".into();
         h.run_steps(2);
         h
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unavailable_sheet_disables_native_prompts_even_if_the_question_was_withdrawn() {
+        use craft::dialogs::{Answer, Dialogs, Wake};
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let mut sheet = Dialogs::new(Wake::new(|| {}));
+        sheet.set_override(Some(Box::new(|_| Answer::Unavailable("no parent".into()))));
+        let app = h.state_mut();
+        app.save_sheet = Some(sheet);
+        app.session.modified = true;
+        app.ui.windows.unsaved = Some(Unsaved::Quit);
+        h.step();
+        h.state_mut().ui.windows.unsaved = None;
+        h.step();
+        assert!(h.state().save_sheet.is_none());
+        assert!(h.state().session.modified);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn control_keeps_the_unsaved_question_on_the_hosted_stack() {
+        use craft::dialogs::{Dialogs, Wake};
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let (_sender, requests) = std::sync::mpsc::channel();
+        let app = h.state_mut();
+        app.control = Some(craft::automation::ControlChannel::new(requests));
+        app.save_sheet = Some(Dialogs::new(Wake::new(|| {})));
+        app.session.modified = true;
+        app.ui.windows.unsaved = Some(Unsaved::Quit);
+        h.run_steps(3);
+        assert!(h.state().framework_dialogs.is_open::<HostedUnsavedChangesDialog>());
+        h.state_mut().control = None;
+        h.run_steps(2);
+        let ctx = h.ctx.clone();
+        assert!(h.state_mut().framework_dialogs.cancel::<HostedUnsavedChangesDialog>(&ctx));
+        h.run_steps(2);
+        assert!(h.state().ui.windows.unsaved.is_none());
+        assert!(h.state().session.modified);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_agent_alone_can_inspect_and_cancel_the_unsaved_question() {
+        use craft::automation::agents::{AgentSettings, AgentSwitch};
+        use craft::dialogs::{Dialogs, Wake};
+        use serde_json::json;
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness();
+        let app = h.state_mut();
+        let agents = crate::agents::Agents::new(
+            Some(dir.path().to_owned()),
+            "TextureCraft test".into(),
+            AgentSwitch::fixed(true, true),
+            AgentSettings::default(),
+            false,
+            Box::new(|_, _| Ok(())),
+        );
+        app.agents = Some(agents.with_default_folder(Some(dir.path().join("Agents"))));
+        let mut sheet = Dialogs::new(Wake::new(|| {}));
+        sheet.set_override(Some(Box::new(|_| craft::dialogs::Answer::Message(craft::dialogs::MessageResult::Cancel))));
+        app.save_sheet = Some(sheet);
+        app.session.modified = true;
+        app.ui.windows.unsaved = Some(Unsaved::Quit);
+        h.run_steps(3);
+        let ctx = h.ctx.clone();
+        let app = h.state_mut();
+        assert!(app.control.is_none());
+        let (_, scope) = app.agents.as_mut().unwrap().channel().unwrap();
+        let inspected = crate::control::handle_agent(app, &ctx, "ui.inspect", &json!({}), &scope);
+        assert!(inspected["result"]["dialogs"][0]["id"].is_string());
+        assert!(app.save_sheet.is_some());
+        let answer = crate::control::handle_agent(app, &ctx, "ui.dialog.cancel", &json!({"dialog": "top"}), &scope);
+        assert_eq!(answer["ok"], true, "{answer}");
+        h.run_steps(2);
+        assert!(h.state().ui.windows.unsaved.is_none());
+        assert!(h.state().session.modified);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_sheets_answer_goes_to_the_prompt_instead_of_the_in_app_dialog() {
+        use craft::dialogs::{Answer, Dialogs, MessageResult, Wake};
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let mut sheet = Dialogs::new(Wake::new(|| {}));
+        sheet.set_override(Some(Box::new(|_| Answer::Message(MessageResult::Custom("Don't Save".into())))));
+        let app = h.state_mut();
+        app.save_sheet = Some(sheet);
+        app.session.modified = true;
+        app.ui.windows.unsaved = Some(Unsaved::Quit);
+
+        let closed = (0..4).any(|_| {
+            h.step();
+            assert!(h.query_by_label("Unsaved changes").is_none(), "the sheet asks, not the app's own dialog");
+            h.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.contains(&egui::ViewportCommand::Close))
+        });
+        assert!(closed, "Don't Save in the sheet lets the close go on");
+        assert!(h.state().ui.windows.unsaved.is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_sheets_answer_to_an_earlier_question_does_not_answer_the_current_one() {
+        use craft::dialogs::{Answer, Dialogs, Message, MessageButtons, MessageLevel, MessageResult, Wake};
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let mut sheet = Dialogs::new(Wake::new(|| {}));
+        // The earlier question's sheet answers Don't Save; the current question's sheet is canceled
+        let mut answered = 0;
+        sheet.set_override(Some(Box::new(move |_| {
+            answered += 1;
+            let label = if answered == 1 { "Don't Save" } else { "Cancel" };
+            Answer::Message(MessageResult::Custom(label.into()))
+        })));
+        let app = h.state_mut();
+        let earlier = SheetAsk { project_id: app.session.project_id, pending: Unsaved::Quit, save: "Save".into(), dont_save: "Don't Save".into() };
+        let buttons = MessageButtons::YesNoCancelCustom("Save".into(), "Don't Save".into(), "Cancel".into());
+        sheet.ask_message(Message { level: MessageLevel::Warning, title: String::new(), description: String::new(), buttons }, earlier);
+        app.save_sheet = Some(sheet);
+        app.session.modified = true;
+        app.ui.windows.unsaved = Some(Unsaved::Command("file.close".into()));
+
+        for _ in 0..4 {
+            h.step();
+        }
+        assert!(h.state().session.modified, "the earlier question's Don't Save discards nothing");
     }
 
     /// The file picker waiting now is answered as cancelled
