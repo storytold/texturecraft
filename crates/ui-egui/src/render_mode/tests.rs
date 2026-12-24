@@ -30,6 +30,75 @@ fn height_strength_changes_restart_the_gpu_scene_without_displacement() {
     assert_ne!(gpu_scene_key(&session), before, "the GPU shader must receive the new bump strength");
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn scaled_cpu_frame(rect: egui::Rect, max_texture_side: Option<usize>) -> crate::TextureCraftApp {
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .build_eframe(|context| crate::TextureCraftApp::new(context, session()));
+    let context = harness.ctx.clone();
+    let mut app = harness.into_state();
+    app.ui.render.max_samples = 1;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.render.shown.is_none() {
+        let mut input = egui::RawInput { max_texture_side, ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.5);
+        context
+            .run_ui(input, |ui| {
+                let _ = super::advance_cpu(&mut app, ui.ctx(), rect);
+            })
+            .drop_without_applying_deltas();
+        assert!(app.render.cpu_error.is_none(), "{:?}", app.render.cpu_error);
+        assert!(std::time::Instant::now() < deadline, "CPU render did not finish");
+        std::thread::yield_now();
+    }
+    app
+}
+
+/// At 150%, round the edges separately. The left edge starts at 0.6 px, the right at 193.2 px.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scaled_cpu_render_saves_the_covered_pixels() {
+    let rect = egui::Rect::from_min_size(egui::pos2(0.4, 0.0), egui::vec2(128.4, 96.0));
+    let app = scaled_cpu_frame(rect, None);
+    let png = app.render.encode_shown_png().unwrap();
+    assert_eq!(craft::image_codecs::decode(&png).unwrap().dimensions(), (192, 144));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_oversized_cpu_render_limits_only_the_display_texture() {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(896.0, 112.0));
+    let app = scaled_cpu_frame(rect, Some(1024));
+    let [width, height] = app.render.texture.as_ref().unwrap().size();
+    assert!(width <= 1024 && height * 8 == width);
+    let png = app.render.encode_shown_png().unwrap();
+    assert_eq!(craft::image_codecs::decode(&png).unwrap().dimensions(), (1344, 168));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn render_card(ui: &mut egui::Ui, app: &mut crate::TextureCraftApp) {
+    app.ui.mode = crate::state::Mode::Rendering;
+    let mut edit = None;
+    use crate::viewport::furniture::{Slot, SlotAlign, SlotEdge, ViewFurniture};
+    let card = super::card(app, &mut edit).unwrap();
+    let furniture = ViewFurniture::new(vec![Slot::new(SlotEdge::Top, SlotAlign::Start, 0)]).spaced(ui);
+    craft::ui::layout::arrange(ui, &furniture, &mut [card]);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn render_status_labels_the_saved_frame_dimensions() {
+    use egui_kittest::kittest::Queryable;
+
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let context = eframe::CreationContext::_new_kittest(egui::Context::default());
+    let mut app = crate::TextureCraftApp::new(&context, session());
+    app.render.shown = Some((192, 144, vec![0; 192 * 144 * 4]));
+    let harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(render_card, app);
+    assert!(harness.query_by_label("192 × 144 px").is_some());
+}
+
 /// A refused CPU resize releases the previous export pixels but keeps the displayed texture.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -331,6 +400,199 @@ fn draw_gpu(app: &mut crate::TextureCraftApp, context: &egui::Context, time: f64
         };
         ui.painter().extend(super::paint(&frame, rect));
     })
+}
+
+/// The GPU preview halves the physical size and the settled texture used for saving matches the view.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scaled_gpu_render_restores_full_pixels_after_motion() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    context.set_zoom_factor(1.5);
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    assert_eq!(app.render.gpu.as_ref().unwrap().size, (96, 72));
+    app.render.gpu.as_ref().unwrap().status.lock().unwrap().samples = 1;
+    draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.1).drop_without_applying_deltas();
+    app.render.gpu.as_ref().unwrap().status.lock().unwrap().samples = 1;
+    draw_gpu(&mut app, &context, MOTION_SETTLE_S + 0.11).drop_without_applying_deltas();
+    let view = app.render.gpu.as_ref().unwrap();
+    assert!(view.held.is_some());
+    assert_eq!((view.out.width(), view.out.height()), (192, 144));
+
+    // Save already reads the full render while the last motion preview covers it.
+    use egui_kittest::kittest::Queryable;
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(render_card, app);
+    assert!(harness.query_by_label("192 × 144 px").is_some());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_scaled_gpu_size_refusal_allows_a_smaller_render_of_the_same_scene() {
+    let Some(mut app) = gpu_app() else { return };
+    let context = egui::Context::default();
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    let side = app.render_state.as_ref().unwrap().device.limits().max_texture_dimension_2d;
+    // Exceed the side limit without allocating a large square render even on a regression.
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(side as f32 * 0.75, 16.0));
+    for (time, scale, fits) in [(0.5, 2.0, false), (0.6, 1.0, true)] {
+        context.set_zoom_factor(scale);
+        context
+            .run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                assert_eq!(super::advance_gpu(&mut app, ui.ctx(), rect).is_some(), fits);
+            })
+            .drop_without_applying_deltas();
+        if !fits {
+            super::drop_gpu(&mut app);
+        }
+    }
+    assert!(app.render.gpu.is_some() && app.render.gpu_error.is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_scaled_gpu_resize_keeps_the_accepted_save_at_its_original_size() {
+    let Some(mut app) = gpu_app() else { return };
+    let render = app.render_state.clone().unwrap();
+    let context = egui::Context::default();
+    // Poll each copy exactly once before taking it off the save-dialog path.
+    context.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    for (time, scale, copied) in [(0.01, 2.0, true), (0.02, 1.0, false)] {
+        let view = app.render.gpu.as_ref().unwrap();
+        view.status.lock().unwrap().samples = 1;
+        let original = view.size;
+        *view.read.lock().unwrap() = if copied {
+            let mut encoder = render.device.create_command_encoder(&Default::default());
+            let copy = super::Readback::new(&render.device, &mut encoder, &view.out);
+            render.queue.submit([encoder.finish()]);
+            super::Read::Copied(copy)
+        } else {
+            super::Read::Wanted
+        };
+        context.set_zoom_factor(scale);
+        draw_gpu(&mut app, &context, time).drop_without_applying_deltas();
+        let resized = app.render.gpu.as_ref().unwrap();
+        assert_ne!(resized.size, original);
+        // Consume the mapped copy directly so no file dialog can open.
+        let read = std::mem::take(&mut *resized.read.lock().unwrap());
+        let super::Read::Mapping(copy) = read else { panic!("resize lost the pending save") };
+        render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+        let (width, height, _) = copy.take().flatten().unwrap();
+        assert_eq!((width, height), original);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn replacing_a_project_cancels_the_old_render_before_a_resize() {
+    let Some(mut app) = gpu_app() else { return };
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let context = egui::Context::default();
+    crate::framework::install_headless(&context);
+    context.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+    let draw = |app: &mut crate::TextureCraftApp, time| {
+        context
+            .run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                let _ = super::advance(app, ui.ctx(), egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128.0, 96.0)));
+            })
+            .drop_without_applying_deltas();
+    };
+    draw(&mut app, 0.0);
+    context.set_zoom_factor(2.0);
+    for time in [0.01, 0.02] {
+        let view = app.render.gpu.as_ref().unwrap();
+        view.status.lock().unwrap().samples = 1;
+        *view.read.lock().unwrap() = super::Read::Wanted;
+        let mut next = session();
+        next.doc.project.name = format!("New {time}");
+        app.session.switch_to(next);
+        draw(&mut app, time);
+        assert!(matches!(*app.render.gpu.as_ref().unwrap().read.lock().unwrap(), super::Read::Idle));
+        let message = super::tr("Saving the render was cancelled. Retry when the new render is ready.");
+        assert!(app.notices.shown().iter().any(|toast| toast.error && toast.text == message));
+        app.withdraw(message);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_oversized_cpu_fallback_keeps_one_save_when_the_gpu_resumes() {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    let Some(mut app) = gpu_app() else { return };
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let render = app.render_state.clone().unwrap();
+    let context = egui::Context::default();
+    crate::framework::install_headless(&context);
+    context.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+    draw_gpu(&mut app, &context, 0.0).drop_without_applying_deltas();
+    let view = app.render.gpu.as_ref().unwrap();
+    view.status.lock().unwrap().samples = 1;
+    let original = view.size;
+    let slot = view.read.clone();
+    *slot.lock().unwrap() = super::Read::Wanted;
+
+    // A thin frame exceeds only the side limit
+    let width = render.device.limits().max_texture_dimension_2d + 1;
+    context
+        .run_ui(egui::RawInput { time: Some(0.5), ..Default::default() }, |ui| {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, 16.0));
+            let _ = super::advance(&mut app, ui.ctx(), rect);
+        })
+        .drop_without_applying_deltas();
+    assert!(app.render.gpu.is_none());
+    assert_eq!(app.render.job.as_ref().unwrap().key, super::key(&app, &scene_key(&app.session, true), (width, 16)));
+    assert!(matches!(*slot.lock().unwrap(), super::Read::Mapping(_)));
+
+    // Resume GPU sampling without polling the detached copy into a file dialog
+    draw_gpu(&mut app, &context, 0.6).drop_without_applying_deltas();
+    app.render.gpu.as_ref().unwrap().status.lock().unwrap().samples = 1;
+    draw_gpu(&mut app, &context, 0.7).drop_without_applying_deltas();
+    assert!(app.render.samples > 0 && app.render.job.is_none());
+    let harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(render_card, app);
+    assert!(harness.get_by_label("Save render...").accesskit_node().is_disabled());
+
+    let super::Read::Mapping(copy) = std::mem::take(&mut *slot.lock().unwrap()) else { panic!("lost the pending save") };
+    render.device.poll(texturecraft_render::wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+    let (width, height, _) = copy.take().flatten().unwrap();
+    assert_eq!((width, height), original);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_gpu_fallback_reports_a_cancelled_save() {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    let Some(mut app) = gpu_app() else { return };
+    draw_gpu(&mut app, &egui::Context::default(), 0.0).drop_without_applying_deltas();
+    *app.render.gpu.as_ref().unwrap().read.lock().unwrap() = super::Read::Wanted;
+    let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(
+        |ui, app: &mut crate::TextureCraftApp| {
+            let back = ui.button("Back to painting");
+            if app.render.gpu.is_some() {
+                back.request_focus();
+            }
+            crate::notices::show(app, ui);
+            // This harness has no AppShell to display the queue and announce each new toast.
+            craft::ui::notices::ToastStack::show(ui, &craft::ui::runtime::env::WindowKey::main(), ui.max_rect());
+        },
+        app,
+    );
+    super::drop_gpu(harness.state_mut());
+    let message = super::tr("Saving the render was cancelled. Retry when the new render is ready.");
+    // The status node can carry several announcements from the same frame.
+    let mut heard = false;
+    for _ in 0..2 {
+        harness.step();
+        heard |= harness.root().children_recursive().any(|node| {
+            node.accesskit_node().live() == egui::accesskit::Live::Assertive && node.accesskit_node().label().is_some_and(|text| text.contains(message))
+        });
+    }
+    assert!(heard, "missing assertive announcement: {message}");
+    assert!(harness.state().notices.shown().iter().any(|toast| toast.error && toast.text == message));
+    assert!(harness.get_by_label("Back to painting").is_focused());
 }
 
 #[cfg(not(target_arch = "wasm32"))]

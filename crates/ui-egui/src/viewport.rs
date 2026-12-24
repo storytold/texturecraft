@@ -18,6 +18,7 @@ mod paint_tool;
 pub(crate) mod path_overlay;
 mod stencil;
 mod sync;
+pub(crate) use sync::frame_size_in_pixels;
 mod view_2d;
 mod view_3d;
 

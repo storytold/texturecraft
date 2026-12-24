@@ -632,18 +632,26 @@ impl GpuTracer {
         Ok(true)
     }
 
+    /// Check the requested output and accumulation buffers before allocating a display texture.
+    pub fn check_render_size(limits: &wgpu::Limits, width: u32, height: u32) -> Result<(), String> {
+        if width.max(height) > limits.max_texture_dimension_2d {
+            return Err(format!("a {width}×{height} render exceeds this GPU's texture limit"));
+        }
+        let pixels = u64::from(width) * u64::from(height);
+        if pixels > limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) / size_of::<[f32; 4]>() as u64 {
+            return Err(format!("a {width}×{height} render exceeds this GPU's buffer limit"));
+        }
+        Ok(())
+    }
+
     /// Start over at `width × height`, keeping the active render intact if allocation fails.
     pub fn reset(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, width: u32, height: u32) -> Result<(), String> {
         let limits = device.limits();
         let side = limits.max_texture_dimension_2d;
         let (width, height) = (width.clamp(1, side), height.clamp(1, side));
+        Self::check_render_size(&limits, width, height)?;
         let stride = size_of::<[f32; 4]>() as u64;
         let bytes = u64::from(width) * u64::from(height) * stride;
-
-        // Reject unsupported sizes before invalidating the displayed render
-        if bytes > limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) {
-            return Err(format!("a {width}×{height} render exceeds this GPU's buffer limit"));
-        }
 
         // The pyramid fits in one existing full frame unless the image has only a few pixels
         let [last_width, last_height, offset, _] = bloom_layout([width, height])[BLOOM_LEVELS - 1];

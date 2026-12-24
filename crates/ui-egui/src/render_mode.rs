@@ -71,6 +71,32 @@ impl Frame {
 
         Ok(Frame { width, height, rgba, samples: image.samples(), effects })
     }
+
+    /// Fit only the preview to the texture limit. The saved frame keeps every traced pixel.
+    fn display_image(&self, limit: usize) -> Result<ColorImage, String> {
+        let longest = self.width.max(self.height);
+        let size = if longest as usize <= limit {
+            [self.width as usize, self.height as usize]
+        } else {
+            [self.width, self.height].map(|side| (u64::from(side) * limit as u64 / u64::from(longest)).max(1) as usize)
+        };
+
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(size[0] * size[1]).map_err(|error| error.to_string())?;
+        let source = self.rgba.as_chunks::<4>().0;
+        let color = |&[r, g, b, a]: &[u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
+        if longest as usize <= limit {
+            pixels.extend(source.iter().map(color));
+        } else {
+            // Sample the centre of each preview pixel directly from the full frame
+            let sample = |i: usize, side: u32, count: usize| ((i as u64 * u64::from(side) + u64::from(side / 2)) / count as u64) as usize;
+            for y in 0..size[1] {
+                let row = sample(y, self.height, size[1]) * self.width as usize;
+                pixels.extend((0..size[0]).map(|x| color(&source[row + sample(x, self.width, size[0])])));
+            }
+        }
+        Ok(ColorImage::new(size, pixels))
+    }
 }
 
 /// The tracer and everything it needs.
@@ -94,16 +120,20 @@ impl Work {
         self.tracer.try_freeze_display(&self.display).map_err(|error| error.to_string())
     }
 
-    /// One more sample per pixel. The final pass is resolved by `finish`.
+    /// Stop between row batches when superseded. The final pass is resolved by `finish`.
     #[cfg(not(target_arch = "wasm32"))]
-    fn step(&mut self) -> Option<FrameResult> {
+    fn step(&mut self, stop: &AtomicBool) -> Option<FrameResult> {
+        const ROWS_PER_BATCH: u32 = 64;
         if self.tracer.samples >= self.max_samples {
             return None;
         }
 
-        self.tracer.pass(&self.scene, &self.camera, &self.settings);
-
-        (self.tracer.samples < self.max_samples).then(|| self.frame())
+        while !stop.load(Ordering::Acquire) {
+            if self.tracer.pass_rows(&self.scene, &self.camera, &self.settings, ROWS_PER_BATCH) {
+                return (self.tracer.samples < self.max_samples && !stop.load(Ordering::Acquire)).then(|| self.frame());
+            }
+        }
+        None
     }
 
     /// Trace for about `budget_ms` of this frame (the web has one thread: the UI must keep
@@ -207,7 +237,7 @@ struct GpuView {
     /// The egui texture of the last image traced at the smaller moving size, shown instead of
     /// `texture` while the full-size render is too grainy (see [`holds_previous`]).
     held: Option<egui::TextureId>,
-    /// The texture behind `held` (the previous smaller `out`), which a save copies while `held` is shown.
+    /// The texture behind `held` (the previous smaller `out`), kept for saving on GPU failure.
     held_out: Option<wgpu::Texture>,
     /// When `held` started being shown (egui time, seconds): a restart while it is up (a display
     /// slider dragged) resets `started`, so the hold is timed from this instead.
@@ -215,9 +245,19 @@ struct GpuView {
 }
 
 impl GpuView {
-    /// The texture the view displays, which "Save render..." copies: the retained image while `held` is up, else `out`.
+    /// The displayed texture, also used to save a retained image after a GPU failure.
     fn shown_texture(&self) -> &wgpu::Texture {
         self.held_out.as_ref().filter(|_| self.held.is_some()).unwrap_or(&self.out)
+    }
+
+    /// Finish an accepted save request before the callback that would copy this texture goes away.
+    fn copy_requested(&self, render: &egui_wgpu::RenderState, source: &wgpu::Texture) {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*read, Read::Wanted) {
+            let mut encoder = render.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
+            *read = Read::Copied(Readback::new(&render.device, &mut encoder, source));
+            render.queue.submit([encoder.finish()]);
+        }
     }
 }
 
@@ -302,10 +342,13 @@ type Geometry = (String, Arc<Mesh>, Arc<Bvh>);
 /// Rendering mode state kept by the app.
 #[derive(Default)]
 pub struct RenderView {
+    project_id: Option<u64>,
+    /// An accepted GPU save can outlive its view while an oversized frame renders on the CPU.
+    finishing: Option<Arc<Mutex<Read>>>,
     job: Option<Job>,
     gpu: Option<GpuView>,
-    /// Why the GPU tracer cannot take the scene of this key (a limit: the CPU renders it instead).
-    gpu_error: Option<(String, String)>,
+    /// A refusal with no scene key applies only to the current size. Recheck it on each frame.
+    gpu_error: Option<(Option<String>, String)>,
     /// A failed GPU request stays on the GPU so the retained image can still be saved.
     gpu_failure: Option<((String, TraceEffects), String)>,
     /// A CPU failure not yet spoken: the card's status line shows it away from the focus, so the CPU pass announces it
@@ -331,10 +374,10 @@ pub struct RenderView {
 /// The environment name and allocation identity of its imported image.
 type EnvKey = (String, Option<Weak<ImageRes>>);
 
-/// Viewport resolution of a CPU render (the web renders at half size: it has one thread).
-fn render_size(rect: Rect) -> (u32, u32) {
-    let scale = if cfg!(target_arch = "wasm32") { 0.5 } else { 1.0 };
-    ((rect.width() * scale).max(16.0) as u32, (rect.height() * scale).max(16.0) as u32)
+/// Match the pixel edges of the painted viewport, keeping the tracer's minimum size.
+fn render_size(ctx: &egui::Context, rect: Rect) -> (u32, u32) {
+    let [width, height] = crate::viewport::frame_size_in_pixels(rect, ctx.pixels_per_point());
+    (width.max(16), height.max(16))
 }
 
 /// Advance only the CPU composites needed by the selected tracer. The viewport may own
@@ -526,7 +569,7 @@ fn start(app: &TextureCraftApp, ctx: &egui::Context, key: String, size: (u32, u3
                 let requested = || *settings.lock().unwrap_or_else(PoisonError::into_inner);
                 while !stop.load(Ordering::Acquire) {
                     work.display.effects = requested();
-                    let Some(frame) = work.step() else { break };
+                    let Some(frame) = work.step(&stop) else { break };
                     let failed_effects = match &frame {
                         Err(FrameError::Resolve(effects, _)) => Some(*effects),
                         _ => None,
@@ -608,17 +651,34 @@ pub(crate) enum RenderFrame {
 /// restarts nothing the first pass did not, takes in only a CPU frame that finished since, and does not step the GPU
 /// samples per frame again.
 pub(crate) fn advance(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> RenderFrame {
-    if !app.ui.render.cpu
+    // A replacement session can keep Rendering open, but its name and pixels belong together
+    if app.render.project_id.is_some_and(|id| id != app.session.project_id) {
+        stop(app);
+    }
+    app.render.project_id = Some(app.session.project_id);
+
+    let frame = if !app.ui.render.cpu
         && let Some(frame) = advance_gpu(app, ctx, rect)
     {
-        return match frame.callback {
+        match frame.callback {
             Some(callback) => RenderFrame::Gpu { texture: frame.texture, callback: Box::new(callback) },
             None => RenderFrame::Texture { texture: frame.texture },
-        };
+        }
+    } else {
+        drop_gpu(app);
+        RenderFrame::Texture { texture: advance_cpu(app, ctx, rect) }
+    };
+    if let Some(read) = app.render.finishing.take() {
+        if let Some(render) = app.render_state.clone() {
+            if poll_read(app, &render.device, &read) {
+                app.render.finishing = Some(read);
+                ctx.request_repaint();
+            }
+        } else {
+            cancelled_save(app);
+        }
     }
-
-    drop_gpu(app);
-    RenderFrame::Texture { texture: advance_cpu(app, ctx, rect) }
+    frame
 }
 
 /// Speaks a CPU failure recorded since the last pass once, through the window's status announcements, as the card's
@@ -709,7 +769,7 @@ fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Optio
         return app.render.texture.as_ref().map(TextureHandle::id);
     }
 
-    let size = render_size(rect);
+    let size = render_size(ctx, rect);
     let effects = display(app).effects;
 
     // Material edits restart the CPU tracer because it reads the composites
@@ -792,20 +852,20 @@ fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Optio
                 }
             };
 
-            // The new frame supersedes the old export before allocating the upload pixels
+            // Release the previous export before allocating the display preview
             app.render.shown = None;
-            let mut pixels = Vec::new();
-            if let Err(error) = pixels.try_reserve_exact(frame.rgba.len() / 4) {
-                let failed_effects = frame.effects;
-                fail_cpu(app, (render_key, failed_effects), error.to_string());
-                if failed_effects != effects {
-                    ctx.request_repaint();
+            let limit = ctx.input(|input| input.max_texture_side);
+            let limit = app.render_state.as_ref().map_or(limit, |state| limit.min(state.device.limits().max_texture_dimension_2d as usize));
+            let image = match frame.display_image(limit) {
+                Ok(image) => image,
+                Err(error) => {
+                    fail_cpu(app, (render_key, frame.effects), error);
+                    if frame.effects != effects {
+                        ctx.request_repaint();
+                    }
+                    return app.render.texture.as_ref().map(TextureHandle::id);
                 }
-                return app.render.texture.as_ref().map(TextureHandle::id);
-            }
-
-            pixels.extend(frame.rgba.as_chunks::<4>().0.iter().map(|&[r, g, b, a]| Color32::from_rgba_unmultiplied(r, g, b, a)));
-            let image = ColorImage::new([frame.width as usize, frame.height as usize], pixels);
+            };
             match app.render.texture.as_mut() {
                 Some(texture) => texture.set(image, TextureOptions::LINEAR),
                 None => app.render.texture = Some(ctx.load_texture("render-view", image, TextureOptions::LINEAR)),
@@ -869,7 +929,9 @@ struct GpuFrame {
 /// renders instead.
 fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Option<GpuFrame> {
     let render_state = app.render_state.clone()?;
-    if !GpuTracer::supported(&render_state.device) || app.render.gpu_error.as_ref().is_some_and(|(failed_key, _)| *failed_key == gpu_scene_key(&app.session)) {
+    if !GpuTracer::supported(&render_state.device)
+        || app.render.gpu_error.as_ref().is_some_and(|(failed_key, _)| failed_key.as_ref().is_some_and(|key| *key == gpu_scene_key(&app.session)))
+    {
         return None;
     }
 
@@ -884,14 +946,8 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
 
         // No more samples are traced, but "Save render..." still reads the retained image back
         if let Some(view) = app.render.gpu.take() {
-            let mut read = view.read.lock().unwrap_or_else(PoisonError::into_inner);
-            if matches!(*read, Read::Wanted) {
-                let mut encoder = render_state.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
-                *read = Read::Copied(Readback::new(&render_state.device, &mut encoder, view.shown_texture()));
-                render_state.queue.submit([encoder.finish()]);
-            }
-            drop(read);
-            if poll_read(app, &render_state.device, &view) {
+            view.copy_requested(&render_state, view.shown_texture());
+            if poll_read(app, &render_state.device, &view.read) {
                 ctx.request_repaint();
             }
             app.render.gpu = Some(view);
@@ -903,6 +959,30 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         let shown = app.render.gpu.as_ref().filter(|view| view.has_image).map(|view| view.held.unwrap_or(view.texture));
         ctx.request_repaint();
         return Some(GpuFrame { texture: shown, callback: None });
+    }
+
+    let now = ctx.input(|i| i.time);
+    let full = render_size(ctx, rect);
+    let loading = app.gpu.as_ref().map_or_else(|| textures_loading(&app.session), |gpu| gpu.display_pending(&app.session));
+    let moving = app.render.motion.moving(&app.session.camera, now, loading);
+    if moving {
+        // Come back and restore the full size once the camera has been still, even with no input
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(MOTION_SETTLE_S));
+    }
+
+    let size = traced_size(full, moving);
+    // A scaled viewport can exceed the device limit even for a supported scene.
+    // Keep an existing CPU job until the requested size fits again.
+    if let Err(error) = GpuTracer::check_render_size(&render_state.device.limits(), size.0, size.1) {
+        // Submit once before freeing the GPU output, then poll even if the next frame fits again
+        if let Some(view) = app.render.gpu.as_mut() {
+            view.copy_requested(&render_state, &view.out);
+            if !matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle) {
+                app.render.finishing = Some(std::mem::take(&mut view.read));
+            }
+        }
+        app.render.gpu_error = Some((None, error));
+        return None;
     }
 
     // Preparing displacement can advance the composite revision used by the scene key
@@ -917,16 +997,6 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         app.render.shown = None;
     }
 
-    let now = ctx.input(|i| i.time);
-    let full = (rect.width().max(16.0) as u32, rect.height().max(16.0) as u32);
-    let loading = app.gpu.as_ref().map_or_else(|| textures_loading(&app.session), |gpu| gpu.display_pending(&app.session));
-    let moving = app.render.motion.moving(&app.session.camera, now, loading);
-    if moving {
-        // Come back and restore the full size once the camera has been still, even with no input
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(MOTION_SETTLE_S));
-    }
-
-    let size = traced_size(full, moving);
     let key = key(app, &scene_key, size);
     let mut previous = app.render.gpu.take();
     if let Some(view) = previous.as_mut() {
@@ -937,6 +1007,14 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
     let mut view = match previous {
         Some(view) if view.size == size => view,
         old => {
+            // A save belongs to the sampled render, even while a smaller preview covers it.
+            let read = old
+                .as_ref()
+                .map(|view| {
+                    view.copy_requested(&render_state, &view.out);
+                    view.read.clone()
+                })
+                .unwrap_or_default();
             let out = GpuTracer::output_texture(&render_state.device, size.0, size.1);
             let out_view = out.create_view(&Default::default());
 
@@ -989,7 +1067,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
                 status: Arc::default(),
                 spp: old_spp,
                 spp_control,
-                read: Arc::default(),
+                read,
                 has_image: old_has_image,
                 held,
                 held_out,
@@ -1017,7 +1095,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         }
 
         log::warn!("GPU path tracing cannot take this scene, rendering on the CPU: {error}");
-        app.render.gpu_error = Some((scene_key, error));
+        app.render.gpu_error = Some((Some(scene_key), error));
         app.render.gpu = Some(view);
         return None;
     }
@@ -1045,7 +1123,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
     }
 
     app.render.samples = samples;
-    if poll_read(app, &render_state.device, &view) {
+    if poll_read(app, &render_state.device, &view.read) {
         ctx.request_repaint();
     }
 
@@ -1084,8 +1162,8 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
 
 /// Advance "Save render..." on the GPU: map the copy once its frame was submitted, then save.
 /// True while it is pending.
-fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, g: &GpuView) -> bool {
-    let mut read = g.read.lock().unwrap_or_else(PoisonError::into_inner);
+fn poll_read(app: &mut TextureCraftApp, device: &wgpu::Device, slot: &Mutex<Read>) -> bool {
+    let mut read = slot.lock().unwrap_or_else(PoisonError::into_inner);
     let pixels = match std::mem::take(&mut *read) {
         Read::Copied(r) => {
             r.map();
@@ -1257,9 +1335,16 @@ impl CallbackTrait for TraceCallback {
     fn paint(&self, _info: egui::PaintCallbackInfo, _pass: &mut wgpu::RenderPass<'static>, _resources: &CallbackResources) {}
 }
 
+fn cancelled_save(app: &mut TextureCraftApp) {
+    app.toast(tr("Saving the render was cancelled. Retry when the new render is ready."), true);
+}
+
 /// Free the GPU render (its texture and the tracer's scene memory; the pipelines stay).
 fn drop_gpu(app: &mut TextureCraftApp) {
     let Some(view) = app.render.gpu.take() else { return };
+    if !matches!(*view.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle) {
+        cancelled_save(app);
+    }
     if let Some(render_state) = &app.render_state {
         let mut renderer = render_state.renderer.write();
         renderer.free_texture(&view.texture);
@@ -1354,12 +1439,26 @@ pub(crate) fn card<'c>(app: &'c TextureCraftApp, out: &'c mut Option<CardEdit>) 
         .filter(|((_, failed_effects), _)| on_gpu && *failed_effects == effects)
         .map(|(_, error)| trf("The GPU couldn't render this scene: {error}", &[("error", error)]));
     let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));
-    let ready = if on_gpu { samples > 0 && !saving } else { !failed && app.render.shown.is_some() && app.render.shown_effects == Some(effects) };
+    // Save reads the active render even while a smaller preview covers it. Only a
+    // failed GPU render falls back to copying the retained image.
+    let size = if on_gpu {
+        app.render.gpu.as_ref().map(|view| {
+            let texture = if app.render.gpu_failure.is_some() { view.shown_texture() } else { &view.out };
+            (texture.width(), texture.height())
+        })
+    } else {
+        app.render.shown.as_ref().map(|(width, height, _)| (*width, *height))
+    };
+    let ready = app.render.finishing.is_none()
+        && if on_gpu { samples > 0 && !saving } else { !failed && app.render.shown.is_some() && app.render.shown_effects == Some(effects) };
     let offers_cpu = app.render_state.as_ref().is_some_and(|rs| GpuTracer::supported(&rs.device));
     let settings = app.ui.render;
 
     let body = move |ui: &mut Ui, _: &mut BodyCx<'_>| {
         let mut edit = CardEdit::default();
+        if let Some((width, height)) = size {
+            Text::new(format!("{width} × {height} px")).show(ui);
+        }
         let line = Text::new(status.clone()).shade(Shade::Muted);
         match &refused {
             Some(reason) => line.tooltip(reason.clone()).show(ui),
@@ -1480,7 +1579,7 @@ impl RenderView {
     }
 
     pub fn is_active(&self) -> bool {
-        self.job.is_some() || self.gpu.is_some() || self.texture.is_some() || self.cpu_error.is_some()
+        self.job.is_some() || self.gpu.is_some() || self.finishing.is_some() || self.texture.is_some() || self.cpu_error.is_some()
     }
 }
 
@@ -1501,5 +1600,8 @@ pub(crate) fn settings_body(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// Stop rendering (leaving Rendering mode frees the worker, the GPU memory and the image).
 pub fn stop(app: &mut TextureCraftApp) {
     drop_gpu(app);
+    if app.render.finishing.is_some() {
+        cancelled_save(app);
+    }
     app.render = RenderView::default();
 }

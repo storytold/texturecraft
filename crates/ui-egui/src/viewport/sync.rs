@@ -182,7 +182,7 @@ fn memory_notice(sets: &[String]) -> String {
 
 /// A view's render size in device pixels, rounded as egui rounds the rect it draws the frame into, so the frame is
 /// never stretched
-fn frame_size_in_pixels(rect: Rect, pixels_per_point: f32) -> [u32; 2] {
+pub(crate) fn frame_size_in_pixels(rect: Rect, pixels_per_point: f32) -> [u32; 2] {
     let pixels = |from: f32, to: f32| ((to * pixels_per_point).round() - (from * pixels_per_point).round()).max(1.0) as u32;
     [pixels(rect.left(), rect.right()), pixels(rect.top(), rect.bottom())]
 }
