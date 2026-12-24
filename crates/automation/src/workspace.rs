@@ -80,7 +80,7 @@ impl AuthorizedWorkspace {
         let rel = relative_path(path)?;
         let root = self.read.as_ref().ok_or_else(|| denied("read"))?;
         self.check_guard(self.read_path.as_deref(), &rel, path)?;
-        let file = root.open(&rel).map_err(|e| file_error("read", path, e))?;
+        let file = open_for_read(root, &rel).map_err(|e| file_error("read", path, e))?;
         let meta = file.metadata().map_err(|e| file_error("read", path, e))?;
         if !meta.is_file() {
             return Err(bad(format!("not a regular file: `{path}`")));
@@ -108,7 +108,7 @@ impl AuthorizedWorkspace {
             return Ok(MeshReference::Outside);
         }
 
-        let file = match folder.open(&rel) {
+        let file = match open_for_read(&folder, &rel) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Ok(MeshReference::Outside),
             Err(_) => return Ok(MeshReference::Missing),
@@ -173,6 +173,18 @@ impl AuthorizedWorkspace {
     pub(crate) fn check_export_target(&self, path: &str) -> Result<(), AutomationError> {
         self.check_write_guard(&relative_path(path)?, path)
     }
+}
+
+/// Open `rel` below `dir` for reading without waiting on it. A named pipe (or a device) in the root
+/// would otherwise block `open` until some writer shows up, hanging the automation thread before
+/// the caller's regular-file check; `O_NONBLOCK` makes the open return at once and leaves regular
+/// files unchanged.
+fn open_for_read(dir: &Dir, rel: &Path) -> std::io::Result<cap_std::fs::File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    cap_std::fs::OpenOptionsExt::custom_flags(&mut options, rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    dir.open_with(rel, &options)
 }
 
 fn open_root(path: Option<&Path>, authority: &str) -> Result<Option<Arc<Dir>>, AutomationError> {
@@ -371,6 +383,18 @@ mod tests {
         assert!(ro.write("w.txt", b"x").is_err());
         let none = AuthorizedWorkspace::default();
         assert!(none.read("r.txt").is_err());
+    }
+
+    /// A named pipe in the root is refused at once; it never blocks the open waiting for a writer
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_is_refused_without_blocking() {
+        let (inside, _, ws) = roots("fifo");
+        rustix::fs::mknodat(rustix::fs::CWD, inside.join("pipe.png"), rustix::fs::FileType::Fifo, rustix::fs::Mode::from_raw_mode(0o600), 0).unwrap();
+        let started = std::time::Instant::now();
+        assert!(ws.read("pipe.png").unwrap_err().to_string().contains("not a regular file"));
+        assert!(matches!(ws.read_reference(".", "pipe.png"), MeshReference::Missing));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[cfg(unix)]
