@@ -1023,6 +1023,22 @@ save none) are the Swatches row under the colour picker. `swatch.list` lists the
 `swatch.remove {index}` removes one; `project.inspect` shows them as `swatches`. Applying a swatch is an
 ordinary colour edit (`layer.fill.set {color}`).
 
+The Shared swatches row belongs to this installation. The app keeps a separate palette in
+`ui.swatches.json` beside its desktop settings or under that key in browser storage. Older
+builds can save their own UI settings without removing these colours. Include the palette
+when moving or backing up the profile. Each file has its own 16 MiB limit. Once the
+separate palette exists, preferences can still be saved if a palette edit fails.
+If the first palette write fails for lack of space or access, the app keeps the colours
+in settings until it can retry. If that combined copy is too large, the previous settings
+stay intact. While another window holds the palette lock, edits stay in memory pending a retry.
+Saving combines additions made in two desktop windows or browser tabs since they last
+shared a palette. If removals conflict, a stale save leaves the saved palette alone and
+warns you to copy your unsaved colours before restarting. Desktop writers lock
+`ui.swatches.lock` while checking and replacing the palette. Browser storage has no atomic
+compare-and-set, so avoid saving in both tabs at exactly the same time. In the browser,
+export templates save before the palette grows. A failed template save shows a warning
+and is retried on the next save.
+
 ## A fill's whole material
 
 A fill layer or content fill effect can hold one built-in plain material whole (the Material side of

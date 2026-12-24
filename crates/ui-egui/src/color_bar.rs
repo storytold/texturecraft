@@ -53,6 +53,8 @@ enum SwatchEdit {
     Add([f32; 3]),
     /// A swatch's Remove (its context menu), by index
     Remove(usize),
+    AddShared([f32; 3]),
+    RemoveShared(usize),
 }
 
 /// What one run of the bar's body saw; the app is changed from it after the body, so a measuring run changes nothing
@@ -64,6 +66,7 @@ struct BarPass {
     screen_pick: Option<ScreenPickGesture>,
     /// The bar's own eyedropper was pressed
     eyedropper: bool,
+    dropper: Id,
     space: Option<ShownSpace>,
     model: Option<&'static str>,
     swatch: Option<SwatchEdit>,
@@ -93,10 +96,11 @@ pub(crate) fn color_bar(
     let shown = Srgba::from_linear_rgb(linear);
     let label = Label::from(label.to_owned());
     let description = description.map(|text| Label::from(text.to_owned()));
-    let swatches = app.session.doc.project.swatches.clone();
+    let swatches = &app.session.doc.project.swatches;
+    let shared = &app.ui.shared_swatches;
     let (armed, busy) = (app.screen_pick.armed(), app.screen_pick.busy());
     let space = app.picker_space;
-    let setup = picker_setup(space, app.picker_model);
+    let model = app.picker_model;
     let ctx = ui.ctx().clone();
 
     let body = Stack::new().fill_width().show(ui, |ui, cx| {
@@ -111,10 +115,10 @@ pub(crate) fn color_bar(
                 let waiting = armed == Some(ScreenPick::key(bar.response.id));
                 let pick = tr("Pick color");
                 let dropper = IconButton::new(IconId::new("eyedropper")).label(pick).tooltip(pick).selected(waiting).show(ui);
-                (bar, waiting, dropper.clicked())
+                (bar, waiting, dropper.clicked(), dropper.response.id)
             })
             .inner;
-        let (bar, waiting, eyedropper) = line?;
+        let (bar, waiting, eyedropper, dropper) = line?;
         let owner = bar.response.id;
         let session = cx.keep::<BarSession>();
         if bar.clicked {
@@ -122,6 +126,7 @@ pub(crate) fn color_bar(
         }
         let was_open = session.open;
         let mut swatch = None;
+        let mut next_space = None;
         let out = ColorPopover::new(label.clone(), Bind::given(PickedColor::rgb(shown)))
             .anchor(&bar.response, Bind::bound(&mut session.open))
             .kind(kind)
@@ -130,11 +135,28 @@ pub(crate) fn color_bar(
             // the press on the model is the pick's
             .dismiss(Dismiss::new().outside(if waiting { Outside::Keep } else { Outside::Ask }))
             .remember(PICKER_SIZE)
-            .picker(|picker| setup(picker).eyedropper(true).eyedropper_busy(busy))
+            .picker(|picker| {
+                let picker = picker.shown_model(Bind::given(model)).eyedropper(true).eyedropper_busy(busy);
+                if space == ShownSpace::Linear { picker.models(crate::linear_channels::models()) } else { picker }
+            })
             .below(|ui| {
-                if let Some(edit) = swatch_row(ui, &swatches, linear, space) {
-                    swatch = Some(edit);
-                }
+                use craft::ui::contract::Entry;
+                let choices = [Entry::new(ShownSpace::Encoded, tr("sRGB")), Entry::new(ShownSpace::Linear, tr("Linear"))];
+                let selected = craft::ui::pickers::Select::new(tr("Space"), Bind::given(space), &choices).show(ui);
+                next_space = selected.events.committed().copied();
+                Row::new().fill_width().show(ui, |ui, _| {
+                    use craft::ui::display::{Shade, Text};
+                    use craft::ui::style::TypeRole;
+                    Text::new(tr("Working values")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                    for value in linear {
+                        Text::new(format!("{value:.2}")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                    }
+                });
+                Stack::new().fill_width().scroll(craft::ui::contract::Scroll::vertical()).show(ui, |ui, _| {
+                    let project_edit = swatch_row(ui, swatches, linear, false);
+                    let shared_edit = swatch_row(ui, shared, linear, true);
+                    swatch = project_edit.or(shared_edit);
+                });
             })
             .show(ui);
 
@@ -154,7 +176,8 @@ pub(crate) fn color_bar(
             events: out.events.map(|picked| picked.color.to_linear_rgb()).into_iter().collect(),
             screen_pick: out.screen_pick,
             eyedropper,
-            space: out.space,
+            dropper,
+            space: next_space,
             model: out.model,
             swatch,
             cancel_pick,
@@ -186,6 +209,9 @@ pub(crate) fn color_bar(
         }
         None => {}
     }
+    if app.screen_pick.armed() == Some(ScreenPick::key(pass.owner)) {
+        app.panel_pick.observe(&ctx, app.session.project_id, pass.owner, pass.dropper);
+    }
     let mut applied = None;
     match pass.swatch {
         Some(SwatchEdit::Apply(color)) => applied = Some(color),
@@ -195,7 +221,11 @@ pub(crate) fn color_bar(
         Some(SwatchEdit::Remove(index)) => {
             app.run("swatch.remove", json!({"index": index}));
         }
-        None => {}
+        Some(SwatchEdit::AddShared(color)) => app.ui.shared_swatches.push(color),
+        Some(SwatchEdit::RemoveShared(index)) if index < app.ui.shared_swatches.len() => {
+            app.ui.shared_swatches.remove(index);
+        }
+        Some(SwatchEdit::RemoveShared(_)) | None => {}
     }
 
     let committed = pass.events.iter().any(|event| matches!(event, EditEvent::Commit { .. } | EditEvent::Set { .. }));
@@ -231,38 +261,38 @@ fn one_step(steps: &[([f32; 3], bool)]) -> Option<([f32; 3], bool)> {
     Some((*last, steps.iter().all(|(_, merge)| *merge)))
 }
 
-/// A swatch's name: its colour's hex code as the picker shows it in `space`
-fn swatch_name(color: [f32; 3], space: ShownSpace) -> String {
-    let shown = match space {
-        ShownSpace::Linear => Srgba::from_rgb_array(color),
-        _ => Srgba::from_linear_rgb(color),
-    };
+/// The picker keeps hex encoded even with linear sliders.
+fn swatch_name(color: [f32; 3]) -> String {
+    let shown = Srgba::from_linear_rgb(color);
     // `to_hex` is already `#rrggbb`, in lowercase; a swatch reads its code in capitals
     shown.to_rgba().to_hex().to_uppercase()
 }
 
 /// The Swatches row: the project's `swatches` (linear) as wells, wrapping, then Add swatch, which keeps `current`. The
 /// change a click, Add swatch or a swatch's Remove asks for
-fn swatch_row(ui: &mut Ui, swatches: &[[f32; 3]], current: [f32; 3], space: ShownSpace) -> Option<SwatchEdit> {
+fn swatch_row(ui: &mut Ui, swatches: &[[f32; 3]], current: [f32; 3], shared: bool) -> Option<SwatchEdit> {
     let mut edit = None;
-    Field::new(tr("Swatches")).layout(FieldLayout::Above).show(ui, |ui, _| {
+    let add = if shared { tr("Add shared swatch") } else { tr("Add swatch") };
+    Field::new(if shared { tr("Shared swatches") } else { tr("Swatches") }).layout(FieldLayout::Above).show(ui, |ui, _| {
         Row::new().wrap(true).show(ui, |ui, _| {
             for (index, &color) in swatches.iter().enumerate() {
                 let encoded = Srgba::from_linear_rgb(color);
                 // The colour is in the id, so a swatch that moves or changes is another swatch and its open menu closes:
                 // a Remove reaches only the index that still holds the colour its menu was opened on
-                let well = Swatch::new(swatch_name(color, space), encoded).id_salt(("swatch", index, color.map(f32::to_bits))).show(ui);
+                let code = swatch_name(color);
+                let name = if shared { crate::i18n::trf("Shared swatch {code}", &[("code", &code)]) } else { code.clone() };
+                let well = Swatch::new(name, encoded).tooltip(code).id_salt(("swatch", shared, index, color.map(f32::to_bits))).show(ui);
                 if well.clicked {
                     edit = Some(SwatchEdit::Apply(color));
                 }
                 let removed =
                     Menu::context(tr("Swatch menu"), &well.response).show(ui, |ui, _| MenuItem::new(tr("Remove swatch")).show(ui).ran).inner.unwrap_or(false);
                 if removed {
-                    edit = Some(SwatchEdit::Remove(index));
+                    edit = Some(if shared { SwatchEdit::RemoveShared(index) } else { SwatchEdit::Remove(index) });
                 }
             }
-            if IconButton::new(IconId::new("plus")).label(tr("Add swatch")).tooltip(tr("Add swatch")).show(ui).clicked() {
-                edit = Some(SwatchEdit::Add(current));
+            if IconButton::new(IconId::new("plus")).label(add).tooltip(add).show(ui).clicked() {
+                edit = Some(if shared { SwatchEdit::AddShared(current) } else { SwatchEdit::Add(current) });
             }
         });
     });
