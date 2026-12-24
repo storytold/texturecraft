@@ -522,12 +522,19 @@ impl Headless {
                 } else {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gpu.path_trace(session, size, camera, samples, &settings, background)))
                 };
+                let adapter = gpu.adapter().to_string();
+                let device_lost = gpu.device_lost();
                 match traced_on_gpu {
                     Ok(Ok(px)) => {
-                        by = format!("{} (GPU path tracer)", gpu.adapter());
+                        by = format!("{adapter} (GPU path tracer)");
                         traced = Some(px);
                     }
-                    Ok(Err(error)) if texturecraft_render::gpu_memory::is_device_error(&error) => return Err(AutomationError::Other(error)),
+                    Ok(Err(error)) if device_lost || texturecraft_render::gpu_memory::is_device_error(&error) => {
+                        if device_lost {
+                            self.gpu = None;
+                        }
+                        return Err(AutomationError::Other(error));
+                    }
                     Ok(Err(e)) => by = format!("CPU path tracer ({e})"),
                     Err(_) => {
                         self.gpu = None;
@@ -562,9 +569,15 @@ impl Headless {
         let session = &mut self.session;
         let background = self.background;
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gpu.render(session, kind, size, camera, background)));
+        let device_lost = gpu.device_lost();
         let (w, h, rgba) = match out {
             Ok(Ok(px)) => px,
-            Ok(Err(error)) => return Err(AutomationError::Other(format!("cannot render: {error}"))),
+            Ok(Err(error)) => {
+                if device_lost {
+                    self.gpu = None;
+                }
+                return Err(AutomationError::Other(format!("cannot render: {error}")));
+            }
             Err(_) => {
                 self.gpu = None;
                 return Err(AutomationError::Other("the GPU renderer failed".into()));
