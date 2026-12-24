@@ -983,6 +983,28 @@ fn a_copy_refuses_a_mask_fill() {
     assert_eq!(s.history_labels().len(), depth + 1, "ending it records the fill's own step");
 }
 
+/// A refused mirror on an unsupported projection must leave an active box-fill drag and its history untouched.
+#[test]
+fn refusing_to_mirror_a_warp_preserves_an_active_box_fill() {
+    let mut s = session();
+    let paint = id(execute(&mut s, "layer.add.paint", &Value::Null).unwrap(), "layer");
+    let warp = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    execute(&mut s, "layer.fill.projection", &json!({"layer": warp.0, "projection": "warp"})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": paint.0})).unwrap();
+    let depth = s.history_labels().len();
+
+    let filled = s.drag_polygon_fill_box_uv(Vec2::ZERO, Vec2::ONE).unwrap();
+    assert!(filled > 0, "the box fills triangles while it is dragged");
+    assert_eq!(s.history_labels().len(), depth, "an active drag has no history step yet");
+
+    let refused = execute(&mut s, "layer.fill.mirrorAxis", &json!({"layer": warp.0, "axis": "x"})).unwrap_err();
+
+    assert_eq!(refused.to_string(), "`layer.fill.mirrorAxis`: the fill needs a planar, tri-planar, spherical or cylindrical projection");
+    assert_eq!(s.history_labels().len(), depth, "refusing the mirror does not commit the drag");
+    assert_eq!(s.end_polygon_fill_box(), filled, "the same box fill remains active");
+    assert_eq!(s.history_labels().len(), depth + 1, "ending the drag records exactly its own step");
+}
+
 /// A copy sets one channel on its own, so the fill is no longer one whole material; undo restores
 /// both the channel's previous source and the material's identity, for a layer and an effect.
 #[test]

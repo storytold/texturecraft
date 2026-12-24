@@ -21,7 +21,8 @@ pub fn warp_reach(size: [f32; 2], depth: f32) -> f32 {
     depth * longer_side(size)
 }
 
-/// A frame's Offset (its centre in mesh radii from the mesh's centre), Rotation (degrees round X, Y and Z, as a projector turns) and Scale (its width and height, then how far it reaches in front of and behind it, in mesh diagonals)
+/// A frame's Offset (in mesh radii from the mesh's centre), Rotation (degrees round X, Y and Z) and
+/// Scale (width, height and reach in mesh diagonals). For planar frames a negative scale mirrors that axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FramePlacement {
     pub offset: [f32; 3],
@@ -29,7 +30,7 @@ pub struct FramePlacement {
     pub scale: [f32; 3],
 }
 
-/// Whether moving the projector's scale into the frame preserves culling
+/// Whether moving a warp's signed scale entirely into its frame preserves culling
 pub fn culling_folds(projector: &Projector) -> bool {
     let stretch = projector_stretch(projector);
     let size = stretch.abs();
@@ -38,29 +39,39 @@ pub fn culling_folds(projector: &Projector) -> bool {
     (!projector.depth.on || facing_preserved) && (!projector.backface.on || (even && facing_preserved))
 }
 
+/// A planar frame can keep its reflection signs, so only unequal magnitudes can prevent folding backface culling.
+pub fn planar_culling_folds(projector: &Projector) -> bool {
+    let size = projector_stretch(projector).abs();
+    !projector.backface.on || (size.x == size.y && size.y == size.z)
+}
+
 /// Fold a placed planar or warp's turn and scale into its frame while preserving crop and culling.
-/// See [`culling_folds`] for when a fold would change culling.
+/// See [`planar_culling_folds`] and [`culling_folds`] for when folding would change culling.
 pub fn folded(proj: &Projection) -> Option<Projection> {
-    let (frame, projector) = match proj {
-        Projection::Planar { placed: Some(frame), projector, .. } | Projection::Warp { frame, projector, .. } => (frame, projector),
+    let (frame, projector, planar) = match proj {
+        Projection::Planar { placed: Some(frame), projector, .. } => (frame, projector, true),
+        Projection::Warp { frame, projector, .. } => (frame, projector, false),
         _ => return None,
     };
+    let stretch = projector_stretch(projector);
+    let signs = stretch.signum();
+    let frame_signs = if planar { signs } else { Vec3::ONE };
+    let folded_signs = if planar { Vec3::ONE } else { signs };
 
-    if !projector.turns() {
+    if projector.rotation == [0.0; 3] && projector.scale == frame_signs.to_array() {
         return Some(proj.clone());
     }
 
-    if !culling_folds(projector) {
+    let preserves_culling = if planar { planar_culling_folds(projector) } else { culling_folds(projector) };
+    if !preserves_culling {
         return None;
     }
 
     let (origin, across, up, _) = decal_axes(frame)?;
     let [x, y, z] = projector.rotation.map(f32::to_radians);
     let turn = Mat3::from_cols(across, up, across.cross(up)) * Mat3::from_euler(EulerRot::ZYX, z, y, x);
-    let stretch = projector_stretch(projector);
-
-    // A negative scale turns that side over
-    let (across, up) = (turn.x_axis * stretch.x.signum(), turn.y_axis * stretch.y.signum());
+    // A warp folds signs into its basis. A planar keeps them for sampling and facing
+    let (across, up) = (turn.x_axis * folded_signs.x, turn.y_axis * folded_signs.y);
     let size = [frame.size[0] * stretch.x.abs(), frame.size[1] * stretch.y.abs()];
     let reach = stretch.z.abs();
     let new_frame = Decal {
@@ -74,7 +85,7 @@ pub fn folded(proj: &Projection) -> Option<Projection> {
         symmetry: frame.symmetry,
         flip: frame.flip,
     };
-    let unturned = Projector { rotation: [0.0; 3], scale: [1.0; 3], ..*projector };
+    let unturned = Projector { rotation: [0.0; 3], scale: frame_signs.to_array(), ..*projector };
     let mut out = proj.clone();
     match &mut out {
         Projection::Planar { placed: Some(placed), projector, .. } => {
@@ -110,10 +121,15 @@ pub fn placement(proj: &Projection, bounds: (Vec3, Vec3)) -> Option<FramePlaceme
     let (origin, across, up, out) = decal_axes(frame)?;
     let (z, y, x) = Quat::from_mat3(&Mat3::from_cols(across, up, out)).to_euler(EulerRot::ZYX);
     let diagonal = 2.0 * radius;
+    let signs = match &proj {
+        Projection::Planar { projector, .. } => projector.scale,
+        _ => [1.0; 3],
+    };
+    let scale = [frame.size[0] / diagonal, frame.size[1] / diagonal, reach(&proj)? / diagonal];
     let placement = FramePlacement {
         offset: ((origin - center) / radius).to_array(),
         rotation: [x, y, z].map(f32::to_degrees),
-        scale: [frame.size[0] / diagonal, frame.size[1] / diagonal, reach(&proj)? / diagonal],
+        scale: std::array::from_fn(|axis| scale[axis] * signs[axis]),
     };
     let values = placement.offset.iter().chain(&placement.rotation).chain(&placement.scale);
     values.copied().all(f32::is_finite).then_some(placement)
@@ -122,7 +138,9 @@ pub fn placement(proj: &Projection, bounds: (Vec3, Vec3)) -> Option<FramePlaceme
 /// Frame projection `proj` (a placed planar or a warp) moved to `placement`; its projector's turn and scale are folded in first, its other settings kept (None for other projections or a degenerate placement)
 pub fn placed(proj: &Projection, placement: &FramePlacement, bounds: (Vec3, Vec3)) -> Option<Projection> {
     let values = placement.offset.iter().chain(&placement.rotation).chain(&placement.scale);
-    let [width_scale, height_scale, reach_scale] = placement.scale;
+    let planar = matches!(proj, Projection::Planar { .. });
+    let geometry_scale = if planar { placement.scale.map(f32::abs) } else { placement.scale };
+    let [width_scale, height_scale, reach_scale] = geometry_scale;
     let valid_reach = reach_scale > 0.0 || (reach_scale == 0.0 && matches!(proj, Projection::Warp { .. }));
     if !values.copied().all(f32::is_finite) || width_scale <= 0.0 || height_scale <= 0.0 || !valid_reach {
         return None;
@@ -134,7 +152,7 @@ pub fn placed(proj: &Projection, placement: &FramePlacement, bounds: (Vec3, Vec3
     let diagonal = 2.0 * radius;
     let [x, y, z] = placement.rotation.map(f32::to_radians);
     let turn = Mat3::from_euler(EulerRot::ZYX, z, y, x);
-    let [width, height, deep] = placement.scale.map(|scale| scale * diagonal);
+    let [width, height, deep] = geometry_scale.map(|scale| scale * diagonal);
     let frame = Decal {
         center: (center + Vec3::from(placement.offset) * radius).to_array(),
         normal: turn.z_axis.to_array(),
@@ -147,7 +165,10 @@ pub fn placed(proj: &Projection, placement: &FramePlacement, bounds: (Vec3, Vec3
         flip: old.flip,
     };
     match &mut proj {
-        Projection::Planar { placed: Some(placed), .. } => *placed = frame,
+        Projection::Planar { placed: Some(placed), projector, .. } => {
+            *placed = frame;
+            projector.scale = placement.scale.map(f32::signum);
+        }
         Projection::Warp { frame: warp, depth, .. } => {
             *depth = deep / longer_side([width, height]);
 
@@ -254,15 +275,34 @@ mod tests {
     }
 
     #[test]
-    fn depth_culling_prevents_folding_with_the_opposite_facing() {
-        let mut projector = Projector::depth_culled();
-        projector.scale[2] = -1.0;
-        let bounds = (Vec3::NEG_ONE, Vec3::ONE);
-        let axis_planar = Projection::Planar { scale: 1.0, axis: 2, offset: [0.0; 3], uv: UvTransform::default(), projector, placed: None };
+    fn a_planar_z_reflection_keeps_its_facing_and_remains_editable_with_culling() {
+        use crate::projector_view::ProjectorView;
 
-        assert!(folded(&planar(projector)).is_none(), "an existing frame would face the opposite direction");
-        assert!(crate::axis_frame::placed_from_axis(&axis_planar, bounds).is_none(), "an axis projector would face the opposite direction");
-        assert!(folded(&planar(Projector::depth_culled())).is_some(), "unit stretch preserves facing");
+        let mut projector = Projector::depth_culled();
+        projector.backface = Backface { on: true, angle: 60.0, hardness: 1.0 };
+        projector.scale[2] = -1.0;
+        let original = planar(projector);
+        let frame = original.frame().unwrap();
+        let (origin, across, _, normal) = decal_axes(frame).unwrap();
+
+        assert!(folded(&warp(projector)).is_none(), "warp still uses the original culling guard");
+        let shown = placement(&original, BOUNDS).unwrap();
+        assert!(shown.scale[2] < 0.0, "Properties reports the signed depth");
+        let edited = placed(&original, &shown, BOUNDS).unwrap();
+        assert_eq!(edited.frame().unwrap().flip, [false; 2], "Z is not an image flip");
+        assert_eq!(projector_of(&edited).scale, [1.0, 1.0, -1.0]);
+
+        // Reflecting Z changes the visible side and the depth ordering, and leaves transverse UVs alone
+        let sample = origin + across * (frame.size[0] * 0.25);
+        let center = (BOUNDS.0 + BOUNDS.1) * 0.5;
+        let (uv, front) = framed_cover(&edited, sample, normal, center).unwrap();
+        let (back_uv, back) = framed_cover(&edited, sample, -normal, center).unwrap();
+        let unmirrored = planar(Projector { scale: [1.0; 3], ..projector });
+        let (unmirrored_uv, _) = framed_cover(&unmirrored, sample, normal, center).unwrap();
+        assert!(uv.distance(back_uv) < 1e-5 && uv.distance(unmirrored_uv) < 1e-5);
+        assert!(back > front);
+        let view = ProjectorView::of(&edited, BOUNDS).unwrap();
+        assert!(view.local(origin + normal).unwrap().z < view.local(origin - normal).unwrap().z);
     }
 
     #[test]
@@ -284,7 +324,7 @@ mod tests {
 
                     close(&samples(&proj), &samples(&flat));
                 }
-                None => assert!(!culling_folds(&projector), "{scale:?}: only a scale culling cannot keep stays unfolded"),
+                None => assert!(!planar_culling_folds(&projector), "{scale:?}: only a scale culling cannot keep stays unfolded"),
             }
         }
 
