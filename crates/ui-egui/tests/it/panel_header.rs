@@ -75,3 +75,33 @@ fn every_channels_format_ends_on_one_column() {
 
     assert!(base_color.len() == 1 && base_color == roughness, "Base color's format gear stands at {base_color:?}, Roughness's at {roughness:?}");
 }
+
+#[test]
+fn texture_set_settings_draws_the_assigned_mesh_map_pictures() {
+    let mut harness = app();
+
+    // Show every map slot at once, including those normally below the fold
+    harness.set_size(egui::vec2(WINDOW_SIZE.x, 4.0 * WINDOW_SIZE.y));
+    harness.run_steps(SETTLE_FRAMES);
+    let settings = tab_rect(&harness, "Texture Set Settings");
+    click_at(&mut harness, settings.center());
+    harness.run_steps(SETTLE_FRAMES);
+
+    let set = harness.state().session.ts();
+    let baked = &harness.state().session.doc.baked[&set];
+    assert!(!baked.maps.is_empty());
+
+    // The thumbnail store can pack several maps on one page, each with its own texture coordinates
+    let mut painted = std::collections::HashSet::new();
+    let manager = harness.ctx.tex_manager();
+    for clipped in &harness.output().shapes {
+        if let egui::Shape::Mesh(mesh) = &clipped.shape
+            && clipped.clip_rect.intersects(mesh.calc_bounds())
+            && manager.read().meta(mesh.texture_id).is_some_and(|texture| texture.name.contains("bake_map_thumbnails"))
+            && let Some(vertex) = mesh.vertices.first()
+        {
+            painted.insert((mesh.texture_id, vertex.uv.x.to_bits(), vertex.uv.y.to_bits()));
+        }
+    }
+    assert_eq!(painted.len(), baked.maps.len());
+}
