@@ -420,7 +420,7 @@ fn rename(app: &mut TextureCraftApp, name: &str) {
 /// Add an imported preset (renamed when its name is taken) and select it.
 pub fn import(app: &mut TextureCraftApp, preset: &ExportPreset) {
     if unfinished(app).is_some() {
-        app.ui.export.ask = Some(Ask::Leave(ListAction::Imported(preset.clone())));
+        app.ui.export.ask = Some(Ask::Leave(ListAction::Imported((*preset).clone())));
     } else {
         add_imported(app, preset);
     }

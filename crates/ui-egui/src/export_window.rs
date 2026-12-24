@@ -3,8 +3,10 @@
 //! opened with, Save settings keeps them.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 
 use craft::behavior::{IconId, SelectionChange, keyed};
+use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, SaveKey, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::dialog::Dialog;
 use craft::ui::display::{Divider, Progress, Shade, Text};
@@ -107,7 +109,6 @@ impl ExportTab {
 /// What a footer button does; the list given to the dialog maps `DialogOutput::picked` back to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FooterAction {
-    ResetAll,
     Export,
     SaveSettings,
     Cancel,
@@ -115,19 +116,15 @@ enum FooterAction {
 }
 
 /// The footer buttons for this pass, in the order given to the dialog: while an export runs only
-/// Cancel Export; otherwise Reset all (Settings tab only), Export, Save settings and Cancel. A
+/// Cancel Export; otherwise Export, Save settings and Cancel. A
 /// template edit that does not validate holds Save and Export.
-fn footer_actions(tab: ExportTab, running: bool, ticked: bool, draft_valid: bool) -> Vec<(FooterAction, FooterButton)> {
+fn footer_actions(running: bool, ticked: bool, draft_valid: bool) -> Vec<(FooterAction, FooterButton)> {
     if running {
         return vec![(FooterAction::CancelExport, FooterButton::new(tr("Cancel Export"), DialogRole::Other).stays_open(true))];
     }
 
     let fix_template = tr("Fix the template edit to save it");
     let mut actions = Vec::new();
-    if tab == ExportTab::Settings {
-        let reset = FooterButton::new(tr("Reset all"), DialogRole::Other).stays_open(true).tooltip(tr("Restore the export defaults and select every texture"));
-        actions.push((FooterAction::ResetAll, reset));
-    }
     let export_reason = if draft_valid { tr("Tick a texture set to export") } else { fix_template };
     let export = FooterButton::new(tr("Export"), DialogRole::Accept)
         .stays_open(true)
@@ -151,7 +148,11 @@ fn planned_texture_count(e: &ExportUi) -> usize {
 
 /// The footer's content before its buttons: the export's progress while it runs, else the count
 /// of textures the ticked sets write (not on Output templates)
-fn footer_content(ui: &mut Ui, progress: Option<f32>, count: Option<&str>) {
+fn footer_content(ui: &mut Ui, progress: Option<f32>, count: Option<&str>, show_reset: bool, reset_clicked: &Cell<bool>) {
+    if show_reset {
+        let reset = Button::new(tr("Reset all")).tooltip(tr("Restore the export defaults and select every texture")).show(ui);
+        reset_clicked.set(reset_clicked.get() || reset.clicked());
+    }
     if let Some(fraction) = progress {
         Progress::new(fraction).label(tr("Export progress")).show(ui);
         Text::new(format!("{:.0}%", fraction * 100.0)).show(ui);
@@ -168,14 +169,14 @@ fn tab_strip(app: &mut TextureCraftApp, ui: &mut Ui, tab: ExportTab) {
 
     // The naming pattern's pick writes nothing: its list has one entry
     let ends: Vec<StripEnd<'_>> = match tab {
-        ExportTab::Settings => vec![include_all()],
+        ExportTab::Settings => vec![include_all().variant(craft::theme::Variant::SECONDARY)],
         ExportTab::Templates => vec![crate::export_templates::naming_pattern_end(&naming)],
         ExportTab::List => vec![open_directory()],
     };
 
     let tabs: Vec<(ExportTab, &'static str)> = ExportTab::ALL.iter().map(|tab| (*tab, tab.label())).collect();
     let source = keyed(&tabs[..], |entry: &(ExportTab, &'static str)| entry.0).with_text(|entry| Cow::Borrowed(entry.1));
-    let out = TabStrip::new(tr("Export textures")).kind(TabKind::Text).shown(tab).natural_height(true).trailing(&ends[..]).id_salt("export_tabs").show_items(
+    let out = TabStrip::new(tr("Export textures")).kind(TabKind::Filled).shown(tab).natural_height(true).trailing(&ends[..]).id_salt("export_tabs").show_items(
         ui,
         &source,
         &mut |key, _| Tab::new(key.label()),
@@ -209,8 +210,22 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         return;
     }
 
+    use craft::ui::runtime::env::with_env;
+    use craft::ui::sections::DialogFooterLook;
+
+    with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(DialogFooterLook::End);
+        },
+        |ui| show_export(app, ui),
+    );
+}
+
+fn show_export(app: &mut TextureCraftApp, ui: &mut Ui) {
     // Read before the body closure holds the app
     let mut open = true;
+    let reset_clicked = Cell::new(false);
     let tab = ExportTab::of(app.ui.export.tab);
     let progress = app.ui.export.job.as_ref().map(job::progress);
     let project_open = app.session.project_open;
@@ -218,7 +233,9 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     let ticked = !export_selection(app).is_empty();
     let count =
         (progress.is_none() && tab != ExportTab::Templates).then(|| trf("{n} textures selected for export", &[("n", &planned_texture_count(&app.ui.export))]));
-    let actions = if project_open { footer_actions(tab, progress.is_some(), ticked, draft_valid) } else { Vec::new() };
+    let actions = if project_open { footer_actions(progress.is_some(), ticked, draft_valid) } else { Vec::new() };
+
+    let show_reset = tab == ExportTab::Settings && progress.is_none();
 
     // Escape in a field leaves the field first and keeps the window; the next Escape is Cancel (L-152). The window
     // opens on its first stop, not in a field, so an Escape before the user enters a field is Cancel at once.
@@ -233,7 +250,9 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     // Without a project there is nothing to export: the text and no buttons
     if project_open {
-        dialog = dialog.buttons(actions.iter().map(|(_, button)| button.clone())).footer(move |ui, _| footer_content(ui, progress, count.as_deref()));
+        dialog = dialog
+            .buttons(actions.iter().map(|(_, button)| button.clone()))
+            .footer(|ui, _| footer_content(ui, progress, count.as_deref(), show_reset, &reset_clicked));
     }
     let shown = dialog.show(ui, |ui, _| {
         if !project_open {
@@ -260,6 +279,9 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     // `picked` indexes the list given to the dialog this pass
     let output = shown.output;
+    if reset_clicked.get() {
+        reset_all(app);
+    }
     match output.picked.and_then(|at| actions.get(at)).map(|(action, _)| *action) {
         Some(FooterAction::Export) => {
             start_export(app);
@@ -269,7 +291,6 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             ui.ctx().request_repaint();
         }
         Some(FooterAction::CancelExport) => app.ui.export.job = None,
-        Some(FooterAction::ResetAll) => reset_all(app),
         Some(FooterAction::SaveSettings) => app.ui.windows.export = false,
         Some(FooterAction::Cancel) => {
             app.ui.export.job = None;

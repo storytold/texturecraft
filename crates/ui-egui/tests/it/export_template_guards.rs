@@ -40,6 +40,42 @@ fn break_draft(h: &mut Harness<'_, TextureCraftApp>) {
     h.run_steps(3);
 }
 
+#[test]
+fn a_long_output_name_keeps_the_channel_suffix_visible() {
+    let library = Library::new("long-output-name");
+    let mut h = harness(&library);
+    let file = format!("$mesh_$textureSet_{}_$channel", "MaterialName".repeat(14));
+    let mut preset = h.state().session.export_preset("Alpha tpl").unwrap();
+    preset.maps[0].file.clone_from(&file);
+    h.state_mut().run("export.preset.save", json!({ "preset": preset })).unwrap();
+    h.run_steps(3);
+
+    let field = h.get_by_role_and_label(egui::Role::TextInput, "File name of output 1");
+    assert_eq!(field.value().as_deref(), Some(file.as_str()), "the editable value keeps the whole template");
+    let rect = field.rect().expand(1.0);
+    let mut shapes: Vec<_> = h.output().shapes.iter().map(|item| (&item.shape, item.clip_rect, item.transform_after_tessellation)).collect();
+    while let Some((shape, clip, transform)) = shapes.pop() {
+        match shape {
+            egui::Shape::Vec(children) => shapes.extend(children.iter().map(|child| (child, clip, transform))),
+            egui::Shape::PaintChunk(children) => shapes.extend(
+                children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+            ),
+            egui::Shape::Text(text) => {
+                let bounds = transform * shape.visual_bounding_rect();
+                if !bounds.is_positive() || !rect.contains_rect(bounds) || !clip.expand(1.0).contains_rect(bounds) {
+                    continue;
+                }
+                let visible: String = text.galley.rows.iter().flat_map(|row| row.glyphs.iter().map(|glyph| glyph.chr)).collect();
+                if visible.ends_with("_$channel") && !visible.contains("$mesh") {
+                    return;
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("the field must paint the channel suffix when the start of the name is elided");
+}
+
 fn selected(h: &Harness<'_, TextureCraftApp>) -> String {
     h.state().ui.export.preset.clone()
 }
