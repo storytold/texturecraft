@@ -15,6 +15,9 @@ use texturecraft_geom::primitives;
 
 use super::*;
 
+#[path = "test/projected_route.rs"]
+mod projected_route;
+
 fn paint_non_aligned_tile_seam(tiles: Vec<u32>, small_tile: u32, point: Vec2, texel: (usize, usize)) {
     let mut set = texturecraft_core::TextureSet::new("Bake paint", 0, 256);
     set.uv_tiles = tiles;

@@ -193,6 +193,93 @@ mod tests {
     }
 
     #[test]
+    fn projected_queries_use_smooth_high_hits_and_the_low_surface_on_a_miss() {
+        use texturecraft_bake::tracing::{ProjectedQuery, Ray};
+        use texturecraft_geom::{glam::Vec3, surface_at};
+
+        let _turn = crate::headless::TestGpuTurn::take();
+        let Some(gpu) = gpu() else { return };
+        if gpu.gpu().unwrap().device.limits().max_storage_buffers_per_shader_stage < super::RAY_STORAGE_BUFFERS + 1 {
+            return;
+        }
+        let low = primitives::plane(2.0, 1);
+        let mut high = low.clone();
+        for (n, p) in high.normals.iter_mut().zip(&high.positions) {
+            *n = Vec3::new(p.x, 1.0, p.z).normalize();
+        }
+        let bvh = Bvh::new(&low);
+        let keys = vec![7; high.triangle_count()];
+        let meshes =
+            [TraceMesh { mesh: &low, bvh: &bvh, keys: &[], backface_culling: &[] }, TraceMesh { mesh: &high, bvh: &bvh, keys: &keys, backface_culling: &[] }];
+        let fallback = Query { pos: Vec3::new(0.0, 0.125, 0.0), nrm: Vec3::Y, geo: Vec3::Y, rot: [0.3, 0.6], key: 9, mesh: 0 };
+        let ray = Ray { origin: Vec3::new(0.6, 0.5, 0.2), direction: Vec3::NEG_Y, max_distance: 1.0, key: 7 };
+        let rays = [ray, Ray { key: 9, ..ray }];
+        let mut oracle = CpuTracer.scene(&meshes).unwrap();
+        let hits = oracle.closest(1, &rays, false).unwrap();
+        let hit = hits[0].unwrap();
+        assert!(hits[1].is_none());
+        let surface = surface_at(&high, hit.tri, hit.u, hit.v).unwrap();
+        let geo = if surface.geo_nrm.dot(surface.nrm) < 0.0 { -surface.geo_nrm } else { surface.geo_nrm };
+        let projected = Query { pos: surface.pos, nrm: surface.nrm, geo, key: 7, mesh: 1, ..fallback };
+        let mut passes = hemisphere_passes();
+        for pass in &mut passes {
+            pass.rays = 8;
+            pass.same_key = true;
+        }
+        let expected = oracle.hemispheres(&passes, &[projected, fallback]).unwrap();
+        assert_ne!(expected[0][0], expected[0][1]);
+
+        let mut scene = gpu.upload_scene(&meshes, None, true).unwrap();
+        let inputs = rays.map(|r| ProjectedQuery::new(r, fallback));
+        let actual = scene.projected_hemispheres().unwrap().trace_projected(&passes, &inputs, false).unwrap();
+        for (pass, reference) in actual.iter().zip(&expected) {
+            for (row, want) in pass.iter().zip(reference) {
+                for (value, wanted) in row.iter().zip(want) {
+                    assert!((value - wanted).abs() < 1e-4, "{value} != {wanted}");
+                }
+            }
+        }
+        assert_eq!(actual.len(), passes.len());
+        assert!(actual.iter().all(|pass| pass.len() == rays.len()));
+    }
+
+    #[test]
+    fn corrugated_high_surface_preserves_thickness_at_silhouettes() {
+        let _turn = crate::headless::TestGpuTurn::take();
+        let Some(gpu) = gpu() else { return };
+        let mut low = primitives::sphere(1.0, 48, 24);
+        for uv in &mut low.uvs {
+            *uv = *uv * 0.875 + texturecraft_geom::glam::Vec2::splat(0.0625);
+        }
+        let mut high = primitives::sphere(1.0, 96, 48);
+        for p in &mut high.positions {
+            *p *= 1.0 + 0.012 * (p.x * 17.0).sin() * (p.y * 19.0).cos() + 0.22 * p.z.max(0.0).powi(3);
+        }
+        high.compute_normals();
+
+        let mut settings = BakeSettings::default();
+        settings.common.resolution = BakeResolution::R128;
+        settings.common.dilation = 16;
+        settings.cage.max_frontal = 0.024;
+        settings.cage.max_rear = 0.024;
+        settings.maps.thickness.parameters.rays.rays = 16;
+        settings.maps.select([BakedMap::Thickness]);
+        let actual = run(&low, Some(&high), &settings, Some(&gpu));
+        // Position consumes the transferred surface on the host, selecting the established GPU tracer.
+        settings.maps.select([BakedMap::Thickness, BakedMap::Position]);
+        let reference = run(&low, Some(&high), &settings, Some(&gpu));
+        assert!(actual.tracer.starts_with("GPU (") && actual.tracer == reference.tracer);
+        let (pixel, error) = actual.maps[&BakedMap::Thickness]
+            .iter()
+            .zip(&reference.maps[&BakedMap::Thickness])
+            .enumerate()
+            .map(|(i, (a, b))| (i, (a - b).abs()))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        assert!(error <= 1.0 / 255.0, "thickness differs by {error} at ({}, {})", pixel % 128, pixel / 128);
+    }
+
+    #[test]
     fn gpu_respects_secondary_ray_filters_and_ground_plane() {
         let _turn = crate::headless::TestGpuTurn::take();
         let Some(gpu) = gpu() else { return };
