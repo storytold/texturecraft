@@ -480,6 +480,7 @@ fn scene_key(session: &texturecraft_engine::Session, composites: bool) -> String
     // The display effects can resolve the same samples again
     display.post_effects = false;
     (display.bloom, display.vignette, display.sharpen, display.grain) = (0.0, 0.0, 0.0, 0.0);
+    (display.fringe, display.lens_flare) = (0.0, 0.0);
 
     format!("{}|{revisions:?}|{sets:?}|{env_image:?}|{display:?}", session.mesh_id)
 }

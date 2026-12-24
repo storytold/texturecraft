@@ -9,12 +9,12 @@ use texturecraft_ui_egui::TextureCraftApp;
 
 const SECTION: &str = "Post effects";
 const SWITCH: &str = "Post effects (viewport and Rendering mode)";
-const SLIDERS: [&str; 4] = ["Glow", "Vignette", "Sharpen", "Film grain"];
+const SLIDERS: [&str; 6] = ["Glow", "Vignette", "Sharpen", "Film grain", "Color fringes", "Lens flare"];
 const SETTLE_FRAMES: usize = 3;
 
-/// The four amounts in the order of [`SLIDERS`]
-fn amounts(d: &DisplaySettings) -> [f32; 4] {
-    [d.bloom, d.vignette, d.sharpen, d.grain]
+/// The amounts in the order of [`SLIDERS`]
+fn amounts(d: &DisplaySettings) -> [f32; 6] {
+    [d.bloom, d.vignette, d.sharpen, d.grain, d.fringe, d.lens_flare]
 }
 
 fn display(harness: &Harness<'_, TextureCraftApp>) -> DisplaySettings {
@@ -125,7 +125,14 @@ fn the_values_agree_with_the_view_command_and_survive_save_and_open() {
     let session = &mut harness.state_mut().session;
     let reported = texturecraft_engine::execute(session, "display.set", &json!({})).unwrap();
     assert_eq!(reported["post_effects"], json!(true));
-    for (key, want) in [("bloom", shown.bloom), ("vignette", shown.vignette), ("sharpen", shown.sharpen), ("grain", shown.grain)] {
+    for (key, want) in [
+        ("bloom", shown.bloom),
+        ("vignette", shown.vignette),
+        ("sharpen", shown.sharpen),
+        ("grain", shown.grain),
+        ("fringe", shown.fringe),
+        ("lens_flare", shown.lens_flare),
+    ] {
         assert_eq!(reported[key].as_f64().unwrap() as f32, want, "{key}");
     }
 
@@ -135,7 +142,12 @@ fn the_values_agree_with_the_view_command_and_survive_save_and_open() {
     texturecraft_engine::execute(session, "file.saveAs", &json!({"path": path})).unwrap();
 
     // Wipe the values, then open the saved file
-    texturecraft_engine::execute(session, "display.set", &json!({"postEffects": false, "bloom": 0, "vignette": 0, "sharpen": 0, "grain": 0})).unwrap();
+    texturecraft_engine::execute(
+        session,
+        "display.set",
+        &json!({"postEffects": false, "bloom": 0, "vignette": 0, "sharpen": 0, "grain": 0, "fringe": 0, "lensFlare": 0}),
+    )
+    .unwrap();
     texturecraft_engine::execute(session, "file.open", &json!({"path": path})).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     harness.run_steps(SETTLE_FRAMES);
@@ -147,7 +159,7 @@ fn the_values_agree_with_the_view_command_and_survive_save_and_open() {
 #[test]
 fn reset_puts_back_only_the_post_effects() {
     let mut harness = app();
-    let changed = json!({"postEffects": true, "bloom": 0.5, "vignette": 0.4, "sharpen": 0.3, "grain": 0.2, "opacity": 0.5});
+    let changed = json!({"postEffects": true, "bloom": 0.5, "vignette": 0.4, "sharpen": 0.3, "grain": 0.2, "fringe": 0.6, "lensFlare": 0.7, "opacity": 0.5});
     texturecraft_engine::execute(&mut harness.state_mut().session, "display.set", &changed).unwrap();
     harness.run_steps(SETTLE_FRAMES);
     assert!(!reset_icon(&harness).accesskit_node().is_disabled());
