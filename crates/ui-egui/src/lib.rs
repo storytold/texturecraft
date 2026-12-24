@@ -942,6 +942,24 @@ impl TextureCraftApp {
 
         match texturecraft_engine::execute(&mut self.session, id, &params) {
             Ok(value) => {
+                if matches!(id, "file.changeMesh" | "file.reimportMesh") {
+                    for (field, message) in [
+                        ("unassigned", crate::i18n::n_("Texture sets without a matching material: {sets}")),
+                        ("preservationSkipped", crate::i18n::n_("No previous surface to reproject these returning texture sets. Check their UVs: {sets}")),
+                    ] {
+                        if let Some(names) = value.get(field).and_then(Value::as_array) {
+                            let sets = names.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+                            self.toast(crate::i18n::trf(message, &[("sets", &sets)]), true);
+                        }
+                    }
+                }
+
+                if matches!(id, "file.changeMesh" | "file.reimportMesh" | "textureSet.reassign")
+                    && self.session.doc.project.texture_sets.iter().any(|set| set.unused_material.is_some())
+                {
+                    self.toast(crate::i18n::tr("Older versions cannot open projects with unused texture sets. Save a separate copy."), true);
+                }
+
                 if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
                     self.thumbs.refresh_saved_files();
                 }
@@ -1473,6 +1491,7 @@ impl TextureCraftApp {
         };
         self.resize = None;
         if let Ok(output) = &result
+            && output.same_target(&self.session)
             && !output.matches_session(&self.session)
         {
             let (ts, width, height) = output.target();

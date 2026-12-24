@@ -36,6 +36,8 @@ pub struct Document {
     /// Skew and cage paint bounds since each set's last Auto-rebake. Undo restores the bounds
     /// with their maps. The project file omits these bounds.
     pub(crate) painted_regions: BTreeMap<usize, crate::bake::PaintedRegion>,
+    /// Increasing stack identities shared across edits, including mesh reimports
+    pub(crate) set_origins: Arc<[u64]>,
 }
 
 mod display_stroke_end;
@@ -725,6 +727,12 @@ impl Session {
     pub(crate) fn new_for_project(mut doc: Document, mesh: Mesh, mesh_source: Option<(String, Vec<u8>)>, project_id: u64) -> Result<Session> {
         mesh.validate().map_err(|error| EngineError::Other(error.to_string()))?;
         doc.bake_meshes.project_id = project_id;
+        // Reimport keeps existing stacks in order and appends any new ones. A deleted
+        // stack's index can be reused, but a pending resize must never follow it.
+        let count = doc.project.texture_sets.len();
+        if doc.set_origins.len() != count {
+            doc.set_origins = doc.set_origins.iter().copied().chain(std::iter::repeat_with(next_mesh_id)).take(count).collect();
+        }
 
         let source = Arc::new(mesh);
         let mesh = tiled_mesh(&source, &doc.project);
@@ -736,6 +744,7 @@ impl Session {
         let caches = doc.project.texture_sets.iter().map(|texture_set| SetCache::new(&mesh, texture_set)).collect::<Result<_>>()?;
         let selected = doc.project.texture_sets.iter().enumerate().filter_map(|(index, texture_set)| texture_set.stack.last().map(|id| (index, *id))).collect();
 
+        let active_set = doc.project.texture_sets.iter().position(|set| set.unused_material.is_none()).unwrap_or_default();
         let mut session = Session {
             mesh_sizes: Vec::new(),
             symmetry_cuts: Default::default(),
@@ -765,8 +774,8 @@ impl Session {
             steps_added: 0,
             merge_edits: false,
             tool: ToolState::default(),
-            active_set: 0,
-            cache_active: 0,
+            active_set,
+            cache_active: active_set,
             cache_previous: None,
             selected,
             multi: BTreeMap::new(),
@@ -934,6 +943,7 @@ impl Session {
                 baked: BTreeMap::new(),
                 resources: BTreeMap::new(),
                 painted_regions: Default::default(),
+                set_origins: Default::default(),
             },
             mesh,
             mesh_source,
@@ -1067,7 +1077,11 @@ impl Session {
     fn restore_after_failed_edit(&mut self, before: Document) {
         let discarded = std::mem::replace(&mut self.doc, before);
         self.path_cache = None;
-        self.invalidate_changed(&discarded);
+
+        // Selection and Quick Masks still use the restored document's indices
+        if let Err(error) = self.try_invalidate_caches(&discarded) {
+            self.log.error("Texture set", error.to_string());
+        }
     }
 
     pub(crate) fn push_history(&mut self, label: &str, before: Document) {
@@ -1164,6 +1178,18 @@ impl Session {
 
     /// [`Session::invalidate_changed`] that returns the error when a rebuilt set's cache does not fit in memory
     pub(crate) fn try_invalidate_changed(&mut self, previous_document: &Document) -> Result<()> {
+        let previous_mesh = self.mesh_id;
+        self.try_invalidate_caches(previous_document)?;
+        if self.mesh_id != previous_mesh
+            && previous_document.project.texture_sets.iter().map(|set| set.material).ne(self.doc.project.texture_sets.iter().map(|set| set.material))
+        {
+            self.follow_assignments(previous_document);
+        }
+
+        Ok(())
+    }
+
+    fn try_invalidate_caches(&mut self, previous_document: &Document) -> Result<()> {
         self.follow_uv_layouts(&previous_document.project)?;
         self.sync_caches()?;
 
@@ -2295,6 +2321,30 @@ mod uv_layout_tests {
 
         assert_eq!(session.tool.path.points[0], Vec3::new(0.625, 0.25, 0.0));
         assert_eq!(session.tool.clone_source, Some(CloneSource { uv: [0.625, 0.25], offset: Some([0.375, 0.0]) }));
+    }
+
+    #[test]
+    fn failed_set_deletion_keeps_the_surviving_selection_and_quick_mask() {
+        let mesh = texturecraft_geom::primitives::plane(1.0, 1);
+        let mut doc = Session::new_project("Parts", mesh.clone(), "builtin:plane", None, 128).unwrap().doc;
+        let mut unused = TextureSet::new("Red", 1, 128);
+        unused.unused_material = Some("Red".into());
+        doc.project.texture_sets.insert(0, unused);
+        let mut session = Session::new(doc, mesh, None).unwrap();
+        let selected = session.selected_layer().unwrap();
+        let mut mask = session.quick_mask_image(1, (128, 128));
+        mask.set(32, 96, &[u16::MAX]);
+        session.quick_mask.masks.insert(1, mask);
+        let request = serde_json::json!({"sets": [1], "delete": [0], "expectedLayout": session.assignment_layout()});
+
+        failing_caches::fail_next();
+        let result = crate::execute(&mut session, "textureSet.reassign", &request);
+
+        assert!(result.is_err());
+        assert_eq!(session.set_count(), 2);
+        assert_eq!(session.ts(), 1);
+        assert!(session.quick_mask_image(1, (128, 128)).get(32, 96)[0] > 0);
+        assert_eq!(session.selected_layer(), Some(selected));
     }
 
     #[test]
