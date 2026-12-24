@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use texturecraft_core::{Channel, Fill, Layer, LayerKind, NormalFormat, Projection, Source, UDIM_RANGE};
+use texturecraft_core::{Channel, Fill, LayerKind, NormalFormat, Projection, Source, UDIM_RANGE};
 use texturecraft_formats::materialx_read::{Material, Value as Mtlx};
 
 use crate::commands::{CommandSpec, always};
@@ -188,7 +188,7 @@ impl Session {
             }
             s.doc.project.resource_sources.extend(sources);
             let id = s.doc.project.alloc_id();
-            crate::layer_cmds::insert_selected(s, Layer::new(id, layer_name, LayerKind::Fill(fill), &channels))
+            crate::layer_cmds::insert_selected(s, crate::layer_cmds::new_layer(id, layer_name, LayerKind::Fill(fill), &channels))
         })?;
         self.images.extend(decoded);
 

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use serde_json::{Map, Value, json};
-use texturecraft_core::{Channel, CookResolution, Fill, Layer, LayerId, LayerKind, LinkParam, MaterialLink, Source};
+use texturecraft_core::{Channel, CookResolution, Fill, LayerId, LayerKind, LinkParam, MaterialLink, Source};
 use texturecraft_formats::RamReservation as CookReservation;
 use texturecraft_formats::mcmat::{MCRAFT_EXT, is_mcmat, is_mcraft, validate_mcmat_version};
 
@@ -566,7 +566,7 @@ impl Session {
             let channels: Vec<Channel> = fill.sources.keys().copied().collect();
             let lid = s.doc.project.alloc_id();
             let name = s.doc.project.next_layer_name(ts, &m.interface.name);
-            let layer = Layer::new(lid, name, LayerKind::Fill(fill), &channels);
+            let layer = crate::layer_cmds::new_layer(lid, name, LayerKind::Fill(fill), &channels);
             let lid = if ts == s.ts() { crate::layer_cmds::insert_selected(s, layer)? } else { s.doc.project.insert_layer(ts, layer, None, false)? };
             place.apply(s, lid)?;
             if ts == s.ts() {

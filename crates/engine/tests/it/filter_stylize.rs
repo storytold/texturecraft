@@ -111,6 +111,7 @@ fn height_to_normal_turns_the_height_into_the_normal() {
     let fill = execute(&mut s, "layer.add.fill", &json!({"color": [0.5, 0.5, 0.5]})).unwrap()["layer"].as_u64().unwrap();
     let bumps = json!({"layer": fill, "channel": "height", "procedural": "Clouds", "scale": 16, "low": [-0.05, -0.05, -0.05], "high": [0.05, 0.05, 0.05]});
     execute(&mut s, "layer.fill.set", &bumps).unwrap();
+    execute(&mut s, "layer.fill.set", &json!({"layer":fill,"channel":"normal","enabled":true})).unwrap();
     let texels: Vec<(u32, u32)> = (0..32).map(|k| (FINE_SET_SIZE / 4 + k, FINE_SET_SIZE / 2)).collect();
 
     assert!(tilt(&mut s, &texels) < 1e-3, "a fill's own normal is flat");

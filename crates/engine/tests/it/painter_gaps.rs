@@ -173,7 +173,7 @@ fn solo_keeps_one_material_channel() {
     let mut s = session();
     let r = execute(&mut s, "tool.material", &json!({"channel": "roughness", "solo": true})).unwrap();
     assert_eq!(r["enabled"], json!(["roughness"]), "the brush paints roughness only");
-    let fill = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let fill = id(execute(&mut s, "layer.add.fill", &json!({"metallic":0.0})).unwrap(), "layer");
     assert!(s.doc.project.layer(fill).unwrap().channels.len() > 1);
     execute(&mut s, "layer.fill.set", &json!({"channel": "metallic", "solo": true})).unwrap();
     assert_eq!(s.doc.project.layer(fill).unwrap().channels.keys().copied().collect::<Vec<_>>(), [Channel::Metallic]);
@@ -794,6 +794,8 @@ fn directx_normal_images_flip_green() {
     };
     let green = |s: &mut Session| at(s, Channel::Normal, 200.0, 200.0)[1];
     fill(&mut s, json!({"image": name})).unwrap();
+    // Read the file's component before normal detail blending renormalizes the vector.
+    execute(&mut s, "layer.blend", &json!({"layer":layer.0,"channel":"normal","mode":"Normal"})).unwrap();
     assert!((green(&mut s) - 0.8).abs() < 0.02, "OpenGL by default: {}", green(&mut s));
     fill(&mut s, json!({"normalFormat": "directX"})).unwrap();
     assert!((green(&mut s) - 0.2).abs() < 0.02, "DirectX flips green: {}", green(&mut s));
@@ -846,6 +848,7 @@ fn fill_copies_one_channels_source_settings_to_another() {
     assert!(copy(&mut s, json!({"to": "roughness"})).is_err(), "`from` is required");
     assert!(copy(&mut s, json!({"from": "baseColor"})).is_err(), "`to` is required");
     assert!(copy(&mut s, json!({"from": "sparkle", "to": "roughness"})).is_err(), "unknown channels are rejected");
+    execute(&mut s, "layer.fill.set", &json!({"layer": layer.0, "channel": "height", "enabled": true})).unwrap();
     copy(&mut s, json!({"from": "height", "to": "roughness"})).unwrap();
     assert_eq!(
         fill_of(&s).sources[&Channel::Roughness],

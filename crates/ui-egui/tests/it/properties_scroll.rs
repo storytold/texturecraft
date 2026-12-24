@@ -20,6 +20,7 @@ fn harness() -> Harness<'static, TextureCraftApp> {
     execute(&mut session, "layer.add.group", &json!({"name": "Group C"})).unwrap();
     for name in ["Fill B", "Fill A"] {
         let layer = execute(&mut session, "layer.add.fill", &json!({})).unwrap()["layer"].as_u64().unwrap();
+        execute(&mut session, "layer.blend", &json!({"layer": layer, "channel": "all", "enabled": true})).unwrap();
         execute(&mut session, "layer.rename", &json!({"layer": layer, "name": name})).unwrap();
         execute(&mut session, "layer.fill.projection", &json!({"layer": layer, "projection": "uv"})).unwrap();
     }

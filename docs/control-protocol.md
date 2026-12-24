@@ -26,6 +26,12 @@ one just above itself. `effect.moveUp {effect?}` / `effect.moveDown {effect?}` m
 selected) effect one place and reply `{moved}` (false at that end). `effect.copy {effect?}` and `effect.cut {effect?}` put an effect on the
 layer clipboard, and `effect.paste {layer?, target?}` adds it to another layer's content or mask.
 
+`layer.add.fill` enables the first texture set channel. It also enables channels supplied through
+`color`, `roughness`, `metallic`, `height` or `opacity` when the texture set contains them.
+New paint and fill layers start height on
+Linear dodge (Add), normals on Normal map detail, and ambient occlusion on Multiply. Enabling
+a channel later uses the same defaults and keeps any blend already set.
+
 On color content, `effect.add.levels` and `effect.set` accept `rgb` with `red`, `green`, or
 `blue` entries. Each entry takes any of `inLow`, `inHigh`, `gamma`, `outLow`, and `outHigh`.
 For example, `effect.set {"effect": 12, "rgb": {"blue": {"outLow": 0.15}}}` lifts the blue
@@ -196,6 +202,26 @@ Clone tool's source. The source belongs to the active texture set: selecting ano
 {cloneAligned}` (default `true`) chooses how later strokes use it: aligned keeps the offset the
 first stroke fixed, so the source moves along with the brush; `false` makes every stroke start
 sampling at the source point. Changing `cloneAligned` forgets the offset of earlier strokes.
+On a paint layer, composite Clone accounts for Add, Multiply and normal detail, including
+channel opacity, layer and folder masks, and visible instances of the same paint layer.
+The stored paint stays within the channel range. Multiply cannot lighten a darker background,
+and a height difference is limited to the signed paint range. Overlapping instances with
+intervening effects or repeated normal rotations may only approximate the sampled appearance.
+Composite Clone uses the selected paint effect's channel coverage and its Normal, Add,
+Multiply or normal-detail blend. It evaluates height masks with the candidate height.
+The calculation includes visible layers above the destination. Edits to the rendering
+of the cloned stack must wait until release. You can rename a layer during the stroke,
+but undoing a nonempty stroke also restores the previous name. Rename after release
+to undo the two actions independently.
+Composite Clone replays up to 128 contributing rows and folders starting at the first
+affected top-level row. It also stops after 4096 visits to visible rows that are
+instances or sit inside one. Hide layers or instances to reduce the work. The replay cache keeps up to 64 MiB of
+tile data or one 64 × 64 tile across all contributing rows and channels, whichever is
+larger. With 128 rows and all 72 channels, that tile takes less than 177 MiB. This limit
+excludes the source snapshot, stroke, temporary compositor buffers and cache metadata.
+A destination drawn alone, unmasked and at full opacity over the rows below it paints on the GPU
+brush. Masks, paint effects, folders, partial opacity and rows drawing above it use the CPU replay.
+Layer Clone copies layer values directly.
 `tool.brush` takes the alpha's shared parameters next to `alpha`: `alphaSizeX` and `alphaSizeY`
 (5..100, percent of the stamp the alpha fills, default 100), `alphaRoundness` (0..100, only for the
 procedural Round alpha: 100 is a circle, 0 a square), `alphaContrast` (1..8, 1 leaves the values

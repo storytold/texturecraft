@@ -262,6 +262,14 @@ impl Session {
         };
         let composite_pickup = matches!(target, Some(PaintTarget::Layer(_))) && pickup.is_some() && layer_source.is_none() && smudge_target.is_none();
 
+        let composite_clone = tool == Tool::Clone && composite_pickup;
+        let clone_plan = if composite_clone && let (Some(row), Some(PaintTarget::Layer(destination))) = (self.selected_layer(), target) {
+            texturecraft_paint::pickup::ClonePlan::new(&self.doc.project, &self.doc.pixels, ts, row, destination, values.keys().copied())
+                .map_err(|error| EngineError::Other(error.into()))?
+        } else {
+            None
+        };
+
         // The GPU pickup's fixed texel shift cannot follow mixed 2D tile scales
         let tiled_pickup = uv_mode && pickup.is_some() && self.caches.get(ts).is_some_and(|cache| !cache.composite.block_scales.layout().2.is_empty());
         let device_pickup = matches!(tool, Tool::Smudge | Tool::Clone) && self.brush_device.is_some() && !tiled_pickup;
@@ -357,6 +365,9 @@ impl Session {
                     values.keys().copied(),
                 ),
             };
+            if let Some(plan) = clone_plan {
+                pickup.clone_over(snapshot(None), plan);
+            }
             if tool == Tool::Smudge && stroke.settings.symmetry.any() {
                 // Every mirrored copy of a smudge drags its own trail, in the 3D and the 2D view
                 pickup.isolate_copies();
@@ -441,10 +452,14 @@ impl Session {
             let brush = backend.device.clone();
             let composited = surface.smudge.as_ref().is_some_and(|source| source.composited.is_some())
                 || surface.clone.as_ref().is_some_and(|source| source.composited.is_some());
+
+            // A refused compensation leaves the whole stroke to the CPU's replay of the blending
+            let compensated = surface.clone.as_ref().is_some_and(|source| source.over.is_some());
             let mut started = brush.start_for_view(surface.clone(), uv_mode);
 
             // The GPU brush can still paint when the CPU supplies an unsupported pickup source
             if composited
+                && !compensated
                 && let Err(crate::gpu_failure::GpuFailure::Refused(reason)) = &started
                 && reason.starts_with(texturecraft_paint::PICKUP_SOURCE_REFUSED)
                 && let Some(pickup) = canvas.pickup.as_mut()
@@ -503,6 +518,7 @@ impl Session {
         }
         self.stroke = Some(ActiveStroke {
             releasing: false,
+            composite_clone,
             display_id: next_mesh_id(),
             display_tiles: BTreeSet::new(),
             ts,
@@ -822,6 +838,16 @@ impl Session {
 
     pub fn stroke_active(&self) -> bool {
         self.stroke.is_some()
+    }
+
+    /// The set whose stack must stay fixed until the composite Clone stroke is released
+    pub fn composite_clone_set(&self) -> Option<usize> {
+        self.stroke.as_ref().filter(|stroke| stroke.composite_clone).map(|stroke| stroke.ts)
+    }
+
+    /// Changing the environment would change the frozen Clone background on a lit set
+    pub fn clone_locks_environment(&self) -> bool {
+        self.composite_clone_set().is_some_and(|ts| texturecraft_compose::eval::lit_by_environment(&self.doc.project, ts))
     }
 
     pub fn stroke_texture_set(&self) -> Option<usize> {

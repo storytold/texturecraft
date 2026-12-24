@@ -684,29 +684,47 @@ pub(crate) mod tests {
 
     #[test]
     fn a_finished_background_bake_waits_for_the_paint_result() {
+        check_finished_bake(false, 0).unwrap();
+    }
+
+    #[test]
+    fn a_finished_background_bake_waits_for_composite_clone() {
+        check_finished_bake(true, 0).unwrap();
+    }
+
+    #[test]
+    fn a_finished_background_bake_waits_for_composite_clone_on_another_set() {
+        check_finished_bake(true, 1).unwrap();
+    }
+
+    fn check_finished_bake(clone_active: bool, set_index: usize) -> Result<(), Box<dyn std::error::Error>> {
         use texturecraft_engine::bake::Progress;
         use texturecraft_engine::core::{BakeResolution, BakedMap};
 
-        let mut session =
-            texturecraft_engine::Session::new_project("Paint and bake", texturecraft_engine::geom::primitives::plane(1.0, 1), "builtin:plane", None, 128)
-                .unwrap();
-        session.doc.project.texture_sets[0].bake.common.resolution = BakeResolution::R16;
-        let task = session.bake_task_only(0, BakedMap::Normal).unwrap();
+        let mut mesh = texturecraft_engine::geom::primitives::plane(1.0, 1);
+        if set_index != 0 {
+            let mut other = mesh.clone();
+            other.materials[0] = "Second".into();
+            mesh.append(&other);
+        }
+        let mut session = texturecraft_engine::Session::new_project("Paint and bake", mesh, "builtin:plane", None, 128)?;
+        session.doc.project.texture_sets[set_index].bake.common.resolution = BakeResolution::R16;
+        let task = session.bake_task_only(set_index, BakedMap::Normal)?;
         let progress = std::sync::Arc::new(Progress::new());
-        let output = task.run_streaming(&progress, &mut |_| {}).unwrap();
+        let output = task.run_streaming(&progress, &mut |_| {})?;
         let (map_sender, maps) = mpsc::channel();
         drop(map_sender);
         let mut harness =
             egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
         let app = harness.state_mut();
 
-        // The bake's result is filed under set 0 before the paint result
-        app.bake_jobs.submit(0, craft::host::queue::Priority::VISIBLE, move |_| Ok(output));
+        // The bake's result is filed under its set before the paint result
+        app.bake_jobs.submit(set_index, craft::host::queue::Priority::VISIBLE, move |_| Ok(output));
         assert!(app.bake_jobs.finish(std::time::Duration::from_secs(5)), "the bake result is filed");
         app.bake = Some(crate::BakeJob {
             queue: Vec::new(),
             current: Some(crate::RunningBake {
-                set_index: 0,
+                set_index,
                 progress,
                 maps,
                 maps_done: std::sync::Arc::new(1.into()),
@@ -720,19 +738,36 @@ pub(crate) mod tests {
             only: Some(BakedMap::Normal),
             rebake: None,
         });
+        let ctx = Context::default();
+        if clone_active {
+            use serde_json::json;
+            use texturecraft_engine::core::Channel;
+
+            assert!(app.run("layer.add.fill", json!({"height":0.2})).is_some());
+            assert!(app.run("layer.add.paint", json!({})).is_some());
+            app.session.tool.enabled = [Channel::Height].into_iter().collect();
+            assert!(app.run("tool.clone", json!({})).is_some());
+            assert!(app.run("tool.cloneSource", json!({"uv":[0.25,0.5]})).is_some());
+            app.session.begin_stroke_uv([0.75, 0.5].into(), 1.0)?;
+            app.poll_bake(&ctx);
+            assert!(app.session.baked(set_index).is_none());
+            assert!(app.bake.as_ref().is_some_and(|job| job.current.is_some()), "the result must stay queued");
+            app.session.end_stroke()?;
+        }
+
         let (release, worker) = held(app.session.project_id, 1);
         app.paint_release = release;
-        let ctx = Context::default();
 
         app.poll_bake(&ctx);
 
-        assert!(app.session.baked(0).is_none(), "baking created an undo step before paint was ready");
+        assert!(app.session.baked(set_index).is_none(), "baking created an undo step before paint was ready");
 
         drop(worker);
         app.poll_paint_release(&ctx);
         app.poll_bake(&ctx);
 
-        assert!(app.session.baked(0).is_some_and(|baked| baked.maps.contains_key(&BakedMap::Normal)));
+        assert!(app.session.baked(set_index).is_some_and(|baked| baked.maps.contains_key(&BakedMap::Normal)));
+        Ok(())
     }
 
     #[test]

@@ -86,7 +86,11 @@ pub(crate) fn drag(app: &mut TextureCraftApp, mv: &mut NavMove, delta: Vec2, rec
         NavMove::Orbit => orbit(app, delta),
         NavMove::SnappedOrbit { raw } => snapped_orbit(app, raw, delta),
         NavMove::Zoom => app.session.camera.zoom(app.ui.prefs.drag_zoom_in(delta) * DRAG_ZOOM_PER_POINT),
-        NavMove::TurnEnvironment => turn_environment(&mut app.session, delta.x * LIGHT_DEGREES_PER_POINT),
+        NavMove::TurnEnvironment => {
+            if !crate::display_settings::environment_locked(app) {
+                turn_environment(&mut app.session, delta.x * LIGHT_DEGREES_PER_POINT);
+            }
+        }
     }
 }
 

@@ -29,7 +29,7 @@ pub fn available(device: &wgpu::Device) -> bool {
 }
 
 /// Rows of capture output held on the GPU and read back at once
-const BAND_ROWS: u32 = 8 * TILE;
+pub(crate) const BAND_ROWS: u32 = 8 * TILE;
 
 /// Layer `layer` alone (its content times its mask) as premultiplied (value, coverage) tiles per
 /// channel, as `compose::flatten_layer` gives them. A layer reading anchor points or the stack

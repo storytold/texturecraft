@@ -141,6 +141,8 @@ fn a_flattened_folder_keeps_a_generators_anchor_micro_height() {
     let mut s = texturecraft_engine::sample_session(128, 64).unwrap();
     let folder = id(execute(&mut s, "layer.add.group", &Value::Null).unwrap());
     let low = id(execute(&mut s, "layer.add.fill", &json!({"height": 1.0})).unwrap());
+    // Keep the anchor at the representable maximum over the sample's existing height.
+    execute(&mut s, "layer.blend", &json!({"layer":low,"channel":"height","mode":"Normal"})).unwrap();
     execute(&mut s, "mask.add.black", &json!({"layer": low})).unwrap();
     execute(&mut s, "effect.add.fill", &json!({"layer": low, "procedural": "checker", "scale": 4.0})).unwrap();
     let anchor = execute(&mut s, "effect.add.anchor", &json!({"layer": low})).unwrap()["effect"].as_u64().unwrap();
