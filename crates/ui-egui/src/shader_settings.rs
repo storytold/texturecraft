@@ -16,7 +16,7 @@ use craft::ui::sections::{JumpSection, JumpTabs, Section};
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
-use texturecraft_engine::core::project::{DisplaySettings, MAX_INDEX_OF_REFRACTION, MIN_INDEX_OF_REFRACTION};
+use texturecraft_engine::core::project::{DisplaySettings, MAX_INDEX_OF_REFRACTION, MAX_PARALLAX_STRENGTH, MIN_INDEX_OF_REFRACTION};
 
 use crate::TextureCraftApp;
 use crate::color_bar::color_bar;
@@ -205,6 +205,22 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
             app.run("display.set", json!({"scatterColor": edit.color}));
         }
     });
+    let defaults = DisplaySettings::default();
+    let at_default = display.ao_intensity == defaults.ao_intensity
+        && display.spec_gloss == defaults.spec_gloss
+        && display.ior == defaults.ior
+        && display.ior_specular == defaults.ior_specular
+        && display.scatter_color == defaults.scatter_color
+        && display.scatter_radius == defaults.scatter_radius
+        && display.displacement == defaults.displacement
+        && display.parallax == defaults.parallax
+        && display.parallax_strength == defaults.parallax_strength
+        && display.parallax_samples == defaults.parallax_samples;
+    let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
+        if Button::new(tr("Restore shader defaults")).enabled(!at_default).show(ui).clicked() {
+            app.run("shader.restoreDefaults", json!({}));
+        }
+    });
 }
 
 /// TextureCraft's two material models, with what each reads and how it lights
@@ -251,6 +267,35 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
         display.parallax,
         tr("Offsets the textures by the height channel, at the height to normal strength"),
     );
+    let mut override_strength = display.parallax_strength.is_some();
+    let shown = Checkbox::new(Bind::bound(&mut override_strength)).label(tr("Override height strength")).show(ui);
+    if let Some(&enabled) = shown.events.committed() {
+        let height =
+            app.session.doc.project.texture_sets.get(app.session.ts()).map_or(1.0, |set| set.atlas_height_strength()).clamp(0.0, MAX_PARALLAX_STRENGTH);
+        app.run("display.set", json!({"parallaxStrength": if enabled { Some(height) } else { None }}));
+    }
+    if let Some(strength) = display.parallax_strength {
+        display_slider(
+            app,
+            ui,
+            "parallaxStrength",
+            strength,
+            SliderLook {
+                label: tr("Parallax strength"),
+                range: 0.0..=MAX_PARALLAX_STRENGTH,
+                decimals: 2,
+                hint: Some(tr("Scales parallax depth independently of height-to-normal strength")),
+            },
+        );
+    }
+    let shown = SliderField::new(tr("Parallax samples").to_string(), Bind::given(f64::from(display.parallax_samples.unwrap_or(16))), 1.0..=64.0)
+        .step(1.0)
+        .pointer_model_step(1.0)
+        .field_decimals(FieldDecimals::Fixed(0))
+        .show(ui);
+    if let Some(&value) = shown.events.committed() {
+        app.run("display.set", json!({"parallaxSamples": parallax_sample_count(value)}));
+    }
 
     let _ = Section::new(tr("Displacement")).show(ui, |ui, _| {
         // The height channel is the only source TextureCraft displaces by
@@ -265,10 +310,34 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
     });
 
     let defaults = DisplaySettings::default();
-    let at_default = display.displacement == defaults.displacement && display.parallax == defaults.parallax;
+    let at_default = display.displacement == defaults.displacement
+        && display.parallax == defaults.parallax
+        && display.parallax_strength == defaults.parallax_strength
+        && display.parallax_samples == defaults.parallax_samples;
     let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
         if Button::new(tr("Restore defaults")).enabled(!at_default).show(ui).clicked() {
-            app.run("display.set", json!({"displacement": defaults.displacement, "parallax": defaults.parallax}));
+            app.run(
+                "display.set",
+                json!({"displacement": defaults.displacement, "parallax": defaults.parallax,
+                "parallaxStrength": null, "parallaxSamples": null}),
+            );
         }
     });
+}
+
+/// Keep the integer sample count when a committed number has a fractional floating-point representation.
+fn parallax_sample_count(value: f64) -> u32 {
+    value.round().clamp(1.0, 64.0) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parallax_sample_count;
+
+    #[test]
+    fn parallax_samples_round_to_the_nearest_supported_integer() {
+        assert_eq!(parallax_sample_count(16.7), 17);
+        assert_eq!(parallax_sample_count(16.0), 16);
+        assert_eq!(parallax_sample_count(64.0), 64);
+    }
 }

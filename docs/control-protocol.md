@@ -1005,6 +1005,11 @@ from `ior` (clamped to 1–3). Specular Level scales this reflectance in the vie
 tracers and F0 map export. Path-traced transmission uses its own Fresnel calculation for glass
 interfaces. The setting defaults to false and is saved with the project and its templates.
 
+`display.set` accepts `parallaxStrength` (0–100, or null to follow the texture set height strength)
+and `parallaxSamples` (1–64, or null for 16). `shader.setParallax` accepts these fields and
+`parallax`. `shader.restoreDefaults` resets the built-in shader and parallax settings in one undo step.
+The shader settings export includes the authored parallax values.
+
 `viewport.view {mode: "image", image: <image resource>}` shows a project image as it is, stretched over
 the UV square, on the mesh and in the 2D view (the view picker's "Other..."). `display.set {soloUnlit}`
 (default true) says whether a single-channel view is flat; off, Base color, Metallic, Roughness, Normal
