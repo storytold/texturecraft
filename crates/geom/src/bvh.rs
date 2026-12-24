@@ -38,6 +38,8 @@ pub struct Bvh {
 const LEAF: usize = 4;
 /// Barycentric slack for hits on shared edges, also used by the GPU traversal.
 const TRIANGLE_EDGE_SLACK: f32 = 1e-5;
+/// Hits this close in distance (relative to it) coincide: the front face of the two wins.
+const COINCIDENT_HIT_SLACK: f32 = 1e-5;
 
 // Both intersection precisions reject the same near-parallel rays
 const MIN_INTERSECTION_DETERMINANT: f64 = 1e-12;
@@ -357,10 +359,13 @@ impl Bvh {
         (u >= -slack && u <= 1.0 + slack && v >= -slack && u + v <= 1.0 + slack && distance > 0.0).then_some((distance as f32, u as f32, v as f32))
     }
 
-    fn traverse(&self, o: Vec3, d: Vec3, mut tmax: f32, any: bool, filter: &dyn Fn(u32) -> bool) -> Option<Hit> {
+    fn traverse(&self, o: Vec3, d: Vec3, tmax: f32, any: bool, filter: &dyn Fn(u32) -> bool) -> Option<Hit> {
         let root = self.nodes.first().filter(|_| !self.tris.is_empty())?;
         let (oa, inv) = (Vec3A::from(o), Vec3A::ONE / Vec3A::from(d));
-        let mut best = None;
+        let mut best: Option<Hit> = None;
+        let mut best_front = false;
+        // How far a hit can still matter: a little past a back face, to find a front face on it
+        let mut reach = tmax;
         let mut stack = Stack::default();
         stack.push((0, Self::slab(root.lo, root.hi, oa, inv, tmax)?));
 
@@ -373,7 +378,7 @@ impl Bvh {
 
         // Skip nodes that a closer hit has already ruled out
         while let Some((ni, tn)) = stack.pop() {
-            let Some(n) = self.nodes.get(ni as usize).filter(|_| tn <= tmax) else { continue };
+            let Some(n) = self.nodes.get(ni as usize).filter(|_| tn <= reach) else { continue };
             if n.count > 0 {
                 // A leaf's extent bounds both triangle edges
                 let numerator_roundoff = ray_roundoff * (n.hi - n.lo).max_element();
@@ -382,9 +387,26 @@ impl Bvh {
                     let (Some(tri), Some(&orig)) = (self.tris.get(i), self.order.get(i)) else { continue };
                     if let Some((t, u, v)) = Self::hit_tri(tri, o, d, numerator_roundoff)
                         && t < tmax
-                        && filter(orig)
+                        && t <= reach
                     {
-                        tmax = t;
+                        // Counter-clockwise winding seen from the ray's origin
+                        let front = (tri[1] - tri[0]).cross(tri[2] - tri[0]).dot(d) < 0.0;
+                        let closer = best.is_none_or(|b| {
+                            let slack = b.t * COINCIDENT_HIT_SLACK;
+                            if front == best_front {
+                                t < b.t
+                            } else if front {
+                                t <= b.t + slack
+                            } else {
+                                t < b.t - slack
+                            }
+                        });
+                        if !closer || !filter(orig) {
+                            continue;
+                        }
+
+                        best_front = front;
+                        reach = if front { t } else { t + t * COINCIDENT_HIT_SLACK };
                         best = Some(Hit { t, tri: orig, u, v });
                         if any {
                             return best;
@@ -394,8 +416,8 @@ impl Bvh {
             } else {
                 // Visit the nearer child first.
                 let (l, r) = (n.first, n.first + 1);
-                let dl = self.nodes.get(l as usize).and_then(|c| Self::slab(c.lo, c.hi, oa, inv, tmax));
-                let dr = self.nodes.get(r as usize).and_then(|c| Self::slab(c.lo, c.hi, oa, inv, tmax));
+                let dl = self.nodes.get(l as usize).and_then(|c| Self::slab(c.lo, c.hi, oa, inv, reach.min(tmax)));
+                let dr = self.nodes.get(r as usize).and_then(|c| Self::slab(c.lo, c.hi, oa, inv, reach.min(tmax)));
                 match (dl, dr) {
                     (Some(a), Some(b)) if a <= b => {
                         stack.push((r, b));
@@ -414,7 +436,8 @@ impl Bvh {
         best
     }
 
-    /// Closest hit along `o + t·d` for `t` in (0, tmax).
+    /// Closest hit along `o + t·d` for `t` in (0, tmax). Where a front and a back face are hit at
+    /// the same distance (two faces in one place pointing opposite ways), the front face wins.
     pub fn closest(&self, o: Vec3, d: Vec3, tmax: f32) -> Option<Hit> {
         self.traverse(o, d, tmax, false, &|_| true)
     }
@@ -564,6 +587,31 @@ mod tests {
         let direction = Vec3::new(0.32197255, 0.31420335, -0.89309007);
 
         assert!(bvh.closest(origin, direction, (hi - lo).length()).is_some());
+    }
+
+    #[test]
+    fn coincident_faces_are_picked_from_the_side_they_face() {
+        // Two cards, each two quads in the same place facing opposite ways
+        let mut positions = Vec::new();
+        let mut indices = Vec::new();
+        for (left, right) in [(-1.4, -0.4), (0.4, 1.4)] {
+            for (a, b) in [(left, right), (right, left)] {
+                let base = positions.len() as u32;
+                positions.extend([Vec3::new(a, 0.0, 0.0), Vec3::new(b, 0.0, 0.0), Vec3::new(b, 1.0, 0.0), Vec3::new(a, 1.0, 0.0)]);
+                indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+            }
+        }
+
+        let mesh = Mesh { positions, indices, ..Mesh::default() };
+        let bvh = Bvh::new(&mesh);
+        for x in [-1.1, -0.7, 0.7, 1.1] {
+            for side in [1.0, -1.0] {
+                let origin = Vec3::new(x + 0.3 * side, 0.8, 3.0 * side);
+                let hit = bvh.closest(origin, Vec3::new(x, 0.4, 0.0) - origin, f32::MAX).unwrap();
+                let [a, b, c] = mesh.tri(hit.tri as usize).unwrap().map(|i| mesh.positions[i]);
+                assert!((b - a).cross(c - a).z * side > 0.0, "x {x}, side {side}: hit the back face");
+            }
+        }
     }
 
     #[test]
