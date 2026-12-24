@@ -79,12 +79,19 @@ sign() {
 
 notarize() {
   local file="$1" out id status
-  echo "==> notarizing $(basename "$file") (this can take a few minutes)"
-  out="$(xcrun notarytool submit "$file" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
-    --team-id "$APPLE_TEAM_ID" --wait --timeout 1h --output-format json)" || true
-  echo "$out"
-  id="$(printf '%s' "$out" | plutil -extract id raw -o - - 2>/dev/null || true)"
-  status="$(printf '%s' "$out" | plutil -extract status raw -o - - 2>/dev/null || true)"
+  local attempt
+  # A dropped connection returns no verdict: submit again (up to 3 times). A verdict is never retried.
+  for attempt in 1 2 3; do
+    echo "==> notarizing $(basename "$file") (this can take a few minutes; attempt $attempt)"
+    out="$(xcrun notarytool submit "$file" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+      --team-id "$APPLE_TEAM_ID" --wait --timeout 1h --output-format json)" || true
+    echo "$out"
+    id="$(printf '%s' "$out" | plutil -extract id raw -o - - 2>/dev/null || true)"
+    status="$(printf '%s' "$out" | plutil -extract status raw -o - - 2>/dev/null || true)"
+    [[ -n "$status" || "$attempt" = 3 ]] && break
+    echo "notarytool returned no verdict (attempt $attempt); retrying in 60s" >&2
+    sleep 60
+  done
   if [[ "$status" != "Accepted" ]]; then
     if [[ -n "$id" ]]; then
       # Capped: the shared signer bounds a step output at 256 KiB.
@@ -98,17 +105,18 @@ notarize() {
 # Stapling and validating both look the ticket up in the CloudKit service, which can drop the
 # connection right after notarization (error 68), so retry the pair (package.sh).
 staple() {
-  local file="$1" attempt
-  for attempt in 1 2 3 4 5; do
+  local file="$1" attempt delay
+  for attempt in 1 2 3 4 5 6 7 8; do
     if xcrun stapler staple "$file" && xcrun stapler validate "$file"; then
       return
     fi
-    if [[ "$attempt" = 5 ]]; then
+    if [[ "$attempt" = 8 ]]; then
       echo "error: stapling $(basename "$file") failed after $attempt attempts" >&2
       exit 1
     fi
-    echo "stapling $(basename "$file") failed (attempt $attempt); retrying in $((attempt * 20))s" >&2
-    sleep $((attempt * 20))
+    delay=$((attempt * 30 > 120 ? 120 : attempt * 30))
+    echo "stapling $(basename "$file") failed (attempt $attempt); retrying in ${delay}s" >&2
+    sleep "$delay"
   done
 }
 
