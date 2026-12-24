@@ -1399,10 +1399,61 @@ fn streamed_ray_maps_share_geometry_and_still_match_the_whole_bake() {
 }
 
 #[test]
+fn streamed_high_poly_maps_keep_the_first_preview_and_share_later_transfer_rays() {
+    let low = quad();
+    let mut high = primitives::plane(2.0, 4);
+    for position in &mut high.positions {
+        position.y = 0.005;
+    }
+    high.normals.fill(Vec3::new(0.6, 0.8, 0.0));
+    high.compute_tangents();
+    let bvh = Bvh::new(&low);
+    let high_bvh = Bvh::new(&high);
+    let selected = [BakedMap::Normal, BakedMap::WorldNormal, BakedMap::Position, BakedMap::Height];
+    let settings = settings(16, &selected);
+    let request = BakeRequest {
+        mesh: &low,
+        bvh: &bvh,
+        settings: &settings,
+        material: 0,
+        tiles: (1, 1),
+        low_base_color: &[],
+        high: Some(HighPoly { file_ids: &[], mesh: &high, bvh: &high_bvh, base_color: &[] }),
+        cage: None,
+        skew: None,
+        cage_paint: None,
+    };
+    let progress = Progress::new();
+    let expected = bake(&request, &progress).unwrap();
+    let center = 8 * 16 + 8;
+    assert!(expected.maps[&BakedMap::WorldNormal][center * 3] > 0.5, "the high surface tilts toward +X");
+    assert!(expected.maps[&BakedMap::Height][center] > 0.5, "the high surface is above the low surface");
+
+    let tracer = SceneCountingTracer::default();
+    let mut passes = BakePasses::new(request);
+    let mut outputs = passes.maps_in_with_budget(&progress, &[], None, Some(&tracer), u64::MAX).unwrap();
+    let mut fractions = Vec::new();
+    let mut ray_counts = Vec::new();
+    for wanted in selected {
+        let (map, output) = outputs.next().unwrap();
+        assert_eq!(map, wanted);
+        assert_eq!(output.unwrap().maps[&map], expected.maps[&map]);
+        fractions.push(progress.fraction());
+        ray_counts.push(tracer.transfer_rays.load(Relaxed));
+    }
+    assert_eq!(fractions, [0.25, 1.0, 1.0, 1.0], "the set advances by the completed batch while its maps await delivery");
+    assert!(outputs.next().is_none());
+    assert!(ray_counts[0] > 0);
+    assert_eq!(ray_counts[1], 2 * ray_counts[0], "the first preview precedes the remaining projection");
+    assert_eq!(&ray_counts[2..], &[ray_counts[1]; 2], "remaining maps reuse the same high-poly hits");
+    assert_eq!(tracer.scenes(), 1);
+}
+
+#[test]
 fn streamed_baking_checks_the_selected_map_and_each_new_tile_exclusion() {
     let mesh = quad();
     let bvh = Bvh::new(&mesh);
-    let mut settings = settings(16, &[BakedMap::Normal, BakedMap::Thickness]);
+    let mut settings = settings(16, &[BakedMap::Normal, BakedMap::Position, BakedMap::Thickness]);
     settings.maps.thickness.parameters.rays.rays = 0;
     let request = BakeRequest {
         mesh: &mesh,
@@ -1411,7 +1462,7 @@ fn streamed_baking_checks_the_selected_map_and_each_new_tile_exclusion() {
         material: 0,
         tiles: (1, 1),
         low_base_color: &[],
-        high: None,
+        high: Some(HighPoly { file_ids: &[], mesh: &mesh, bvh: &bvh, base_color: &[] }),
         cage: None,
         skew: None,
         cage_paint: None,
@@ -1419,10 +1470,17 @@ fn streamed_baking_checks_the_selected_map_and_each_new_tile_exclusion() {
     let progress = Progress::new();
     let mut passes = BakePasses::new(request);
 
-    let mut maps = passes.maps_in(&progress, &[], None, None).unwrap();
-    assert!(matches!(maps.next(), Some((BakedMap::Normal, Ok(_)))));
-    assert!(matches!(maps.next(), Some((BakedMap::Thickness, Err(BakeError::Invalid(_))))));
-    drop(maps);
+    let expected_position = passes.bake_map(BakedMap::Position, &progress, &[], None).unwrap();
+    // At full budget the second pass also attempts the invalid thickness map
+    for budget in [0, u64::MAX] {
+        let mut maps = passes.maps_in_with_budget(&progress, &[], None, None, budget).unwrap();
+        assert!(matches!(maps.next(), Some((BakedMap::Normal, Ok(_)))));
+        let (map, position) = maps.next().unwrap();
+        assert_eq!(map, BakedMap::Position);
+        assert_eq!(position.unwrap().maps, expected_position.maps);
+        assert!(matches!(maps.next(), Some((BakedMap::Thickness, Err(BakeError::Invalid(_))))));
+        assert!(maps.next().is_none());
+    }
 
     assert!(matches!(passes.bake_map(BakedMap::Normal, &progress, &[(1, 0)], None), Err(BakeError::Invalid(_))));
     assert!(passes.bake_map(BakedMap::Normal, &progress, &[], None).is_ok());
