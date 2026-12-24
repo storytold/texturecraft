@@ -854,6 +854,28 @@ fn base_color_at(session: &Session, x: f32) -> [f32; 3] {
 }
 
 #[test]
+fn a_rotated_stencil_masks_paint_along_a_diagonal_in_a_wide_view() {
+    let mut session = session_at(TEXTURE_SIZE);
+    session.viewport = Vec2::new(800.0, 400.0);
+    let name = half_black_stencil(&mut session);
+    execute(&mut session, "tool.paint", &Value::Null).unwrap();
+    execute(&mut session, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
+    execute(&mut session, "tool.stencil", &json!({"image": name, "center": [-0.1, 0.175], "scale": 0.4, "rotation": 45})).unwrap();
+    execute(&mut session, "tool.brush", &json!({"size": 6, "hardness": 90})).unwrap();
+
+    // Center (360, 165) puts the 45 degree boundary at x = 395 on row 200
+    let (black, white) = (380.0, 410.0);
+    let before = base_color_at(&session, black);
+    for x in [black, white] {
+        execute(&mut session, "tool.stroke", &json!({"points": [[x, DAB_Y]]})).unwrap();
+    }
+
+    assert_eq!(base_color_at(&session, black), before);
+    let color = base_color_at(&session, white);
+    assert!(color[0] > 0.8 && color[1] < 0.2 && color[2] < 0.2, "the white half passes red paint: {color:?}");
+}
+
+#[test]
 fn the_paint_tool_paints_its_own_color_through_the_stencils_gray() {
     let mut session = session_at(TEXTURE_SIZE);
     let name = half_black_stencil(&mut session);
