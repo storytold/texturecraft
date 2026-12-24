@@ -391,6 +391,8 @@ pub struct TextureCraftApp {
     activity_clock: user_activity::ActivityClock,
     activity: Arc<user_activity::UserActivity>,
     pub session: Session,
+    /// Session, document revision and set of the control channel's last bake brush edit.
+    control_bake_edit: Option<(u64, u64, usize)>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) session_log_file: Option<session_log_file::SessionLogFile>,
     /// The folder File > Open Sample Project starts in, under the data folder
@@ -701,6 +703,7 @@ impl TextureCraftApp {
             activity: activity.clone(),
             camera_glide: None,
             session,
+            control_bake_edit: None,
             #[cfg(not(target_arch = "wasm32"))]
             session_log_file: None,
             #[cfg(not(target_arch = "wasm32"))]

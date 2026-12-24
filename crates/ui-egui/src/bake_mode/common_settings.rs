@@ -371,9 +371,6 @@ fn paint_button(app: &mut TextureCraftApp, ui: &mut Ui, edits: &mut Edits, targe
                 }
             }
         });
-        if app.ui.layout == crate::state::ViewLayout::Only3D {
-            app.ui.layout = crate::state::ViewLayout::Split;
-        }
     }
     app.ui.bake_paint_brush = brush;
 }
