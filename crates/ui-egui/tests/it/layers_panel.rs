@@ -1007,3 +1007,35 @@ fn an_effect_name_cut_short_shows_in_full_on_hover() {
     let at = cut_short(&h, LONG_EFFECT_NAME).center();
     assert!(shows_in_full_on_hover(&mut h, at, LONG_EFFECT_NAME), "the tooltip carries the full effect name");
 }
+
+/// A layer row shows its blend mode over its opacity, as before #1068: the opacity of the displayed channel reads whole
+/// inside its row, under the mode, with no box spilling into the next row, and the two are a column narrower than half
+/// the row, so the name keeps the rest (#1333)
+#[test]
+fn a_layer_row_holds_its_blend_mode_over_its_opacity() {
+    let (h, _) = harness();
+    let row = super::layer_row(&h, "Masked fill").rect();
+    let mode = h.get_by_label("Blend Mode of Masked fill").rect();
+    let opacity = h.get_by_label("Opacity of Masked fill").rect();
+
+    assert!(row.expand(0.5).contains_rect(mode), "the mode {mode:?} lies inside its row {row:?}");
+    assert!(row.expand(0.5).contains_rect(opacity), "the opacity {opacity:?} lies inside its row {row:?}");
+    assert!(mode.max.y <= opacity.min.y + 0.5, "the mode {mode:?} sits over the opacity {opacity:?}");
+    assert!(mode.union(opacity).width() < row.width() * 0.5, "the blend column {:?} leaves the name most of the row {row:?}", mode.union(opacity));
+}
+
+/// A mask effect needs room for both blend controls beside its remove button at the default dock width (#1333).
+#[test]
+fn a_mask_effect_keeps_its_blend_controls_beside_remove() {
+    let (mut h, _) = harness();
+    let mask = thumb(&h, "Masked fill", true);
+    click(&mut h, mask);
+    let row = super::layer_row(&h, "Effect M").rect();
+    let mode = h.get_by_label("Blend Mode of Effect M").rect();
+    let opacity = h.get_by_label("Opacity of Effect M").rect();
+    let remove = h.get_by_label("Remove Effect M").rect();
+    for cell in [mode, opacity, remove] {
+        assert!(cell.is_positive() && row.expand(0.5).contains_rect(cell), "{cell:?} fits in {row:?}");
+    }
+    assert!(mode.right() <= opacity.left() && opacity.right() <= remove.left(), "{mode:?}, {opacity:?} and {remove:?} stay separate");
+}
