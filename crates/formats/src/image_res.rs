@@ -1,6 +1,8 @@
 //! Decoding imported image resources (fills, alphas, stencils).
 
-use craft::image_codecs::{ChannelLayout, CodecError, DecodeOptions, EncodeOptions, Format, Image, Limits, PngCompression, PngDecodeRows, SampleType};
+use craft::image_codecs::{
+    ChannelLayout, CodecError, DecodeOptions, DecodeWarning, EncodeOptions, Format, Image, Limits, PngCompression, PngDecodeRows, SampleType,
+};
 
 use crate::{FormatError, MAX_IMAGE_SIZE, Result};
 
@@ -31,7 +33,76 @@ pub fn decode_image_within(bytes: &[u8], max_texels: u64) -> Result<DecodedImage
         return decode_png(bytes, Limits::new(MAX_IMAGE_SIZE, MAX_IMAGE_SIZE, max_texels, u64::MAX));
     }
 
+    if let Some(tiff) = SharedTiff::of(bytes) {
+        return tiff.decode(bytes, Limits::new(MAX_IMAGE_SIZE, MAX_IMAGE_SIZE, max_texels, u64::MAX));
+    }
+
     decode_image_with_limits(bytes, max_texels, image::Limits::no_limits())
+}
+
+/// A TIFF page the `image` crate refuses but `craft-image-codecs` reads: palette colour, or grey
+/// with one extra (alpha) sample. Every other TIFF stays on the `image` decoder.
+struct SharedTiff {
+    page: usize,
+    width: u32,
+    height: u32,
+    /// Bytes per pixel of the decoded image, at most (palette entries are up to 16-bit RGB)
+    native_bytes: u64,
+}
+
+impl SharedTiff {
+    fn of(bytes: &[u8]) -> Option<Self> {
+        if craft::image_codecs::detect(bytes) != Some(Format::Tiff) {
+            return None;
+        }
+
+        // The first directory, as the `image` decoder opens for every other TIFF
+        let page = 0;
+        let info = craft::image_codecs::tiff_info(bytes).ok()?;
+        let found = info.pages.get(page)?;
+        // Only unsigned integer samples (the ones `append_pixels` converts) and a readable size;
+        // anything else stays on the `image` decoder, which reports it
+        if found.sample_format != 1 || !(1..=16).contains(&found.bits_per_sample) || found.width == 0 || found.height == 0 {
+            return None;
+        }
+
+        let sample_bytes = u64::from(found.bits_per_sample.div_ceil(8));
+        let native_bytes = match (found.photometric, found.samples_per_pixel) {
+            (Some(3), _) => 3 * 2,
+            (Some(0 | 1), 2) => 2 * sample_bytes,
+            _ => return None,
+        };
+
+        Some(Self { page, width: found.width, height: found.height, native_bytes })
+    }
+
+    /// Decode the page as stored (unrotated, as the `image` decoder gives other TIFFs)
+    fn decode(&self, bytes: &[u8], limits: Limits) -> Result<DecodedImage> {
+        let (width, height) = (self.width, self.height);
+        if width == 0 || height == 0 || width > MAX_IMAGE_SIZE || height > MAX_IMAGE_SIZE {
+            return Err(FormatError::TooLarge(format!("image is {width}x{height} (limit {MAX_IMAGE_SIZE})")));
+        }
+
+        if u64::from(width) * u64::from(height) > limits.max_pixels {
+            return Err(FormatError::TooLarge(format!("image is {width}x{height}, more than {} texels", limits.max_pixels)));
+        }
+
+        let texels = check_addressable(width, height)?;
+        crate::guard("image", || {
+            let options = DecodeOptions { limits, keep_orientation: true };
+            let image = craft::image_codecs::decode_tiff_page(bytes, self.page, &options).map_err(codec_error)?;
+            // The codec fills in pixel data a damaged file is missing; refuse it as the other paths do
+            if image.warnings.iter().any(|warning| matches!(warning, DecodeWarning::Truncated { .. })) {
+                return Err(crate::malformed("image", "the TIFF's pixel data is cut short"));
+            }
+
+            let mut rgba = Vec::new();
+            rgba.try_reserve_exact(texels).map_err(|error| FormatError::TooLarge(error.to_string()))?;
+            append_pixels(&mut rgba, image.data(), image.layout(), image.sample_type()).map_err(codec_error)?;
+
+            Ok(DecodedImage { width: image.width(), height: image.height(), rgba, srgb: true })
+        })
+    }
 }
 
 /// The width and height an image file's header gives, read without decoding any pixel
@@ -40,6 +111,10 @@ pub fn image_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
         && let Ok((width, height, _)) = craft::image_codecs::png_probe::header(bytes)
     {
         return Ok((width, height));
+    }
+
+    if let Some(tiff) = SharedTiff::of(bytes) {
+        return Ok((tiff.width, tiff.height));
     }
 
     // TGA has no magic signature; its decoder validates the header when no format was recognized
@@ -60,6 +135,8 @@ pub fn image_pixel_bytes(bytes: &[u8], following_bytes_per_texel: u64) -> Result
     let (width, height, native_bytes) = if craft::image_codecs::detect(bytes) == Some(Format::Png) {
         let model = craft::image_codecs::png_probe::pixel_model(bytes).map_err(|error| crate::malformed("image", error))?;
         (model.width, model.height, u64::from(model.bytes_per_pixel()))
+    } else if let Some(tiff) = SharedTiff::of(bytes) {
+        (tiff.width, tiff.height, tiff.native_bytes)
     } else {
         let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|error| crate::malformed("image", error))?;
         reader.set_format(reader.format().unwrap_or(image::ImageFormat::Tga));
@@ -103,7 +180,7 @@ fn decode_png(bytes: &[u8], limits: Limits) -> Result<DecodedImage> {
     }
 
     crate::guard("image", || {
-        let mut decoder = PngDecodeRows::new_streaming(bytes, &limits).map_err(png_error)?;
+        let mut decoder = PngDecodeRows::new_streaming(bytes, &limits).map_err(codec_error)?;
         let header = decoder.header();
         let texels = check_addressable(header.width, header.height)?;
         let pixel_bytes = header.layout.channels() * header.sample.bytes();
@@ -126,38 +203,38 @@ fn decode_png(bytes: &[u8], limits: Limits) -> Result<DecodedImage> {
                     rgba.try_reserve_exact(capacity - rgba.len()).map_err(|error| CodecError::LimitExceeded(error.to_string()))?;
                 }
 
-                append_png_pixels(&mut rgba, data, header.layout, header.sample)
+                append_pixels(&mut rgba, data, header.layout, header.sample)
             };
-            decoder.step_stream(1, &mut || true, &mut row).map_err(png_error)?.ok_or_else(|| crate::malformed("image", "unfinished PNG"))?;
+            decoder.step_stream(1, &mut || true, &mut row).map_err(codec_error)?.ok_or_else(|| crate::malformed("image", "unfinished PNG"))?;
         } else {
             // Adam7, animation and orientation metadata can require the complete frame
             drop(decoder);
             let options = DecodeOptions { limits, keep_orientation: true };
-            let image = craft::image_codecs::decode_as_with(Format::Png, bytes, &options).map_err(png_error)?;
+            let image = craft::image_codecs::decode_as_with(Format::Png, bytes, &options).map_err(codec_error)?;
             rgba.try_reserve_exact(texels).map_err(|error| FormatError::TooLarge(error.to_string()))?;
-            append_png_pixels(&mut rgba, image.data(), image.layout(), image.sample_type()).map_err(png_error)?;
+            append_pixels(&mut rgba, image.data(), image.layout(), image.sample_type()).map_err(codec_error)?;
         }
 
         Ok(DecodedImage { width: header.width, height: header.height, rgba, srgb: true })
     })
 }
 
-fn png_error(error: CodecError) -> FormatError {
+fn codec_error(error: CodecError) -> FormatError {
     match error {
         CodecError::LimitExceeded(message) => FormatError::TooLarge(message),
         error => crate::malformed("image", error),
     }
 }
 
-fn append_png_pixels(rgba: &mut Vec<[f32; 4]>, bytes: &[u8], layout: ChannelLayout, sample: SampleType) -> std::result::Result<(), CodecError> {
+fn append_pixels(rgba: &mut Vec<[f32; 4]>, bytes: &[u8], layout: ChannelLayout, sample: SampleType) -> std::result::Result<(), CodecError> {
     match sample {
-        SampleType::U8 => append_png_samples(rgba, bytes, layout, f32::from(u8::MAX), f32::from),
-        SampleType::U16 => append_png_samples(rgba, bytes.as_chunks::<2>().0, layout, f32::from(u16::MAX), |s| f32::from(u16::from_ne_bytes(s))),
-        _ => Err(CodecError::InvalidImage("unexpected PNG sample type".into())),
+        SampleType::U8 => append_samples(rgba, bytes, layout, f32::from(u8::MAX), f32::from),
+        SampleType::U16 => append_samples(rgba, bytes.as_chunks::<2>().0, layout, f32::from(u16::MAX), |s| f32::from(u16::from_ne_bytes(s))),
+        _ => Err(CodecError::InvalidImage("unexpected sample type".into())),
     }
 }
 
-fn append_png_samples<T: Copy>(
+fn append_samples<T: Copy>(
     rgba: &mut Vec<[f32; 4]>,
     samples: &[T],
     layout: ChannelLayout,
@@ -177,7 +254,7 @@ fn append_png_samples<T: Copy>(
         })),
         ChannelLayout::Rgb => rgba.extend(samples.as_chunks::<3>().0.iter().map(|&[r, g, b]| [value(r) / max, value(g) / max, value(b) / max, 1.0])),
         ChannelLayout::Rgba => rgba.extend(samples.as_chunks::<4>().0.iter().map(|pixel| pixel.map(|v| value(v) / max))),
-        _ => return Err(CodecError::InvalidImage("unexpected PNG channel layout".into())),
+        _ => return Err(CodecError::InvalidImage("unexpected channel layout".into())),
     }
 
     Ok(())
@@ -190,6 +267,14 @@ pub fn decode_cooked_image(bytes: &[u8], size: [u32; 2], max_decoder_bytes: u64)
     if craft::image_codecs::detect(bytes) == Some(Format::Png) {
         let limits = Limits::new(width.min(MAX_IMAGE_SIZE), height.min(MAX_IMAGE_SIZE), texels, max_decoder_bytes);
         return decode_png(bytes, limits);
+    }
+
+    if let Some(tiff) = SharedTiff::of(bytes) {
+        if tiff.width > width || tiff.height > height {
+            return Err(FormatError::TooLarge(format!("image is {}x{}, larger than {width}x{height}", tiff.width, tiff.height)));
+        }
+
+        return tiff.decode(bytes, Limits::new(width.min(MAX_IMAGE_SIZE), height.min(MAX_IMAGE_SIZE), texels, max_decoder_bytes));
     }
 
     let mut limits = image::Limits::default();
@@ -359,6 +444,92 @@ fn gray16_image(width: u32, height: u32, values: impl Iterator<Item = f32>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An uncompressed little-endian TIFF of one row in one strip, every tag of type SHORT; a tag in
+    /// `more` replaces the one given here
+    fn one_row_tiff(photometric: u16, samples: u16, pixels: &[u8], more: &[(u16, &[u16])]) -> Vec<u8> {
+        let width = u16::try_from(pixels.len()).unwrap() / samples;
+        let mut tags = vec![
+            (256, vec![width]),
+            (257, vec![1]),
+            (258, vec![8; usize::from(samples)]),
+            (259, vec![1]),
+            (262, vec![photometric]),
+            (273, vec![8]),
+            (277, vec![samples]),
+            (278, vec![1]),
+            (279, vec![u16::try_from(pixels.len()).unwrap()]),
+        ];
+        tags.retain(|(tag, _)| more.iter().all(|(replaced, _)| replaced != tag));
+        tags.extend(more.iter().map(|&(tag, values)| (tag, values.to_vec())));
+        tags.sort_by_key(|&(tag, _)| tag);
+
+        let ifd = (8 + pixels.len()).next_multiple_of(2);
+        let spill = ifd + 2 + tags.len() * 12 + 4;
+        let mut tiff = b"II\x2a\x00".to_vec();
+        tiff.extend(u32::try_from(ifd).unwrap().to_le_bytes());
+        tiff.extend(pixels);
+        tiff.resize(ifd, 0);
+        tiff.extend(u16::try_from(tags.len()).unwrap().to_le_bytes());
+        let mut tail = Vec::new();
+        for (tag, values) in &tags {
+            tiff.extend(tag.to_le_bytes());
+            tiff.extend(3u16.to_le_bytes());
+            tiff.extend(u32::try_from(values.len()).unwrap().to_le_bytes());
+            let mut bytes: Vec<u8> = values.iter().flat_map(|value| value.to_le_bytes()).collect();
+            if bytes.len() <= 4 {
+                bytes.resize(4, 0);
+                tiff.extend(bytes);
+            } else {
+                tiff.extend(u32::try_from(spill + tail.len()).unwrap().to_le_bytes());
+                tail.extend(bytes);
+            }
+        }
+        tiff.extend(0u32.to_le_bytes());
+        tiff.extend(tail);
+        tiff
+    }
+
+    #[test]
+    fn palette_and_gray_alpha_tiffs_decode_with_their_colours() {
+        // Index 1 of the colour map is a pink, index 0 black
+        let mut color_map = vec![0u16; 3 * 256];
+        for (channel, value) in [0xcc, 0x33, 0x66].into_iter().enumerate() {
+            color_map[channel * 256 + 1] = value * 257;
+        }
+        let palette = one_row_tiff(3, 1, &[1, 0], &[(320, &color_map)]);
+        // Grey with one unassociated alpha sample per pixel
+        let gray_alpha = one_row_tiff(1, 2, &[120, 200, 30, 255], &[(338, &[2])]);
+        let unit = |value: u8| f32::from(value) / 255.0;
+        let cases = [
+            (palette, [[unit(0xcc), unit(0x33), unit(0x66), 1.0], [0.0, 0.0, 0.0, 1.0]]),
+            (gray_alpha, [[unit(120), unit(120), unit(120), unit(200)], [unit(30), unit(30), unit(30), 1.0]]),
+        ];
+
+        for (tiff, expected) in cases {
+            let decoded = decode_image(&tiff).unwrap();
+
+            assert_eq!((decoded.width, decoded.height), (2, 1));
+            assert!(decoded.srgb);
+            assert_eq!(decoded.rgba.len(), expected.len());
+            for (texel, want) in decoded.rgba.iter().zip(expected) {
+                assert!(texel.iter().zip(want).all(|(got, want)| (got - want).abs() < 1e-3), "{texel:?} is not {want:?}");
+            }
+            assert_eq!(image_dimensions(&tiff).unwrap(), (2, 1));
+            let (retained, peak) = image_pixel_bytes(&tiff, 0).unwrap();
+            assert!(retained >= 2 * RGBA_FLOAT_BYTES && peak > retained);
+            assert!(matches!(decode_image_within(&tiff, 1), Err(FormatError::TooLarge(_))));
+            assert!(decode_image(&tiff[..tiff.len() - 8]).is_err());
+        }
+
+        // A second row whose strip lies past the end of the file: the codec would fill it in
+        let missing_row = one_row_tiff(3, 1, &[1, 0], &[(257, &[2]), (273, &[8, 60_000]), (279, &[2, 2]), (320, &color_map)]);
+        assert!(matches!(decode_image(&missing_row), Err(FormatError::Malformed { .. })));
+
+        // Float samples stay on the image decoder, which refuses them before decoding any pixel
+        let float_gray_alpha = one_row_tiff(1, 2, &[0; 4], &[(338, &[2]), (339, &[3, 3])]);
+        assert!(SharedTiff::of(&float_gray_alpha).is_none());
+    }
 
     #[test]
     fn decodes_png_and_rejects_garbage() {
