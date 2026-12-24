@@ -1,7 +1,5 @@
 //! A layer's context menu saves its evaluated mask as an image file or copies it to the clipboard.
 
-use std::path::PathBuf;
-
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
@@ -34,13 +32,6 @@ fn open_menu(h: &mut Harness<'_, TextureCraftApp>) {
     h.run_steps(3);
 }
 
-/// A path in a new temporary folder.
-fn temp_file(test: &str, name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("texturecraft-mask-export-ui-{test}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join(name)
-}
-
 fn copied_images(h: &Harness<'_, TextureCraftApp>) -> Vec<egui::ColorImage> {
     h.output()
         .platform_output
@@ -61,10 +52,19 @@ fn answer_save(h: &mut Harness<'_, TextureCraftApp>, path: &std::path::Path) {
     h.run_steps(4);
 }
 
+/// Answers the pending folder dialog through the same host-facing control route.
+fn answer_folder(h: &mut Harness<'_, TextureCraftApp>, path: &std::path::Path) {
+    let ctx = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({"folder": path.display().to_string()}));
+    assert!(reply.get("error").is_none(), "ui.pick: {reply}");
+    h.run_steps(4);
+}
+
 #[test]
 fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
     let mut h = harness(true);
-    let file = temp_file("file", "picked.png");
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("picked.png");
     open_menu(&mut h);
     h.get_by_label("Export mask to file...").click();
     h.run_steps(4);
@@ -73,10 +73,8 @@ fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
     let gray = image::open(&file).expect("the mask file was written").into_luma16();
     assert_eq!(gray.dimensions(), (RESOLUTION, RESOLUTION), "the texture set's size");
     assert!(gray.pixels().any(|p| p.0[0] == 32768), "the mask's 0.5 as a 16-bit level");
-
     let notices: Vec<(String, bool)> = crate::notices(&h);
     assert!(notices.iter().any(|(text, error)| !*error && text.contains("picked.png")), "{notices:?}");
-    let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
 #[test]
@@ -103,4 +101,37 @@ fn a_layer_without_a_mask_cannot_export_or_copy_one() {
     assert!(h.get_by_label("Export mask to file...").accesskit_node().is_disabled(), "there is no mask to export");
     assert!(h.get_by_label("Copy mask to clipboard").accesskit_node().is_disabled(), "there is no mask to copy");
     assert!(copied_images(&h).is_empty(), "nothing to copy");
+}
+
+#[test]
+fn selected_masks_menu_exports_without_changing_the_selection() {
+    let mut h = harness(true);
+    let session = &mut h.state_mut().session;
+    let first = session.selected_layer().unwrap();
+    let second = execute(session, "layer.duplicate", &json!({"layer": first.0})).unwrap()["layer"].as_u64().unwrap();
+    let missing = execute(session, "layer.add.fill", &json!({"name": "Missing layer mask"})).unwrap()["layer"].as_u64().unwrap();
+    let disabled = execute(session, "layer.duplicate", &json!({"layer": first.0})).unwrap()["layer"].as_u64().unwrap();
+    execute(session, "layer.rename", &json!({"layer": disabled, "name": "Disabled layer mask"})).unwrap();
+    execute(session, "mask.toggle", &json!({"layer": disabled, "enabled": false})).unwrap();
+    execute(session, "layer.select", &json!({"layers": [first.0, second, missing, disabled], "layer": first.0})).unwrap();
+    let selected = session.selected_layers();
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().to_path_buf();
+    super::layer_row(&h, LAYER).focus();
+    h.run_steps(3);
+    assert!(super::layer_row(&h, LAYER).is_focused());
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+    h.run_steps(3);
+    h.get_by_label("Export selected masks to folder...").click();
+    h.run_steps(4);
+    answer_folder(&mut h, &dir);
+    assert_eq!(h.state().session.selected_layers(), selected);
+    let entries = h.state().session.log.entries();
+    assert!(entries.iter().any(|entry| entry.message == "Skipped Missing layer mask (Missing mask)"));
+    assert!(entries.iter().any(|entry| entry.message == "Skipped Disabled layer mask (Disabled mask)"));
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().filter(|entry| entry.as_ref().is_ok_and(|entry| entry.path().extension().is_some_and(|ext| ext == "png"))).count(),
+        2
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }
