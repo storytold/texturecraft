@@ -21,7 +21,7 @@ pub(crate) type Draw = (u32, u32, usize);
 /// Most triangles of a dense mesh: the level is the highest that stays within it.
 pub(crate) const DENSE_TRIANGLES: usize = 1 << 19;
 /// Finest split: 64 × 64 segments per edge (for very coarse meshes such as a cube).
-const MAX_LEVEL: u32 = 6;
+const MAX_LEVEL: u32 = texturecraft_core::MAX_SUBDIVISION;
 
 /// The vertices of `mesh` as the viewport draws them (missing attributes get defaults).
 pub(crate) fn vertices(mesh: &texturecraft_geom::Mesh) -> Vec<Vertex> {
@@ -40,6 +40,27 @@ pub(crate) fn vertices(mesh: &texturecraft_geom::Mesh) -> Vec<Vertex> {
 /// Subdivision level for a mesh of `triangles` (0: dense enough as it is).
 pub(crate) fn level_for(triangles: usize) -> u32 {
     (0..=MAX_LEVEL).rev().find(|l| triangles.saturating_mul(1 << (2 * l)) <= DENSE_TRIANGLES).unwrap_or(0)
+}
+
+/// Most triangles a requested split may reach, so a high count cannot use up the graphics card's memory.
+pub const MAX_REQUESTED_TRIANGLES: usize = 1 << 21;
+/// The finest split a request can ask for.
+pub const MAX_REQUESTED_LEVEL: u32 = MAX_LEVEL;
+
+/// The level to draw a mesh of `triangles` at: `requested` (Uniform) cut back to what
+/// [`MAX_REQUESTED_TRIANGLES`] allows, or [`level_for`] when nothing is requested (Automatic).
+/// The flag says the request was cut back.
+pub fn level_for_request(triangles: usize, requested: Option<u32>) -> (u32, bool) {
+    let Some(want) = requested else { return (level_for(triangles), false) };
+    let want = want.min(MAX_LEVEL);
+    let allowed = (0..=want).rev().find(|l| triangles.saturating_mul(1 << (2 * l)) <= MAX_REQUESTED_TRIANGLES).unwrap_or(0);
+    (allowed, allowed < want)
+}
+
+/// Whether any request can split a mesh of `triangles` (when even the finest request is cut back to level 0, the
+/// viewport has no use for the mesh's vertex list).
+pub fn can_subdivide(triangles: usize) -> bool {
+    level_for_request(triangles, Some(MAX_REQUESTED_LEVEL)).0 > 0
 }
 
 /// `w` of `a`, `b`, `c` per component.
@@ -184,5 +205,28 @@ mod tests {
         assert_eq!(level_for(DENSE_TRIANGLES / 4), 1);
         assert_eq!(world_per_uv(&verts, &indices), Some(2.0));
         assert_eq!(world_per_uv(&verts, &[]), None);
+    }
+
+    #[test]
+    fn only_meshes_a_request_can_split_keep_their_vertex_list() {
+        assert!(can_subdivide(12));
+        assert!(can_subdivide(DENSE_TRIANGLES), "one split of 524,288 triangles is 2,097,152, within the limit");
+        assert!(!can_subdivide(DENSE_TRIANGLES + 1), "the first size no request can split");
+        assert!(!can_subdivide(1_000_000));
+        assert!(!can_subdivide(MAX_REQUESTED_TRIANGLES));
+    }
+
+    #[test]
+    fn a_request_sets_the_level_until_the_triangle_limit_cuts_it_back() {
+        assert_eq!(level_for_request(12, None), (level_for(12), false), "Automatic is today's split");
+        assert_eq!(level_for_request(DENSE_TRIANGLES * 2, None), (0, false));
+        assert_eq!(level_for_request(12, Some(3)), (3, false));
+        assert_eq!(level_for_request(12, Some(0)), (0, false));
+        assert_eq!(level_for_request(12, Some(99)), (6, false), "the finest split is the cap, not a cut back");
+        // 1,000,000 triangles: one split would give 4 million, over the limit
+        assert_eq!(level_for_request(1_000_000, Some(1)), (0, true));
+        // 100,000 triangles: one split gives 400,000, two give 1.6 million, three are over
+        assert_eq!(level_for_request(100_000, Some(5)), (2, true));
+        assert_eq!(level_for_request(100_000, Some(2)), (2, false));
     }
 }
