@@ -83,26 +83,30 @@ pub(crate) fn bar<'c>(app: &'c TextureCraftApp, out: &'c mut Option<BarOutput>) 
 
     let body = move |ui: &mut Ui, _: &mut craft::ui::contract::BodyCx<'_>| {
         let mut output = None;
-        if let Some(fraction) = progress {
-            Progress::new(fraction).show(ui);
-            if let Some(percent) = &percent {
-                Text::new(percent.clone()).show(ui);
+        ui.horizontal_wrapped(|ui| {
+            if let Some(fraction) = progress {
+                Progress::new(fraction).label(tr("Bake progress")).show(ui);
+                if let Some(percent) = &percent {
+                    Text::new(percent.clone()).show(ui);
+                }
+                if Button::new(tr("Cancel")).show(ui).clicked() {
+                    output = Some(BarOutput::Cancel);
+                }
+                if let Some(show) = preview.as_ref().and_then(|preview| preview_select(ui, preview)) {
+                    output = Some(BarOutput::Preview(show));
+                }
+            } else if Button::new(bake_label.clone()).variant(Variant::PRIMARY).enabled(maps > 0).show(ui).clicked() {
+                output = Some(BarOutput::Bake);
             }
-            if Button::new(tr("Cancel")).show(ui).clicked() {
-                output = Some(BarOutput::Cancel);
+            if Button::new(tr("Return to Painting Mode")).show(ui).clicked() {
+                output = Some(BarOutput::Paint);
             }
-            if let Some(show) = preview.as_ref().and_then(|preview| preview_select(ui, preview)) {
-                output = Some(BarOutput::Preview(show));
-            }
-        } else if Button::new(bake_label.clone()).variant(Variant::PRIMARY).enabled(maps > 0).show(ui).clicked() {
-            output = Some(BarOutput::Bake);
-        }
-        if Button::new(tr("Return to Painting Mode")).show(ui).clicked() {
-            output = Some(BarOutput::Paint);
-        }
+        });
         output
     };
-    Some(Placed::container_with_output("bake_bar", Bar::new(tr("Bake"), BarKind::Tool), body, out))
+    // A Tool bar scrolls its one-row body by default. Keep wrapping control rows responsive to the view's actual width
+    // so Cancel and the preview choices remain inside the pane instead of scrolling beyond its clipped edge.
+    Some(Placed::container_with_output("bake_bar", Bar::new(tr("Bake"), BarKind::Tool).wrap(), body, out))
 }
 
 /// The status line over the bar, while the bake has something to say
