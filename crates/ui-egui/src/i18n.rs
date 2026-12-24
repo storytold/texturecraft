@@ -37,7 +37,7 @@ pub struct Language {
     pub english: &'static str,
 }
 
-const COUNT: usize = 11;
+const COUNT: usize = 12;
 
 pub static LANGUAGES: [Language; COUNT] = [
     Language { code: "en", name: "English", english: "English" },
@@ -50,6 +50,7 @@ pub static LANGUAGES: [Language; COUNT] = [
     Language { code: "ja", name: "日本語", english: "Japanese" },
     Language { code: "zh-Hans", name: "简体中文", english: "Chinese (Simplified)" },
     Language { code: "ko", name: "한국어", english: "Korean" },
+    Language { code: "sk", name: "Slovenčina", english: "Slovak" },
     Language { code: "ar", name: "العربية", english: "Arabic" },
 ];
 
@@ -426,6 +427,8 @@ mod tests",
             ("ko_KR", "ko"),
             ("ar-EG", "ar"),
             ("ru-SK", "ru"),
+            ("sk-SK", "sk"),
+            ("sk_SK.UTF-8", "sk"),
             ("ru_RU.UTF-8", "ru"),
             ("nl-NL", "en"),
             ("", "en"),
@@ -445,6 +448,8 @@ mod tests",
             assert_eq!(current().code, if available(language.code) { language.code } else { "en" });
         }
         const MISSING: &str = "missing test label";
+        set_language("sk");
+        let slovak = tr("Layers");
         set_language("es");
         let spanish = tr("Layers");
         let missing = tr(MISSING);
@@ -455,6 +460,7 @@ mod tests",
         set_language("en");
 
         assert_eq!(spanish, if available("es") { "Capas" } else { "Layers" });
+        assert_eq!(slovak, if available("sk") { "Vrstvy" } else { "Layers" });
         assert_eq!(missing, MISSING);
         assert_eq!(english, "Layers");
         assert_eq!(spanish_again, spanish);
