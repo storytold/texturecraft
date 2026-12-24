@@ -1,6 +1,6 @@
 //! File > Import resources...: a modeless dialog to collect files, set what each is for, and import them
 //! together. Images become project resources; materials load as smart materials and MaterialX
-//! documents as fill layers.
+//! documents as fill layers. Brush presets go to My brushes.
 //!
 //! The dialog's keys follow the framework: Escape closes it and Enter imports while the focus is inside
 //! it and no field takes the key.
@@ -26,6 +26,7 @@ use craft::ui::sections::{DialogRole, FooterButton};
 use craft::ui::table::Table;
 use craft::ui::text::TextField;
 use serde_json::json;
+use texturecraft_engine::brush_preset_cmds::BRUSH_EXT;
 
 use crate::TextureCraftApp;
 use crate::file_dialogs::Bound;
@@ -41,7 +42,7 @@ const USAGE: ColumnKey = ColumnKey::new("usage");
 /// Rows the list shows before it scrolls.
 const LIST_ROWS: u16 = 8;
 
-/// Where the imported resources go; only the open project is available.
+/// Where imported images go. Brush presets have their own fixed destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Destination {
     OpenProject,
@@ -73,18 +74,18 @@ fn dialog_for_project(app: &mut TextureCraftApp) -> &mut ImportResources {
     dialog.get_or_insert_with(|| ImportResources { project, opening_id: NEXT_OPENING_ID.fetch_add(1, Ordering::Relaxed), ..ImportResources::default() })
 }
 
-/// Queue loose desktop images, announcing at most one rejection across the drop's image groups
-pub(crate) fn queue_dropped_images(app: &mut TextureCraftApp, paths: Vec<PathBuf>, rejection_announced: &mut bool) {
-    if paths.is_empty() {
-        return;
-    }
-
+/// Queue desktop images and brushes, announcing at most one rejection across the drop's image groups
+pub(crate) fn queue_dropped_resources(app: &mut TextureCraftApp, mut paths: Vec<PathBuf>, rejection_announced: &mut bool) {
     if !app.session.project_open {
-        if !*rejection_announced {
+        let before = paths.len();
+        paths.retain(|path| is_brush(path));
+        if paths.len() < before && !*rejection_announced {
             app.toast(tr("No project is open"), true);
             *rejection_announced = true;
         }
+    }
 
+    if paths.is_empty() {
         return;
     }
 
@@ -134,6 +135,7 @@ fn add_paths(window: &mut ImportResources, paths: Vec<PathBuf>, usage: ResourceU
 }
 
 fn push_row(window: &mut ImportResources, path: PathBuf, usage: ResourceUsage) {
+    let usage = if is_brush(&path) { ResourceUsage::Undefined } else { usage };
     window.rows.push(ImportRow { id: window.next_row, path, prefix: String::new(), usage });
     window.next_row += 1;
 }
@@ -146,9 +148,12 @@ fn is_smart_material_extension(extension: &str) -> bool {
     MATERIAL_EXTS.iter().any(|material_extension| extension.eq_ignore_ascii_case(material_extension))
 }
 
-/// Whether the file is a material (a smart material or a MaterialX document, so it has no usage or prefix)
-fn is_material(row: &ImportRow) -> bool {
-    extension_of(row).is_some_and(|extension| extension.eq_ignore_ascii_case(MATERIALX_EXT) || is_smart_material_extension(extension))
+pub(crate) fn is_brush(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(BRUSH_EXT))
+}
+
+fn uses_image_options(row: &ImportRow) -> bool {
+    !is_brush(&row.path) && !extension_of(row).is_some_and(|extension| extension.eq_ignore_ascii_case(MATERIALX_EXT) || is_smart_material_extension(extension))
 }
 
 fn file_name(row: &ImportRow) -> String {
@@ -168,11 +173,11 @@ fn usage_entries() -> Vec<Entry<ResourceUsage>> {
 }
 
 /// Sets the usage a row's dropdown chose. On a row of a multi-selection it applies to every selected image,
-/// hidden rows included; materials keep none.
+/// hidden rows included; materials and brush presets keep none.
 fn apply_usage(window: &mut ImportResources, id: u64, usage: ResourceUsage) {
     let selected: HashSet<u64> = window.selection.items.iter().copied().collect();
     if selected.contains(&id) && selected.len() > 1 {
-        for row in window.rows.iter_mut().filter(|row| selected.contains(&row.id) && !is_material(row)) {
+        for row in window.rows.iter_mut().filter(|row| selected.contains(&row.id) && uses_image_options(row)) {
             row.usage = usage;
         }
     } else if let Some(row) = window.rows.iter_mut().find(|row| row.id == id) {
@@ -200,7 +205,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     }
 
     let project_open = app.session.project_open;
-    let can_import = project_open && !window.rows.is_empty();
+    let has_brushes = window.rows.iter().any(|row| is_brush(&row.path));
+    let brushes_only = has_brushes && window.rows.iter().all(|row| is_brush(&row.path));
+    let can_import = brushes_only || (project_open && !window.rows.is_empty());
     let has_selection = !window.selection.items.is_empty();
     let shown_filter = window.filter;
     let visible: Vec<u64> = window.rows.iter().filter(|row| shown_filter.is_none_or(|usage| row.usage == usage)).map(|row| row.id).collect();
@@ -259,20 +266,21 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                     .selection(Bind::bound(&mut *selection))
                     .show_items(ui, &source, &mut |key, icx| {
                         let Some(row) = by_id.get(key) else { return ListRow::new(String::new()).cells(icx.cells()) };
-                        let (id, material) = (row.id, is_material(row));
+                        let (id, image_options) = (row.id, uses_image_options(row));
 
                         let prefix = TextField::new(tr("Prefix"), Bind::given(row.prefix.clone()))
                             .placeholder(tr("Optional prefix/path..."))
-                            .enabled(!material)
+                            .enabled(image_options)
                             .tooltip(
                                 TooltipSpec::new(tr("Put in front of the resource's name. Characters other than letters, digits and _ . - become _"))
-                                    .disabled_text(tr("Materials keep their own name")),
+                                    .disabled_text(tr("Materials and brush presets keep their own name")),
                             );
-                        let usage = Select::new(tr("Usage"), Bind::given(row.usage), usages).enabled(!material);
-                        let usage = if material {
-                            usage.tooltip(TooltipSpec::new(tr("Materials need no usage")).disabled_text(tr("Materials need no usage")))
-                        } else {
+                        let usage = Select::new(tr("Usage"), Bind::given(row.usage), usages).enabled(image_options);
+                        let usage = if image_options {
                             usage
+                        } else {
+                            let message = tr("Materials and brush presets need no usage");
+                            usage.tooltip(TooltipSpec::new(message).disabled_text(message))
                         };
 
                         ListRow::new(file_name(row))
@@ -290,12 +298,15 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                             })
                     });
 
-                if !project_open {
-                    Notice::new(Tone::Info, tr("Open a project to import resources. Importing into the asset library is not available yet."))
-                        .layout(NoticeLayout::Inline)
-                        .show(ui);
+                if has_brushes {
+                    Text::new(tr("Brush presets go to My brushes.")).show(ui);
                 }
-                let _ = Select::new(tr("Destination"), Bind::given(Destination::OpenProject), &destinations).show(ui);
+                if !brushes_only {
+                    if !project_open {
+                        Notice::new(Tone::Info, tr("Open a project to import images or materials.")).layout(NoticeLayout::Inline).show(ui);
+                    }
+                    let _ = Select::new(tr("Destination"), Bind::given(Destination::OpenProject), &destinations).show(ui);
+                }
             });
         shown.output.picked
     };
@@ -325,6 +336,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         let mut extensions: Vec<&str> = IMAGE_EXTS.to_vec();
         extensions.extend_from_slice(MATERIAL_EXTS);
         extensions.push(MATERIALX_EXT);
+        extensions.push(BRUSH_EXT);
         let opening_id = window.opening_id;
         app.ask_file(PickRequest::open_many("resources").filter(tr("Resources"), &extensions), Bound::Project, move |app, paths| {
             let Some(stored) = app.ui.windows.import_resources.as_mut().filter(|stored| stored.opening_id == opening_id) else { return };
@@ -353,6 +365,13 @@ fn import_row(app: &mut TextureCraftApp, row: &ImportRow) -> bool {
         app.toast(trf("Could not import a path that is not UTF-8: {path}", &[("path", &row.path.display())]), true);
         return false;
     };
+
+    if is_brush(&row.path) {
+        let Some(result) = app.run("brush.preset.import", json!({ "path": path })) else { return false };
+        let name = result["name"].as_str().unwrap_or_default();
+        app.toast(trf("Imported {name}", &[("name", &name)]), false);
+        return true;
+    }
 
     if let Some(extension) = extension_of(row) {
         if extension.eq_ignore_ascii_case(MATERIALX_EXT) {

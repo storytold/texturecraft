@@ -70,6 +70,7 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
         assert!(r["error"].as_str().is_some_and(|e| e.contains("libraries")), "{id}: {r}");
     }
     assert!(agent(app, "ui.menu.invoke", json!({"id": "brush.preset.store"}))["error"].as_str().is_some_and(|e| e.contains("libraries")));
+    assert!(agent(app, "ui.menu.invoke", json!({"id": "brush.preset.import"}))["error"].as_str().is_some_and(|e| e.contains("libraries")));
     assert!(app.session.brush_presets.find("Agent ink").is_none());
 
     // Inside the folder: saved there, and the window keeps the file's real path for Save and the title.

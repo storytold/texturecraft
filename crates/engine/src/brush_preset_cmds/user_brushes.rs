@@ -71,6 +71,11 @@ impl UserBrushes {
         };
 
         let bytes = serde_json::to_vec_pretty(brush).map_err(|error| error.to_string())?;
+        // A compact file can expand past the reader's limit when saved in library form
+        if bytes.len() as u64 > super::MAX_BYTES {
+            return Err(format!("{} is too large for a brush preset", path.display()));
+        }
+
         std::fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
 
         if self.list.iter().any(|other| {
@@ -92,6 +97,16 @@ impl UserBrushes {
                 return Err(format!("cannot check {}: {error}", path.display()));
             }
             _ => {}
+        }
+
+        // A new file must stay new even if another writer wins the race after the check
+        if old_file.is_none() {
+            use std::io::Write as _;
+
+            let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(|error| format!("cannot create a brush preset: {error}"))?;
+            staged.write_all(&bytes).and_then(|()| staged.as_file().sync_all()).map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+            staged.persist_noclobber(&path).map_err(|error| format!("cannot save {}: {error}", path.display()))?;
+            return Ok(Some(path));
         }
 
         let old_file = old_file.filter(|old| *old != path);

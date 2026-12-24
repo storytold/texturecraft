@@ -29,14 +29,31 @@ mod user_brushes;
 pub use user_brush::UserBrush;
 pub use user_brushes::UserBrushes;
 
+/// A named export carries its own name and channels. A loose brush takes its name from the file.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_preset(path: &std::path::Path) -> std::result::Result<UserBrush, String> {
+    use std::io::Read as _;
+
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(format!("{} is too large for a brush preset", path.display()));
+    }
+
+    let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("brush");
+    serde_json::from_slice::<UserBrush>(&bytes)
+        .or_else(|_| serde_json::from_slice::<BrushSettings>(&bytes).map(|brush| UserBrush { name: stem.to_owned(), brush, channels: None, file: None }))
+        .map_err(|error| format!("{} is not a brush preset: {error}", path.display()))
+}
+
 impl Session {
     /// Use `dir` as the user brush folder: read its `*.tcbrush` files (replacing the list) and
     /// mirror later changes there. Returns a warning per file that was skipped. Files holding a
     /// bare brush (what `brush.preset.save` writes) are named after the file.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_brush_presets(&mut self, dir: std::path::PathBuf) -> Vec<String> {
-        use std::io::Read as _;
-
         let mut warnings = Vec::new();
         let mut files = Vec::new();
         match std::fs::read_dir(&dir) {
@@ -63,23 +80,7 @@ impl Session {
         let mut library = UserBrushes { list: Vec::new(), dir: Some(dir) };
         files.sort();
         for path in files {
-            let mut bytes = Vec::new();
-            let read = std::fs::File::open(&path).and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes));
-            if let Err(error) = read {
-                warnings.push(format!("{}: {error}", path.display()));
-                continue;
-            }
-
-            if bytes.len() as u64 > MAX_BYTES {
-                warnings.push(format!("{}: too large for a brush preset", path.display()));
-                continue;
-            }
-
-            let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("brush");
-            let parsed = serde_json::from_slice::<UserBrush>(&bytes).or_else(|_| {
-                serde_json::from_slice::<BrushSettings>(&bytes).map(|brush| UserBrush { name: stem.to_string(), brush, channels: None, file: None })
-            });
-            match parsed {
+            match read_preset(&path) {
                 Ok(mut preset) => {
                     preset.name = preset.name.trim().chars().take(MAX_NAME).collect();
                     preset.brush = preset.brush.sanitized();
@@ -90,7 +91,7 @@ impl Session {
                         library.list.push(preset);
                     }
                 }
-                Err(error) => warnings.push(format!("{}: not a brush preset: {error}", path.display())),
+                Err(error) => warnings.push(error),
             }
         }
 
@@ -141,6 +142,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("brush.preset.save", "Save brush preset", [], None, "{path} — the current brush as a .tcbrush file", always, save),
         cmd!("brush.preset.load", "Load brush preset", [], None, "{path} — a .tcbrush file's stroke on the brush, keeping the size", always, load),
         cmd!(
+            "brush.preset.import",
+            "Import brush preset",
+            [],
+            None,
+            "{path} — add a .tcbrush to My brushes without replacing any preset → {name}",
+            always,
+            import
+        ),
+        cmd!(
             "brush.preset.export",
             "Export brush preset",
             [],
@@ -183,7 +193,11 @@ fn apply(session: &mut Session, params: &Value) -> Result<Value> {
 }
 
 fn name_param(params: &Value, key: &str, command: &str) -> Result<String> {
-    let name = strp(params, key).map(str::trim).filter(|name| !name.is_empty()).ok_or_else(|| bad(command, format!("`{key}` is required")))?;
+    checked_name(strp(params, key), key, command)
+}
+
+fn checked_name(name: Option<&str>, key: &str, command: &str) -> Result<String> {
+    let name = name.map(str::trim).filter(|name| !name.is_empty()).ok_or_else(|| bad(command, format!("`{key}` is required")))?;
     if name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
         return Err(bad(command, format!("`{key}` must be 1–{MAX_NAME} characters without control characters")));
     }
@@ -289,22 +303,9 @@ fn save(session: &mut Session, params: &Value) -> Result<Value> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn load(session: &mut Session, params: &Value) -> Result<Value> {
-    use std::io::Read as _;
-
     let command = "brush.preset.load";
     let path = strp(params, "path").ok_or_else(|| bad(command, "`path` is required"))?;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|error| bad(command, format!("cannot read {path}: {error}")))?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(bad(command, format!("{path} is too large for a brush preset")));
-    }
-
-    let mut loaded_brush = serde_json::from_slice::<UserBrush>(&bytes)
-        .map(|preset| preset.brush)
-        .or_else(|_| serde_json::from_slice::<BrushSettings>(&bytes))
-        .map_err(|error| bad(command, format!("{path} is not a brush preset: {error}")))?;
+    let mut loaded_brush = read_preset(std::path::Path::new(path)).map_err(|error| bad(command, error))?.brush;
 
     // Clear an image alpha when its project image is unavailable
     if loaded_brush.alpha_image.as_ref().is_some_and(|image_name| !session.images.contains_key(image_name)) {
@@ -312,6 +313,29 @@ fn load(session: &mut Session, params: &Value) -> Result<Value> {
     }
 
     set(session, with_stroke_of(&session.tool.brush, &loaded_brush))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn import(session: &mut Session, params: &Value) -> Result<Value> {
+    const CMD: &str = "brush.preset.import";
+    let path = strp(params, "path").ok_or_else(|| bad(CMD, "`path` is required"))?;
+    let mut preset = read_preset(std::path::Path::new(path)).map_err(|error| bad(CMD, error))?;
+    preset.name = checked_name(Some(&preset.name), "name", CMD)?;
+    let library = &mut session.brush_presets;
+    if library.taken(&preset.name, None) {
+        return Err(bad(CMD, format!("A preset already uses the name or file for \"{}\"", preset.name)));
+    }
+
+    preset.brush = preset.brush.sanitized();
+    preset.file = library.write(&preset, None).map_err(|error| bad(CMD, error))?;
+    let result = json!({ "name": preset.name });
+    library.list.push(preset);
+    Ok(result)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn import(_: &mut Session, _: &Value) -> Result<Value> {
+    Err(bad("brush.preset.import", "file paths are not available in the browser"))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -448,6 +472,89 @@ mod tests {
             "built-ins are not exported"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn imported_brush_survives_reload_with_its_size_and_channels() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.tcbrush");
+        let library = dir.path().join("library");
+        let mut source = session();
+        source.tool.brush.size = 0.08;
+        source.tool.enabled = [Channel::Roughness].into_iter().collect();
+        run(&mut source, "brush.preset.store", json!({"name": "Ink pen"})).unwrap();
+        run(&mut source, "brush.preset.export", json!({"name": "Ink pen", "path": path})).unwrap();
+
+        let mut target = session();
+        target.load_brush_presets(library.clone());
+        let active = target.tool.brush.clone();
+        target.tool.enabled = [Channel::BaseColor].into_iter().collect();
+        let result = run(&mut target, "brush.preset.import", json!({"path": path})).unwrap();
+
+        assert_eq!(result["name"], "Ink pen");
+        assert_eq!(target.tool.brush, active);
+        assert_eq!(target.tool.enabled, [Channel::BaseColor].into_iter().collect());
+        std::fs::remove_file(path).unwrap();
+        assert!(target.load_brush_presets(library).is_empty());
+        run(&mut target, "brush.preset.apply", json!({"preset": "Ink pen"})).unwrap();
+        assert_eq!(target.tool.brush, source.brush_presets.list[0].brush);
+        assert_eq!(target.tool.enabled, source.tool.enabled);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn refused_imports_preserve_the_library_and_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.tcbrush");
+        let library = dir.path().join("library");
+        let mut target = session();
+        target.load_brush_presets(library.clone());
+        run(&mut target, "brush.preset.store", json!({"name": "Ink pen"})).unwrap();
+        let before = target.brush_presets.list.clone();
+        let existing = library.join("Ink_pen.tcbrush");
+        let bytes = std::fs::read(&existing).unwrap();
+        let unlisted = library.join("Other.tcbrush");
+        std::fs::write(&unlisted, b"keep").unwrap();
+
+        for name in ["INK PEN", "Ink/pen", "Airbrush", "Other", "  ", "bad\nname"] {
+            let preset = json!({"name": name, "brush": target.tool.brush, "channels": []});
+            std::fs::write(&path, serde_json::to_vec(&preset).unwrap()).unwrap();
+            assert!(run(&mut target, "brush.preset.import", json!({"path": path, "overwrite": true})).is_err(), "{name}");
+        }
+        // A valid loose brush padded just beyond the read limit must not be accepted as a prefix
+        let mut oversized = serde_json::to_vec(&target.tool.brush).unwrap();
+        oversized.resize(MAX_BYTES as usize + 1, b' ');
+        for invalid in [b"{}".to_vec(), oversized] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(run(&mut target, "brush.preset.import", json!({"path": path})).is_err());
+        }
+
+        assert_eq!(target.brush_presets.list, before);
+        assert_eq!(std::fs::read(existing).unwrap(), bytes);
+        assert_eq!(std::fs::read(unlisted).unwrap(), b"keep");
+        assert_eq!(std::fs::read_dir(library).unwrap().count(), 2);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn imported_names_are_labels_and_cannot_choose_a_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.tcbrush");
+        let library = dir.path().join("library");
+        let mut target = session();
+        target.load_brush_presets(library.clone());
+        let preset = json!({"name": "../Outside", "brush": target.tool.brush, "file": path});
+        let bytes = serde_json::to_vec(&preset).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+
+        run(&mut target, "brush.preset.import", json!({"path": path})).unwrap();
+
+        let saved = target.brush_presets.file_for("../Outside").unwrap();
+        assert!(saved.is_file());
+        assert_eq!(saved.parent(), Some(library.as_path()));
+        assert!(!dir.path().join("Outside.tcbrush").exists());
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

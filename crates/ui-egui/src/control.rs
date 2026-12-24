@@ -298,8 +298,15 @@ const WRITES_OWN_FILE: [&str; 2] = ["file.save", "ui.saveReduced"];
 /// Commands that write, rename or remove files in the person's libraries (brush presets, export
 /// presets, project templates), which are outside the agent folders.
 #[cfg(not(target_arch = "wasm32"))]
-const WRITES_LIBRARY: [&str; 6] =
-    ["brush.preset.store", "brush.preset.rename", "brush.preset.delete", "export.preset.save", "export.preset.remove", "project.template.save"];
+const WRITES_LIBRARY: [&str; 7] = [
+    "brush.preset.store",
+    "brush.preset.import",
+    "brush.preset.rename",
+    "brush.preset.delete",
+    "export.preset.save",
+    "export.preset.remove",
+    "project.template.save",
+];
 
 /// Why an agent may not change the person's libraries.
 #[cfg(not(target_arch = "wasm32"))]
@@ -756,7 +763,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
             let before = app.session.camera;
             match texturecraft_engine::execute(&mut app.session, id, command_params) {
                 Ok(value) => {
-                    if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
+                    if matches!(id, "brush.preset.store" | "brush.preset.import" | "brush.preset.rename" | "brush.preset.delete") {
                         app.thumbs.refresh_saved_files();
                     }
 
