@@ -138,6 +138,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     // A double click on the background puts the view back to fit zoom 1, upright, unless the path tool is editing. The
     // response carries the click only in the pass that received it, so a second pass of the frame does not reset again.
     let response = &shown.output.response;
+    crate::notices::offer_fill_paint(app, response);
     if response.double_clicked() && !(tool_acts(app) && app.session.tool.tool == Tool::Path) {
         view = uv_view::reset_view(&view, atlas, pixels_per_point);
     }
