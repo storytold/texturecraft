@@ -5,12 +5,15 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use craft::behavior::{DisplayOrder, IconId, ItemSource};
+use craft::theme::variant::Variant;
 use craft::ui::buttons::IconButton;
 use craft::ui::contract::{CollectionEvent, FieldLayout, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
+use craft::ui::display::{Elide, Shade, Text};
 use craft::ui::form::Field;
 use craft::ui::list::{List, ListRow, RowEvent, RowInk, TrailingFace, TrailingPart};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::Label;
+use craft::ui::style::TypeRole;
 use egui::Ui;
 
 /// A row's remove part
@@ -94,7 +97,7 @@ impl ItemSource<String> for Rows<'_, '_> {}
 
 /// The list `label` over `rows`, at least `min_rows` rows tall and as tall as its rows, with `add` beside it
 /// (disabled while `add.enabled` is false or the ui is disabled). Each row shows a cube, the file's name
-/// and its folder, both end-elided with the full path as the row's tooltip, and a remove part named `remove_label`
+/// and its folder, cut to preserve the final folder with the full path as the row's tooltip, and a remove part named `remove_label`
 /// with the file's name; a loading row is dimmed and has none. The add and the remove asked for this pass
 pub(crate) fn file_list(
     ui: &mut Ui,
@@ -116,19 +119,23 @@ pub(crate) fn file_list(
     let shown = Field::new(label.clone())
         .layout(FieldLayout::Above)
         .trailing(|ui, _| {
-            let button = IconButton::new(add.icon.clone()).label(add_label.clone()).tooltip(add_label.clone()).enabled(can_add).show(ui);
+            let button =
+                IconButton::new(add.icon.clone()).variant(Variant::SECONDARY).label(add_label.clone()).tooltip(add_label.clone()).enabled(can_add).show(ui);
             added |= can_add && button.clicked();
         })
         .show(ui, |ui, _| {
-            List::<String>::new(label.clone())
-                .select(SelectMode::None)
-                .sizing(Sizing::FillWidth)
-                .min_rows(min_rows)
-                .max_rows(tall)
-                .show_items(ui, &source, &mut |key, _| {
-                    source.index_of(key).and_then(|at| rows.get(at)).map_or_else(ListRow::spacer, |row| file_row(row, &remove_label))
-                })
-                .events
+            ui.group(|ui| {
+                List::<String>::new(label.clone())
+                    .select(SelectMode::None)
+                    .sizing(Sizing::FillWidth)
+                    .min_rows(min_rows)
+                    .max_rows(tall)
+                    .show_items(ui, &source, &mut |key, _| {
+                        source.index_of(key).and_then(|at| rows.get(at)).map_or_else(ListRow::spacer, |row| file_row(row, &remove_label))
+                    })
+                    .events
+            })
+            .inner
         });
 
     let mut answer = FileListResponse { add: added, removed: None };
@@ -147,17 +154,39 @@ pub(crate) fn file_list(
 /// The list row of `row`: its remove part is named `remove_label` and the file's name, so each row's part has its own
 /// name
 fn file_row(row: &FileRow<'_>, remove_label: &Label) -> ListRow<'static> {
-    let full = match row.folder {
-        Some(folder) => format!("{}\n{folder}", row.name),
-        None => row.name.to_owned(),
-    };
-    let mut item = ListRow::new(row.name.to_owned()).icon(IconSpec::svg(IconId::new("cube"))).tooltip(full);
+    let mut item = ListRow::new(row.name.to_owned()).icon(IconSpec::svg(IconId::new("cube")));
     if let Some(folder) = row.folder {
-        item = item.detail(folder.to_owned());
+        let folder = display_folder(folder);
+        let path = Text::new(folder.clone()).role(TypeRole::Caption).shade(Shade::Faint).elide(Elide::Path).sizing(Sizing::FillWidth);
+        item =
+            item.accessible_name(format!("{} {folder}", row.name)).description(folder.clone()).tooltip(format!("{}\n{folder}", row.name)).below(path, |_| ());
+    } else {
+        item = item.tooltip(row.name.to_owned());
     }
     if row.loading {
         return item.ink(RowInk::Dimmed);
     }
     let name = format!("{} {}", remove_label.as_str(), row.name);
     item.trailing_part(REMOVE, TrailingFace::Icon(IconSpec::svg(IconId::new("close"))), name)
+}
+
+/// Show loaded file locations with forward slashes for Windows paths, preserving Unix backslashes.
+fn display_folder(folder: &str) -> String {
+    let bytes = folder.as_bytes();
+    let drive_path = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
+    let unc_path = folder.starts_with(r"\\");
+    if drive_path || unc_path { folder.replace('\\', "/") } else { folder.to_owned() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_folder;
+
+    #[test]
+    fn file_list_folder_display_normalizes_windows_paths_and_preserves_unix_backslashes() {
+        assert_eq!(display_folder(r"C:\Models\Characters\Material"), "C:/Models/Characters/Material");
+        assert_eq!(display_folder(r"\\server\share\Models"), "//server/share/Models");
+        assert_eq!(display_folder("models/characters/material"), "models/characters/material");
+        assert_eq!(display_folder(r"/home/me/models\old"), r"/home/me/models\old");
+    }
 }

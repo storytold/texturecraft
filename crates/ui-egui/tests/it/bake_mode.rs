@@ -475,13 +475,170 @@ fn clicking_a_row_shows_that_maps_settings_without_changing_what_bakes() {
     select_map(&mut harness, "Opacity");
     harness.get_by_label("No Parameters");
     assert!(harness.query_by_label("Attenuation").is_none());
+    let labels = ["Switch Texture Set", "Switch Mesh Map"];
+    let buttons = labels.map(|label| harness.get_by_role_and_label(Role::Button, label).rect());
+    let app = harness.state();
+    let set_name = app.session.doc.project.texture_sets[app.session.ts()].name.as_str();
+    let crumb_text = [set_name, "Opacity"];
+    // A missing catalog icon still leaves an accessible button. The chevron itself is a textured quad.
+    let mut paint: Vec<_> = harness.output().shapes.iter().map(|s| (&s.shape, s.clip_rect, s.transform_after_tessellation)).collect();
+    let mut chevrons = [None; 2];
+    let mut captions = [None; 2];
+    while let Some((shape, clip, transform)) = paint.pop() {
+        match shape {
+            egui::Shape::Vec(children) => paint.extend(children.iter().map(|shape| (shape, clip, transform))),
+            egui::Shape::PaintChunk(children) => {
+                paint.extend(children.iter().map(|s| (&s.shape, clip.intersect(transform * s.clip_rect), transform * s.transform_after_tessellation)))
+            }
+            egui::Shape::Mesh(mesh)
+                if mesh.texture_id != egui::TextureId::default() && mesh.vertices.len() == 4 && mesh.vertices.iter().any(|v| v.color.a() > 0) =>
+            {
+                let bounds = transform * shape.visual_bounding_rect();
+                for (slot, button) in chevrons.iter_mut().zip(buttons) {
+                    if bounds.is_positive() && clip.contains_rect(bounds) && button.contains_rect(bounds) {
+                        *slot = Some(bounds);
+                    }
+                }
+            }
+            egui::Shape::Text(text) => {
+                let bounds = transform * shape.visual_bounding_rect();
+                for (index, caption) in captions.iter_mut().enumerate() {
+                    let button = buttons[index];
+                    if text.galley.text() == crumb_text[index]
+                        && bounds.is_positive()
+                        && clip.expand(1.0).contains_rect(bounds)
+                        && bounds.left() >= button.right() - 1.0
+                        && (bounds.center().y - button.center().y).abs() < button.height() * 0.5
+                    {
+                        *caption = Some(bounds);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for ((chevron, caption), label) in chevrons.into_iter().zip(captions).zip(labels) {
+        let chevron = chevron.unwrap_or_else(|| panic!("{label} paints its chevron"));
+        let caption = caption.unwrap_or_else(|| panic!("{label} paints its caption"));
+        assert!((chevron.center().y - caption.center().y).abs() < 3.0, "{label} centers the arrow beside its caption");
+    }
+    harness.get_by_role_and_label(Role::Label, "Opacity");
+    assert!(harness.query_all_by_label("Mesh Map Settings").next().is_some());
     assert_eq!(enabled_maps(&harness), before);
+
+    harness.get_by_role_and_label(Role::Button, "Switch Mesh Map").click();
+    harness.run_steps(2);
+    harness.get_by_role_and_label(Role::MenuItem, "Ambient Occlusion").click();
+    harness.run_steps(3);
+    harness.get_by_label("Attenuation");
 
     harness.get_by_role_and_label(Role::Button, "Common Settings").click();
     harness.run_steps(3);
 
     assert!(harness.state().ui.dock.is_visible(Panel::CommonSettings));
     assert_eq!(enabled_maps(&harness), before);
+}
+
+#[test]
+fn common_settings_keep_the_reference_labels_for_baking_controls() {
+    let mut harness = harness(Some(BakedMap::Normal));
+    harness.state_mut().ui.dock.focus(Panel::CommonSettings);
+    harness.run_steps(3);
+
+    harness.get_by_role_and_label(Role::Group, "COMMON SETTINGS");
+    for label in ["Output Settings", "Antialiasing", "High-Poly Parameters", "Match", "Low Poly Mesh Suffix", "High Poly Mesh Suffix", "Ignore Backface Suffix"]
+    {
+        assert!(harness.query_all_by_label(label).next().is_some(), "{label} is shown");
+    }
+    let high_poly = harness.get_by_role_and_label(Role::Group, "High-Poly Parameters").rect();
+    let match_mode = harness.get(control("Match")).rect();
+    for label in ["Low Poly Mesh Suffix", "High Poly Mesh Suffix", "Ignore Backface Suffix"] {
+        let field = harness.get_by_role_and_label(Role::TextInput, label).rect();
+        assert!(field.width() > 0.75 * high_poly.width(), "{label} uses the available field width");
+        assert!((field.left() - match_mode.left()).abs() < 2.0, "{label} starts at the Match control");
+        assert!((field.right() - match_mode.right()).abs() < 2.0, "{label} ends at the Match control");
+    }
+
+    let before = harness.state().session.doc.project.clone();
+    harness.get_by_role_and_label(Role::Heading, "COMMON SETTINGS").click();
+    harness.run_steps(3);
+    assert!(harness.query_all_by_label("Antialiasing").next().is_none(), "folding hides the settings");
+    harness.get_by_role_and_label(Role::Button, "Reset Common Settings");
+
+    harness.get_by_role_and_label(Role::Heading, "COMMON SETTINGS").click();
+    harness.run_steps(3);
+    assert!(harness.query_all_by_label("Antialiasing").next().is_some(), "the settings can reopen");
+    assert_eq!(harness.state().session.doc.project, before);
+}
+
+#[test]
+fn mesh_map_accessible_names_and_checkboxes_survive_without_a_duplicate_header() {
+    let mut harness = harness(Some(BakedMap::Normal));
+    harness.state_mut().ui.dock.focus(Panel::MeshMapBakers);
+    harness.run_steps(3);
+
+    for name in ["Normal", "World Space Normal", "ID", "Ambient Occlusion", "Curvature", "Position", "Thickness", "Height", "Bent Normals", "Opacity"] {
+        harness.get_by_role_and_label(Role::ListItem, name);
+    }
+    assert!(harness.query_by_label("Include").is_none(), "Check All replaces the separate Include header");
+    harness.get_by_role_and_label(Role::CheckBox, "Check All");
+    include_map(&mut harness, "World Space Normal");
+    assert_eq!(enabled_maps(&harness), vec![BakedMap::Normal, BakedMap::WorldNormal]);
+}
+
+#[test]
+fn high_poly_scene_keeps_its_boxed_list_and_named_remove_action() {
+    fn paints_folder_tail(shape: &egui::Shape, clip: egui::Rect, transform: egui::emath::TSTransform) -> bool {
+        match shape {
+            egui::Shape::Vec(children) => children.iter().any(|child| paints_folder_tail(child, clip, transform)),
+            egui::Shape::PaintChunk(children) => children
+                .iter()
+                .any(|child| paints_folder_tail(&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+            egui::Shape::Text(text) => {
+                let shown = text.galley.text();
+                shown.contains('…') && shown.ends_with("/review-files") && clip.expand(1.0).contains_rect(transform * shape.visual_bounding_rect())
+            }
+            _ => false,
+        }
+    }
+
+    const FOLDER: &str = r"C:\Long texture review folder\Artwork and comparison materials\Detailed models for the baking review\review-files";
+    let mut harness = harness(None);
+    harness.state_mut().ui.dock.focus(Panel::CommonSettings);
+    harness.state_mut().session.add_high_poly_bytes("High.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec()).unwrap();
+    harness.state_mut().session.doc.bake_meshes.high[0].folder = Some(FOLDER.into());
+    harness.run_steps(3);
+
+    // Reveal the panel section first, then scroll the list to materialize its virtualized row.
+    harness.get_by_role_and_label(Role::Group, "High-Poly Parameters").scroll_to_me();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(Role::List, "High Poly Scene").scroll_to_me();
+    harness.run_steps(3);
+    let file = harness
+        .query_all_by_label_contains("High.obj")
+        .find(|node| node.accesskit_node().role() == Role::ListItem)
+        .expect("the high-poly file row keeps its name in the accessible label");
+    let normalized = FOLDER.replace('\\', "/");
+    assert!(
+        file.accesskit_node().description().is_some_and(|description| description.contains(&normalized)),
+        "assistive technology gets the whole normalized folder"
+    );
+    assert!(
+        harness.output().shapes.iter().any(|shape| paints_folder_tail(&shape.shape, shape.clip_rect, shape.transform_after_tessellation)),
+        "the file row cuts the long folder path while keeping the final folder visible"
+    );
+    harness.state_mut().session.doc.bake_meshes.high[0].folder = Some(r"/home/me/models\old".into());
+    harness.run_steps(3);
+    let file = harness
+        .query_all_by_label_contains("High.obj")
+        .find(|node| node.accesskit_node().role() == Role::ListItem)
+        .expect("the high-poly file row keeps its name in the accessible label");
+    assert!(file.accesskit_node().description().is_some_and(|description| description.contains(r"/home/me/models\old")));
+    harness.get_by_label("Add High-Poly Meshes");
+    harness.get_by_role_and_label(Role::Button, "Remove High.obj").click();
+    harness.run_steps(3);
+
+    assert!(harness.state().session.doc.bake_meshes.high.is_empty(), "removing the file updates the high-poly scene");
 }
 
 #[test]

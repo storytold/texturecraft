@@ -4,11 +4,12 @@ use crate::i18n::tr;
 use craft::behavior::{IconId, Mixed};
 use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::contract::overlay::Trigger;
-use craft::ui::contract::{Bind, Entry, FieldLayout, Props, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, FieldLayout, Props, Show as _, ShowContainer as _, Sizing};
 use craft::ui::form::Field;
 use craft::ui::layout_components::Row;
 use craft::ui::menu::Menu;
 use craft::ui::pickers::Select;
+use craft::ui::runtime::env::Label;
 use craft::ui::sections::{HeaderStrength, Section};
 use egui::Ui;
 use serde_json::{Map, Value, json};
@@ -42,7 +43,7 @@ const BRUSH_RADIUS: std::ops::RangeInclusive<f32> = 0.002..=0.2;
 const MAX_DILATION_WIDTH: u32 = 128;
 
 /// The icon of every section's reset button
-const RESET_ICON: &str = "clock-counter-clockwise";
+const RESET_ICON: &str = "reset";
 
 /// The settings this panel compares across selected texture sets
 pub(super) fn model(settings: &BakeSettings) -> Value {
@@ -58,11 +59,13 @@ pub(super) fn model(settings: &BakeSettings) -> Value {
 pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, edits: &mut Edits, settings: &mut BakeSettings) -> Option<Value> {
     let mut reset = Map::new();
     let has_high = !app.session.doc.bake_meshes.high.is_empty();
-    let common_reset = section(ui, tr("Common Settings"), tr("Reset Common Settings"), &[], |ui| {
+    let common_reset = section(ui, tr("Common Settings").to_uppercase(), tr("Reset Common Settings"), &[], true, |ui| {
         sub_header(ui, tr("Output Settings"), |ui| {
             output_size(ui, edits, &mut settings.common);
             let antialiasing = BakeAntialiasing::ALL.map(|option| (option, antialiasing_label(option)));
-            edits.choice(ui, "common.antialiasing", tr("Antialiasing"), &mut settings.common.antialiasing, &antialiasing);
+            Field::new(tr("Antialiasing")).layout(FieldLayout::Above).show(ui, |ui, _| {
+                edits.choice(ui, "common.antialiasing", tr("Antialiasing"), &mut settings.common.antialiasing, &antialiasing);
+            });
             edits.integer(ui, "common.dilation", tr("Dilation Width"), &mut settings.common.dilation, 0..=MAX_DILATION_WIDTH);
             edits.check(ui, "common.apply_diffusion", tr("Apply Diffusion"), &mut settings.common.apply_diffusion);
         });
@@ -73,16 +76,27 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, edits: &mut Edits, se
             // Keep high-poly controls visible when their input is missing
             edits.greyed(has_high, Some(tr("These settings apply once a high poly mesh is loaded.")), |edits| {
                 edits.check(ui, "high_poly.ignore_backface", tr("Ignore Backface"), &mut settings.high_poly.ignore_backface);
-                edits.choice(
-                    ui,
-                    "high_poly.match_mode",
-                    tr("Match"),
-                    &mut settings.high_poly.match_mode,
-                    &[(MeshMatchMode::Always, tr("Always")), (MeshMatchMode::ByMeshName, tr("By Mesh Name"))],
-                );
-                edits.text(ui, "high_poly.low_suffix", tr("Low Poly Mesh Suffix"), &mut settings.high_poly.low_suffix);
-                edits.text(ui, "high_poly.high_suffix", tr("High Poly Mesh Suffix"), &mut settings.high_poly.high_suffix);
-                edits.text(ui, "high_poly.ignore_backface_suffix", tr("Ignore Backface Suffix"), &mut settings.high_poly.ignore_backface_suffix);
+                Field::new(tr("Match")).layout(FieldLayout::Above).show(ui, |ui, _| {
+                    let field = "high_poly.match_mode";
+                    let current = settings.high_poly.match_mode;
+                    let shown = if edits.is_mixed(field, current) { Mixed::Mixed } else { Mixed::Same(current) };
+                    let options = [Entry::new(MeshMatchMode::Always, tr("Always")), Entry::new(MeshMatchMode::ByMeshName, tr("By Mesh Name"))];
+                    let select = Select::new(tr("Match"), Bind::given(shown), &options).sizing(Sizing::FillWidth);
+                    let events = edits.dress(select).show(ui).events;
+                    if let Some(mode) = edits.record(&events) {
+                        settings.high_poly.match_mode = mode;
+                        edits.set(field, mode);
+                    }
+                });
+                Field::new(tr("Low Poly Mesh Suffix")).layout(FieldLayout::Above).show(ui, |ui, _| {
+                    edits.text(ui, "high_poly.low_suffix", tr("Low Poly Mesh Suffix"), &mut settings.high_poly.low_suffix);
+                });
+                Field::new(tr("High Poly Mesh Suffix")).layout(FieldLayout::Above).show(ui, |ui, _| {
+                    edits.text(ui, "high_poly.high_suffix", tr("High Poly Mesh Suffix"), &mut settings.high_poly.high_suffix);
+                });
+                Field::new(tr("Ignore Backface Suffix")).layout(FieldLayout::Above).show(ui, |ui, _| {
+                    edits.text(ui, "high_poly.ignore_backface_suffix", tr("Ignore Backface Suffix"), &mut settings.high_poly.ignore_backface_suffix);
+                });
             });
         });
     });
@@ -99,7 +113,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, edits: &mut Edits, se
     }
 
     let cage_menu = reset_menu(tr("Reset Cage Parameters"), tr("Clear All Cage Paint Strokes"));
-    let cage_reset = section(ui, tr("Cage"), tr("Reset Cage"), &cage_menu, |ui| {
+    let cage_reset = section(ui, tr("Cage"), tr("Reset Cage"), &cage_menu, false, |ui| {
         // The cage steers rays toward a separate high poly, so it has nothing to do without one
         let cage_applies = has_high && !settings.high_poly.use_low_as_high;
         let reason = if has_high {
@@ -156,7 +170,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, edits: &mut Edits, se
     // Explain why the disabled control is unavailable
     let skew_applies = has_high && settings.skew_applies();
     let skew_menu = reset_menu(tr("Reset Skew Correction Parameters"), tr("Clear All Skew Paint Strokes"));
-    let skew_reset = section(ui, tr("Skew Correction"), tr("Reset Skew Correction"), &skew_menu, |ui| {
+    let skew_reset = section(ui, tr("Skew Correction"), tr("Reset Skew Correction"), &skew_menu, false, |ui| {
         edits.greyed(skew_applies, Some(skew_unavailable_reason(settings, has_high)), |edits| {
             paint_button(app, ui, edits, BakePaintTarget::Skew);
             edits.check(ui, "skew.edge_protection", tr("Edge Protection"), &mut settings.skew.edge_protection);
@@ -189,9 +203,17 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, edits: &mut Edits, se
 
 /// A section whose header holds a reset button: a plain one without `menu`, else one that opens `menu`.
 /// Returns the item the user picked (or `RESET_PARAMETERS` for the plain button)
-fn section(ui: &mut Ui, title: &'static str, reset_label: &'static str, menu: &[Entry<usize>], mut body: impl FnMut(&mut Ui)) -> Option<usize> {
+fn section(
+    ui: &mut Ui,
+    title: impl Into<Label>,
+    reset_label: &'static str,
+    menu: &[Entry<usize>],
+    collapsible: bool,
+    mut body: impl FnMut(&mut Ui),
+) -> Option<usize> {
     let picked = Cell::new(None);
-    Section::fixed(title)
+    let section = if collapsible { Section::new(title) } else { Section::fixed(title) };
+    section
         .strength(HeaderStrength::Section)
         .controls(|ui, _| {
             let button = IconButton::new(IconId::new(RESET_ICON)).label(reset_label).show(ui);
@@ -326,7 +348,7 @@ fn cage_file(app: &mut TextureCraftApp, ui: &mut Ui, applies: bool) {
         tr("Cage Scene"),
         &rows,
         CAGE_LIST_MIN_ROWS,
-        crate::file_list::FileListAdd { icon: IconId::new("folder-open"), label: tr("Load Cage"), enabled: applies },
+        crate::file_list::FileListAdd { icon: IconId::new("folder_open"), label: tr("Load Cage"), enabled: applies },
         tr("Remove Cage"),
     );
     if answer.removed.is_some() {
