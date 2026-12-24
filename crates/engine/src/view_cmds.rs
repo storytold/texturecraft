@@ -319,11 +319,8 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     let scatter_color = color_param("display.set", p, "scatterColor")?;
-    let (environment_before, rotation_before_degrees) = (s.doc.project.display.environment.clone(), s.doc.project.display.env_rotation);
+    let before = s.doc.project.display.clone();
     let settings = &mut s.doc.project.display;
-    let (ior_before, ior_specular_before, spec_gloss_before) = (settings.ior, settings.ior_specular, settings.spec_gloss);
-    let (ao_intensity_before, scatter_color_before, scatter_radius_before) = (settings.ao_intensity, settings.scatter_color, settings.scatter_radius);
-    let (parallax_before, displacement_before) = (settings.parallax, settings.displacement);
 
     if let Some(picked) = environment {
         settings.environment = picked;
@@ -388,22 +385,14 @@ fn display(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    // The settings the Shader Settings panel edits are saved with the project; the viewport's own settings are not
-    let saved_settings_changed = settings.ior_specular != ior_specular_before
-        || settings.ior != ior_before
-        || settings.spec_gloss != spec_gloss_before
-        || settings.ao_intensity != ao_intensity_before
-        || settings.scatter_color != scatter_color_before
-        || settings.scatter_radius != scatter_radius_before
-        || settings.parallax != parallax_before
-        || settings.displacement != displacement_before;
+    let saved_settings_changed = *settings != before;
 
     // The field of view applies to the view only when set (a saved camera keeps its own)
     if f32p(p, "fov").is_some() {
         s.camera.fov = s.doc.project.display.fov;
     }
 
-    relight_environment(s, &environment_before, rotation_before_degrees);
+    relight_environment(s, &before.environment, before.env_rotation);
     if saved_settings_changed {
         s.mark_modified();
     } else {
@@ -495,6 +484,56 @@ mod tests {
         let soloed = revisions(&s);
         turn(&mut s);
         assert!(revisions(&s).iter().zip(&soloed).all(|(after, before)| after != before), "the soloed layer is drawn and lit");
+    }
+
+    #[test]
+    fn display_command_marks_only_changed_settings_for_save() {
+        let mut s = sphere_session();
+        s.modified = false;
+        let save_revision = s.save_revision;
+        let history = s.history_labels();
+        let mut expected = s.doc.project.display.clone();
+
+        execute(&mut s, "display.set", &json!({"opacity": expected.env_opacity})).unwrap();
+        assert!(!s.modified);
+        assert_eq!(s.save_revision, save_revision);
+
+        expected.env_opacity = if expected.env_opacity == 0.0 { 1.0 } else { 0.0 };
+        execute(&mut s, "display.set", &json!({"opacity": expected.env_opacity})).unwrap();
+        assert!(s.modified);
+        assert_eq!(s.save_revision, save_revision.wrapping_add(1));
+        assert_eq!(s.history_labels(), history);
+
+        let reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.doc.project.display, expected);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_older_save_cannot_clear_an_environment_opacity_change() {
+        let mut s = sphere_session();
+        s.modified = false;
+        let before = s.doc.project.display.env_opacity;
+        let after = if before == 0.0 { 1.0 } else { 0.0 };
+        let save_revision = s.save_revision;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("opacity.tcraft");
+        let path = path.to_str().unwrap();
+        let older_save = s.save_task(path, true);
+
+        execute(&mut s, "display.set", &json!({"opacity": before})).unwrap();
+        assert!(!s.modified);
+        assert_eq!(s.save_revision, save_revision);
+
+        execute(&mut s, "display.set", &json!({"opacity": after})).unwrap();
+        assert_eq!(s.save_revision, save_revision.wrapping_add(1));
+        older_save.run(None).unwrap().apply(&mut s);
+        assert!(s.modified, "the completed save predates the opacity change");
+        assert_eq!(crate::file_cmds::open_path(path).unwrap().doc.project.display.env_opacity, before);
+
+        s.save_task(path, true).run(None).unwrap().apply(&mut s);
+        assert!(!s.modified, "the fresh save includes the opacity change");
+        assert_eq!(crate::file_cmds::open_path(path).unwrap().doc.project.display.env_opacity, after);
     }
 
     /// The shader model and the index of refraction are saved with the project whether or not the index drives reflectance
