@@ -16,7 +16,11 @@ fn harness() -> (Harness<'static, TextureCraftApp>, LayerId) {
 
 /// The sample session with a fill layer whose black mask holds the generator `added` describes, selected in the properties panel
 fn harness_with(added: serde_json::Value) -> (Harness<'static, TextureCraftApp>, LayerId) {
-    let mut session = texturecraft_engine::sample_session(512, 256).unwrap();
+    harness_with_size(added, (512, 256))
+}
+
+fn harness_with_size(added: serde_json::Value, size: (u32, u32)) -> (Harness<'static, TextureCraftApp>, LayerId) {
+    let mut session = texturecraft_engine::sample_session(size.0, size.1).unwrap();
     session.active_set = 1;
     session.camera.pitch = 0.5;
     let layer = execute(&mut session, "layer.add.fill", &json!({"color": [0.8, 0.3, 0.1]})).unwrap()["layer"].as_u64().unwrap();
@@ -172,6 +176,8 @@ fn count(harness: &Harness<'_, TextureCraftApp>, label: &str) -> usize {
 
 #[test]
 fn each_kind_shows_its_section_rows_and_no_earlier_ones() {
+    // The row inventory needs the same material ball at a smaller resolution
+    const ROW_SESSION_SIZE: (u32, u32) = (128, 64);
     let rows = [
         ("curvature", &["Sharp", "Huge", "Brightness", "Global Contrast"][..], &["Balance", "Blending Mode", "Level"][..]),
         ("ambientOcclusion", &["Blur", "Balance", "Global Contrast"][..], &["Brightness", "Blending Mode", "Level"][..]),
@@ -184,22 +190,23 @@ fn each_kind_shows_its_section_rows_and_no_earlier_ones() {
         ),
     ];
     for (kind, shown, hidden) in rows {
-        let (harness, _) = harness_with(json!({"generator": kind}));
+        let (harness, _) = harness_with_size(json!({"generator": kind}), ROW_SESSION_SIZE);
         for label in shown {
             assert!(count(&harness, label) > 0, "{kind} shows {label}");
         }
         for label in hidden {
             assert_eq!(count(&harness, label), 0, "{kind} hides {label}");
         }
+        if kind == "worldSpaceNormals" {
+            let adding = harness
+                .get_all_by_role_and_label(Role::ComboBox, "Blending Mode")
+                .filter(|select| select.accesskit_node().value().as_deref() == Some("Linear Dodge (Add)"))
+                .count();
+            assert_eq!(adding, 3, "a blending mode per axis");
+        }
     }
 
-    let (harness, _) = harness_with(json!({"generator": "worldSpaceNormals"}));
-    let adding = harness
-        .get_all_by_role_and_label(Role::ComboBox, "Blending Mode")
-        .filter(|select| select.accesskit_node().value().as_deref() == Some("Linear Dodge (Add)"))
-        .count();
-    assert_eq!(adding, 3, "a blending mode per axis");
-    let (harness, _) = harness_with(json!({"generator": "position", "level": 0.4}));
+    let (harness, _) = harness_with_size(json!({"generator": "position", "level": 0.4}), ROW_SESSION_SIZE);
     assert!(count(&harness, "Level") > 0 && count(&harness, "Balance") > 0, "the earlier model keeps its level beside the section at its defaults");
 }
 
