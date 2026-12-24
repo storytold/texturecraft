@@ -10,7 +10,7 @@ use craft::theme::Srgba;
 use craft::theme::variant::Tone;
 use craft::ui::contract::{Bind, BodyCx, CollectionEvent, MemoKey, MemoProps, ShowCollection as _};
 use craft::ui::patterns::presets::{PresetFns, PresetPicker, PresetPickerOutput, PresetRow, PresetSource, ThumbInfo};
-use craft::ui::primitives::{ContentPainterCx, WellFill};
+use craft::ui::primitives::{ContentPainterCx, IconSpec, WellFill};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::memory::with_session;
 use craft::ui::tabs::{Tab as TabItem, TabKind, TabStrip};
@@ -74,13 +74,16 @@ struct PickerRows<'t, K> {
     /// Each picture's place in `pictures`, so a tile finds its picture without a scan
     index: HashMap<RowKey<K>, usize>,
     thumbs: &'t Thumbs,
+    /// The side of a glyph tile's icon: the theme's standard icon size, which the tile painter cannot read
+    glyph: f32,
 }
 
 impl<K: MemoProps> MemoProps for PickerRows<'_, K> {
-    // The thumbnail store is one per app and is not an input of the rows
+    // The thumbnail store is one per app and is not an input of the rows; the glyph side is, for the tiles it paints
     fn key(&self, key: &mut MemoKey) {
         self.rows.key(key);
         self.pictures.key(key);
+        key.write_u32(self.glyph.to_bits());
     }
 }
 
@@ -105,14 +108,20 @@ fn paint_thumb<K: Eq + Hash>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, 
         TilePicture::Swatch(color) => {
             cx.with_draw(|draw| draw.swatch_well(rect, CornerRadius::ZERO, WellFill::Color(Srgba::from(*color))));
         }
-        // These tiles are icons, which the row carries
-        TilePicture::Glyph(_) | TilePicture::Import => {}
+        // The browser draws no row icon on a tile, so a glyph tile's icon, and Import's +, paint here
+        TilePicture::Glyph(icon) => paint_glyph(cx, rect, inputs.glyph, icon),
+        TilePicture::Import => paint_glyph(cx, rect, inputs.glyph, &IconId::new("plus")),
         other => {
             if let Some(key) = other.thumb_key() {
                 inputs.thumbs.paint(cx, rect, &key);
             }
         }
     }
+}
+
+/// Paints `icon` at the side `side`, centred in `rect`
+fn paint_glyph(cx: &ContentPainterCx, rect: Rect, side: f32, icon: &IconId) {
+    cx.icon(Rect::from_center_size(rect.center(), egui::Vec2::splat(side)), &IconSpec::svg(icon.clone()));
 }
 
 /// A tab's rows, and the picture of each item row
@@ -215,7 +224,7 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
     let (rows, pictures) = tabs.get(open_tab).map(tab_rows).unwrap_or_default();
     let index = pictures.iter().enumerate().map(|(at, (key, _))| (key.clone(), at)).collect();
     let source = PresetSource::new(
-        PickerRows { rows, pictures, index, thumbs },
+        PickerRows { rows, pictures, index, thumbs, glyph: env.tokens.size.icon.md },
         PresetFns::new(build_rows::<K>).can_rename(never::<K>).can_delete(never::<K>).can_move(never::<K>).thumb(paint_thumb::<K>),
     );
 
