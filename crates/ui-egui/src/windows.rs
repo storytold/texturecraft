@@ -4,7 +4,7 @@ use craft::ui::dialog::{
     CloseAnswer, CloseScope, DialogId, DialogResult, HeldOk, HoldsOk as _, HostedUnsavedChangesDialog, PromptChoice, StackDialog as _, StandardPrompt,
     UnsavedChangesDialog,
 };
-use craft::ui::patterns::form_dialogs::{AboutInfo, AboutLayout, AboutLink, Credits, HostedAbout};
+use craft::ui::patterns::form_dialogs::{AboutInfo, AboutLayout, AboutLink, HostedAbout};
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
 
@@ -91,7 +91,7 @@ pub(crate) fn open_about(app: &mut TextureCraftApp, ctx: &egui::Context) {
         .community(AboutLink::new(tr("Join the ArtCraft community on Discord").to_owned(), "https://discord.gg/artcraft"))
         .links([AboutLink::new("getartcraft.com/apps/texturecraft".to_owned(), "https://getartcraft.com/apps/texturecraft")])
         .built_with(tr("Made by the ArtCraft team and community.").to_owned());
-    let _ = app.framework_dialogs.open_unless_open_in(ctx, HostedAbout::new(info, Credits::default()).layout(AboutLayout::Column));
+    let _ = app.framework_dialogs.open_unless_open_in(ctx, HostedAbout::new(info, crate::contributors::credits()).layout(AboutLayout::Column));
 }
 
 /// Opens the link the About dialog's user activated, and lets its answer go once it closed.
