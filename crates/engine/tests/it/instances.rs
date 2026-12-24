@@ -2,7 +2,7 @@
 //! frame-budgeted compositor, through engine commands.
 
 use serde_json::{Value, json};
-use texturecraft_engine::core::{Channel, Fill, LayerId, LayerKind, Source};
+use texturecraft_engine::core::{Channel, ChannelFormat, EffectKind, Fill, LayerId, LayerKind, Source};
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, execute};
@@ -71,6 +71,142 @@ fn instances_follow_their_source_across_texture_sets() {
     assert_eq!(back.doc.project, s.doc.project);
     execute(&mut s, "edit.undo", &Value::Null).unwrap();
     assert!(s.doc.project.layer(again).is_err());
+}
+
+#[test]
+fn alt_solo_on_an_instance_only_channel_restores_the_owner_fill_effect() {
+    let mut s = session();
+    let owner_channels = s.doc.project.texture_sets[0].channel_list();
+    s.doc.project.texture_sets[0].channels.retain(|(channel, _)| *channel != Channel::AmbientOcclusion);
+    assert!(!s.doc.project.texture_sets[0].channel_list().contains(&Channel::AmbientOcclusion));
+
+    let source = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let effect = id(execute(&mut s, "effect.add.fill", &json!({"layer": source.0, "target": "content"})).unwrap(), "effect");
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap(), "layer");
+
+    // This channel is available where the instance is displayed, but absent from its owner's set.
+    s.doc.project.texture_sets[1].channels.retain(|(channel, _)| *channel != Channel::AmbientOcclusion);
+    s.doc.project.texture_sets[1].channels.push((Channel::AmbientOcclusion, ChannelFormat::default_for(Channel::AmbientOcclusion)));
+    assert_eq!(s.doc.project.locate(instance).map(|(set, _, _)| set), Some(1));
+    execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": instance.0, "target": "content"})).unwrap();
+
+    execute(&mut s, "layer.fill.set", &json!({"effect": effect.0, "channel": "ambientOcclusion", "value": 0.37, "solo": true, "toggleSolo": true})).unwrap();
+    assert!(matches!(&s.doc.project.layer(source).unwrap().kind, LayerKind::Fill(_)), "owner remains a fill layer");
+    let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("content effect remains a fill") };
+    assert_eq!(fill.sources.keys().copied().collect::<Vec<_>>(), [Channel::AmbientOcclusion]);
+    assert_eq!(fill.sources.get(&Channel::AmbientOcclusion), Some(&Source::Uniform([0.37; 3])));
+
+    let depth = s.history_labels().len();
+    execute(&mut s, "layer.fill.set", &json!({"effect": effect.0, "channel": "ambientOcclusion", "solo": true, "toggleSolo": true})).unwrap();
+    let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("content effect remains a fill") };
+    assert!(owner_channels.iter().all(|channel| fill.sources.contains_key(channel)), "all owner channels are enabled");
+    assert_eq!(fill.sources.get(&Channel::AmbientOcclusion), Some(&Source::Uniform([0.37; 3])), "the selected source is preserved");
+    assert_eq!(s.history_labels().len(), depth + 1, "restoring the owner channels is one undo step");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("content effect remains a fill") };
+    assert_eq!(fill.sources.keys().copied().collect::<Vec<_>>(), [Channel::AmbientOcclusion], "undo returns to the solo state");
+    assert_eq!(fill.sources.get(&Channel::AmbientOcclusion), Some(&Source::Uniform([0.37; 3])));
+}
+
+#[test]
+fn alt_solo_starts_from_empty_and_switches_instance_only_channels() {
+    for effect_target in [false, true] {
+        let mut s = session();
+        s.doc.project.texture_sets[0].channels.retain(|(channel, _)| ![Channel::AmbientOcclusion, Channel::Height].contains(channel));
+        let source = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+        let effect = id(execute(&mut s, "effect.add.fill", &json!({"layer": source.0, "target": "content"})).unwrap(), "effect");
+        let instance = id(execute(&mut s, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap(), "layer");
+        for channel in [Channel::AmbientOcclusion, Channel::Height] {
+            if !s.doc.project.texture_sets[1].has_channel(channel) {
+                s.doc.project.texture_sets[1].channels.push((channel, ChannelFormat::default_for(channel)));
+            }
+        }
+        execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
+        execute(&mut s, "layer.select", &json!({"layer": instance.0, "target": "content"})).unwrap();
+        if effect_target {
+            let EffectKind::Material(fill) = &mut s.doc.project.effect_mut(effect).unwrap().kind else { panic!("expected fill effect") };
+            fill.sources.clear();
+        } else {
+            s.doc.project.layer_mut(source).unwrap().channels.clear();
+        }
+        let target = if effect_target { json!({"effect": effect.0}) } else { json!({"layer": instance.0}) };
+        for channel in [Channel::BaseColor, Channel::AmbientOcclusion, Channel::Height] {
+            let mut params = target.clone();
+            params["channel"] = json!(channel.id());
+            params["solo"] = json!(true);
+            params["toggleSolo"] = json!(true);
+            execute(&mut s, "layer.fill.set", &params).unwrap();
+            let keys: Vec<_> = if effect_target {
+                let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("expected fill effect") };
+                fill.sources.keys().copied().collect()
+            } else {
+                s.doc.project.layer(source).unwrap().channels.keys().copied().collect()
+            };
+            assert_eq!(keys, [channel], "Alt-click starts or switches the solo");
+        }
+        let mut params = target;
+        params["channel"] = json!(Channel::Height.id());
+        params["solo"] = json!(true);
+        params["toggleSolo"] = json!(true);
+        execute(&mut s, "layer.fill.set", &params).unwrap();
+        let owner_channels = s.doc.project.texture_sets[0].channel_list();
+        if effect_target {
+            let EffectKind::Material(fill) = &s.doc.project.effect(effect).unwrap().1.kind else { panic!("expected fill effect") };
+            assert!(owner_channels.iter().all(|channel| fill.sources.contains_key(channel)));
+        } else {
+            let layer = s.doc.project.layer(source).unwrap();
+            assert!(owner_channels.iter().all(|channel| layer.channels.contains_key(channel)));
+        }
+    }
+}
+
+#[test]
+fn repeating_an_unchanged_solo_does_not_record_an_empty_undo() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let params = json!({"layer": layer.0, "channel": "roughness", "value": 0.4, "solo": true});
+    execute(&mut s, "layer.fill.set", &params).unwrap();
+
+    let LayerKind::Fill(before_fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("expected fill layer") };
+    let before_fill = before_fill.clone();
+    let before_channels = s.doc.project.layer(layer).unwrap().channels.clone();
+    let history = s.history_labels();
+
+    execute(&mut s, "layer.fill.set", &params).unwrap();
+
+    let LayerKind::Fill(after_fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("expected fill layer") };
+    assert_eq!(after_fill, &before_fill);
+    assert_eq!(s.doc.project.layer(layer).unwrap().channels, before_channels);
+    assert_eq!(s.history_labels(), history, "an unchanged solo adds no undo step");
+}
+
+#[test]
+fn clearing_material_on_an_unchanged_source_is_still_undoable() {
+    let mut s = session();
+    let layer = id(execute(&mut s, "layer.add.fill", &Value::Null).unwrap(), "layer");
+    let params = json!({"layer": layer.0, "channel": "roughness", "value": 0.4});
+    execute(&mut s, "layer.fill.set", &params).unwrap();
+    let LayerKind::Fill(fill) = &mut s.doc.project.layer_mut(layer).unwrap().kind else { panic!("expected fill layer") };
+    fill.material = Some("builtin:test".into());
+    let before_fill = fill.clone();
+    let mut after_fill = before_fill.clone();
+    after_fill.material = None;
+    let before_channels = s.doc.project.layer(layer).unwrap().channels.clone();
+    let history = s.history_labels().len();
+
+    execute(&mut s, "layer.fill.set", &params).unwrap();
+
+    let LayerKind::Fill(fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("expected fill layer") };
+    assert_eq!(fill, &after_fill, "only the linked-material marker is cleared");
+    assert_eq!(s.doc.project.layer(layer).unwrap().channels, before_channels);
+    assert_eq!(s.history_labels().len(), history + 1, "clearing material is a document change");
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    let LayerKind::Fill(fill) = &s.doc.project.layer(layer).unwrap().kind else { panic!("expected fill layer") };
+    assert_eq!(fill, &before_fill, "undo restores the complete material-backed fill");
+    assert_eq!(s.doc.project.layer(layer).unwrap().channels, before_channels);
 }
 
 #[test]

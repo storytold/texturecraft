@@ -139,7 +139,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set fill source",
             [],
             None,
-            "{layer? | effect?: content fill effect id | mask fill effect id (one grayscale source: no channel, enabled, solo or normalFormat), channel, color?: ([r,g,b] linear or \"#rrggbb\" sRGB)|value?|procedural?: kind, scale?, seed?, contrast?, balance?, invert?, low?, high? (the same kind keeps what is not given), resolution?: auto|textureSet|uvTile|custom, customResolution?, resolutionFactor?: -3..3, tile?: {Tile Generator settings in camelCase, as project.inspect shows them}, tileDefaults?: true (alone, they edit the channel's pattern)|image?|alpha?: library alpha id or name (its picture becomes a project image, normally alpha_<id>.png), normalFormat?: openGl|directX (the image's normal map convention; alone, it changes the channel's image)|anchor?: anchor effect id, anchorChannel?, colors?: gradient map of a color channel's procedural or anchor, 1 to 16 colors dark to light ([r, g, b] linear or \"#rrggbb\" sRGB; [] removes it; absent keeps it; alone, it changes the channel's source)|gradientMap?: true (turns the color stops on from the channel's current procedural or anchor: a procedural's low, their midpoint and high; an anchor's black, gray and white; stops already there stay), enabled?, solo?: true (this channel on, every other one off)} | {effect: filter effect id, input: image input id (distanceMap, customNoise), value?|procedural?|image?|alpha?|anchor? as a mask fill's source, or clear: true (back to its default gray)}",
+            "{layer? | effect?: content fill effect id | mask fill effect id (one grayscale source: no channel, enabled, solo or normalFormat), channel, color?: ([r,g,b] linear or \"#rrggbb\" sRGB)|value?|procedural?: kind, scale?, seed?, contrast?, balance?, invert?, low?, high? (the same kind keeps what is not given), resolution?: auto|textureSet|uvTile|custom, customResolution?, resolutionFactor?: -3..3, tile?: {Tile Generator settings in camelCase, as project.inspect shows them}, tileDefaults?: true (alone, they edit the channel's pattern)|image?|alpha?: library alpha id or name (its picture becomes a project image, normally alpha_<id>.png), normalFormat?: openGl|directX (the image's normal map convention; alone, it changes the channel's image)|anchor?: anchor effect id, anchorChannel?, colors?: gradient map of a color channel's procedural or anchor, 1 to 16 colors dark to light ([r, g, b] linear or \"#rrggbb\" sRGB; [] removes it; absent keeps it; alone, it changes the channel's source)|gradientMap?: true (turns the color stops on from the channel's current procedural or anchor: a procedural's low, their midpoint and high; an anchor's black, gray and white; stops already there stay), enabled?, solo?: true (this channel on, every other one off), toggleSolo?: true (with solo, a repeated request restores owner channels)} | {effect: filter effect id, input: image input id (distanceMap, customNoise), value?|procedural?|image?|alpha?|anchor? as a mask fill's source, or clear: true (back to its default gray)}",
             has_layer,
             fill_set
         ),
@@ -587,6 +587,18 @@ pub(crate) fn fill_target(s: &Session, p: &Value, cmd: &str) -> Result<FillTarge
     }
 }
 
+/// The channels the fill belongs to, which can differ from the channels shown by an instance.
+fn fill_owner_channels(session: &Session, target: FillTarget) -> Vec<Channel> {
+    let owner = match target {
+        FillTarget::Layer(layer) => layer,
+        FillTarget::Effect(effect) | FillTarget::Mask(effect) => {
+            let Some((owner, _)) = session.doc.project.effect(effect) else { return Vec::new() };
+            owner
+        }
+    };
+    session.doc.project.locate(owner).and_then(|(set, _, _)| session.doc.project.texture_sets.get(set)).map(|set| set.channel_list()).unwrap_or_default()
+}
+
 /// The material of the fill at `target`; a mask fill has none
 pub(crate) fn fill_mut(s: &mut Session, target: FillTarget) -> Result<&mut Fill> {
     match target {
@@ -639,6 +651,25 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
     // `solo`: this channel on, every other one off
     let solo = boolp(params, "solo") == Some(true);
     let enabled = if solo { Some(true) } else { boolp(params, "enabled") };
+    let owner_channels = fill_owner_channels(session, target);
+    let active_channels: Vec<_> = match target {
+        FillTarget::Layer(id) => session.doc.project.layer(id).map(|layer| layer.channels.keys().copied().collect()).unwrap_or_default(),
+        FillTarget::Effect(effect) => session
+            .doc
+            .project
+            .effect(effect)
+            .and_then(|(_, found)| match &found.kind {
+                EffectKind::Material(fill) => Some(fill.sources.keys().copied().collect()),
+                _ => None,
+            })
+            .unwrap_or_default(),
+        FillTarget::Mask(_) => Vec::new(),
+    };
+    // The UI opts into this on Alt-click. A repeated toggleSolo restores the owner's channels.
+    // Compare every enabled channel, including channels available only through an instance.
+    // An empty selection or a different solo channel starts a new solo.
+    let restore_solo =
+        boolp(params, "toggleSolo") == Some(true) && solo && !owner_channels.is_empty() && active_channels.len() == 1 && active_channels.contains(&channel);
     let normal_format = normal_format_param(FILL_SET, params)?;
     let colors = ramp_param(params, channel)?;
     let init_ramp = boolp(params, "gradientMap") == Some(true);
@@ -671,10 +702,18 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
     let current = fill_mut(session, target)?.sources.get(&channel);
     let colors = if init_ramp { initial_ramp(channel, source.as_ref(), current)? } else { colors };
     let mut source = with_ramp(channel, current, source, colors)?;
+    let before_fill = fill_mut(session, target)?.clone();
+    let before_channels = match target {
+        FillTarget::Layer(id) => Some(session.doc.project.layer(id)?.channels.clone()),
+        FillTarget::Effect(_) | FillTarget::Mask(_) => None,
+    };
 
-    session.edit("Set fill", |session| {
+    session.edit_if_changed("Set fill", session.merge_edits, |session| {
+        let mut library_alpha_added = false;
         if let (Some(alpha), Some(Source::Image { name, .. })) = (library_alpha, &mut source) {
+            let existing_library_alphas = session.library_alphas.clone();
             *name = session.add_library_alpha(alpha)?;
+            library_alpha_added = !existing_library_alphas.contains(name) && session.library_alpha(name).is_some();
         }
 
         let fill = fill_mut(session, target)?;
@@ -705,7 +744,16 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
                 let source = source.unwrap_or_else(|| fill.source(channel));
                 fill.sources.insert(channel, source);
                 if solo {
-                    fill.sources.retain(|kept, _| *kept == channel);
+                    if restore_solo {
+                        for owner_channel in &owner_channels {
+                            if !fill.sources.contains_key(owner_channel) {
+                                let source = fill.source(*owner_channel);
+                                fill.sources.insert(*owner_channel, source);
+                            }
+                        }
+                    } else {
+                        fill.sources.retain(|kept, _| *kept == channel);
+                    }
                 }
             }
             FillTarget::Layer(id) => {
@@ -719,11 +767,26 @@ fn fill_set(session: &mut Session, params: &Value) -> Result<Value> {
                     layer.channels.entry(channel).or_default();
                 }
                 if solo {
-                    layer.channels.retain(|kept, _| *kept == channel);
+                    if restore_solo {
+                        for owner_channel in &owner_channels {
+                            layer.channels.entry(*owner_channel).or_default();
+                        }
+                    } else {
+                        layer.channels.retain(|kept, _| *kept == channel);
+                    }
                 }
             }
         }
-        Ok(())
+        let fill_changed = {
+            let fill = fill_mut(session, target)?;
+            fill != &before_fill
+        };
+        let channels_changed = match (target, before_channels.as_ref()) {
+            (FillTarget::Layer(id), Some(before)) => &session.doc.project.layer(id)?.channels != before,
+            _ => false,
+        };
+
+        Ok((Value::Null, fill_changed || channels_changed || library_alpha_added))
     })?;
 
     Ok(Value::Null)
