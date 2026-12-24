@@ -626,6 +626,27 @@ fn layout<'m>(set: &TextureSet, map: &'m MapSpec) -> Vec<(Dest, &'m SourceRef)> 
     out
 }
 
+/// What `format` leaves out of a map of `components` channels (L, LA, RGB or RGBA), as the encoder
+/// writes it: the export plan says so before the export, and the export says it again.
+fn format_losses(format: FileFormat, components: usize) -> Vec<&'static str> {
+    let alpha = matches!(components, 2 | 4);
+    match format {
+        FileFormat::Hdr if alpha => vec!["HDR has no alpha channel; alpha was dropped"],
+        FileFormat::Jpeg if alpha => vec!["JPEG has no alpha channel; alpha was dropped"],
+        FileFormat::Pgm => {
+            let mut lost = Vec::new();
+            if alpha {
+                lost.push("PGM has no alpha channel; alpha was dropped");
+            }
+            if components >= 3 {
+                lost.push("PGM holds one gray channel; colour became its luminance");
+            }
+            lost
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// What `$channel` becomes in `map`'s file names: the id of its first non-constant source.
 pub fn channel_label(map: &MapSpec) -> &'static str {
     map.channels
@@ -941,7 +962,7 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
             let tile_number = tile.unwrap_or(1001).to_string();
             let stem = expand_stem(&tile_number);
             let ext = format.extension();
-            let mut warnings = Vec::new();
+            let mut warnings: Vec<String> = format_losses(format, layout(set, map).len()).into_iter().map(String::from).collect();
             if color_map
                 && format == FileFormat::Pgm
                 && let Some(requested) = opts.color_space
@@ -1721,6 +1742,12 @@ fn encode(
 ) -> Result<Vec<u8>> {
     let Encoding { format, depth, .. } = encoding;
     let encoding_error = |error: &dyn std::fmt::Display| FormatError::Invalid(format!("{} encoding failed: {error}", format.extension()));
+    // (The plan has said these already when the file comes from it.)
+    for loss in format_losses(format, component_count) {
+        if !warnings.iter().any(|w| w == loss) {
+            warnings.push(loss.into());
+        }
+    }
 
     // Embed ICC or EXR chromaticities only where the format supports them
     if let Some(space) = embed
@@ -1731,10 +1758,6 @@ fn encode(
     match format {
         FileFormat::Exr => return write_exr(size, component_count, &data, depth == 16, embed).map_err(|error| encoding_error(&error)),
         FileFormat::Hdr => {
-            if matches!(component_count, 2 | 4) {
-                warnings.push("HDR has no alpha channel; alpha was dropped".into());
-            }
-
             let samples = if component_count == 3 {
                 data
             } else {
@@ -1766,13 +1789,6 @@ fn encode(
 
     let gray_srgb: [bool; 1];
     let (integer_data, srgb, component_count): (Vec<f32>, &[bool], usize) = if format == FileFormat::Pgm && component_count > 1 {
-        if component_count != 3 {
-            warnings.push("PGM has no alpha channel; alpha was dropped".into());
-        }
-        if component_count >= 3 {
-            warnings.push("PGM holds one gray channel; colour became its luminance".into());
-        }
-
         let gray = data
             .chunks_exact(component_count)
             .map(|pixel| match pixel {
@@ -1789,10 +1805,7 @@ fn encode(
     };
 
     let channel_indices: Option<&[usize]> = match (format, component_count) {
-        (FileFormat::Jpeg, 2 | 4) => {
-            warnings.push("JPEG has no alpha channel; alpha was dropped".into());
-            Some(if component_count == 2 { &[0] } else { &[0, 1, 2] })
-        }
+        (FileFormat::Jpeg, 2 | 4) => Some(if component_count == 2 { &[0] } else { &[0, 1, 2] }),
         (FileFormat::Tiff, 2) => Some(&[0, 0, 0, 1]),
         _ => None,
     };

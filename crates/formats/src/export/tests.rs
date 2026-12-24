@@ -1153,6 +1153,34 @@ fn the_new_file_types_have_the_reference_bit_depths() {
 }
 
 #[test]
+fn the_export_plan_names_what_a_file_type_leaves_out_as_the_export_does() {
+    let fx = Fx::new(&default_channels());
+    let gray_alpha = vec![(Dest::L, SourceRef::Channel { channel: Channel::Roughness, component: 0 }), (Dest::A, SourceRef::Constant(0.5))];
+    let rgb = rgba_half_alpha()[..3].to_vec();
+    for format in [FileFormat::Jpeg, FileFormat::Hdr, FileFormat::Pgm, FileFormat::Png, FileFormat::Tga] {
+        for channels in [roughness(), gray_alpha.clone(), rgb.clone(), rgba_half_alpha()] {
+            let opts = one_map(format, format.default_depth(), channels.clone());
+            let planned = list_outputs(&fx.project, 0, "sphere", &opts).unwrap();
+            let files = fx.render(&opts);
+            let losses = |warnings: &[String]| -> Vec<String> {
+                warnings.iter().filter(|w| w.contains("alpha was dropped") || w.contains("luminance")).cloned().collect()
+            };
+            let (said, done) = (losses(&planned[0].warnings), losses(&files[0].warnings));
+            assert_eq!(said, done, "{format:?} with {} channels: planned {:?}, exported {:?}", channels.len(), planned[0].warnings, files[0].warnings);
+            // Said once, though both the plan and the encoder know it.
+            assert!(done.iter().all(|w| files[0].warnings.iter().filter(|x| *x == w).count() == 1), "{format:?}: {:?}", files[0].warnings);
+        }
+    }
+    // What is left out, for the four layouts.
+    let said = |format, channels| list_outputs(&fx.project, 0, "sphere", &one_map(format, 8, channels)).unwrap().remove(0).warnings;
+    assert!(said(FileFormat::Jpeg, rgba_half_alpha()).iter().any(|w| w == "JPEG has no alpha channel; alpha was dropped"));
+    assert!(said(FileFormat::Jpeg, rgb.clone()).is_empty());
+    let pgm = said(FileFormat::Pgm, rgba_half_alpha());
+    assert!(pgm.iter().any(|w| w.contains("alpha was dropped")) && pgm.iter().any(|w| w.contains("luminance")), "{pgm:?}");
+    assert!(said(FileFormat::Png, rgba_half_alpha()).is_empty());
+}
+
+#[test]
 fn pgm_is_a_binary_graymap() {
     let fx = Fx::new(&default_channels());
     let files = fx.render(&one_map(FileFormat::Pgm, 16, roughness()));
