@@ -219,6 +219,25 @@ impl GpuView {
     fn shown_texture(&self) -> &wgpu::Texture {
         self.held_out.as_ref().filter(|_| self.held.is_some()).unwrap_or(&self.out)
     }
+
+    fn request_save(&self, render_state: &egui_wgpu::RenderState) {
+        *self.read.lock().unwrap_or_else(PoisonError::into_inner) = Read::Wanted;
+
+        // A panel drawn after the viewport must capture the preview before the callback runs
+        if self.held.is_some() {
+            self.copy_requested_image(render_state);
+        }
+    }
+
+    /// Copy the displayed frame when the next trace callback won't have that image
+    fn copy_requested_image(&self, render_state: &egui_wgpu::RenderState) {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*read, Read::Wanted) {
+            let mut encoder = render_state.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
+            *read = Read::Copied(Readback::new(&render_state.device, &mut encoder, self.shown_texture()));
+            render_state.queue.submit([encoder.finish()]);
+        }
+    }
 }
 
 /// While the camera moves, the GPU render is traced at this fraction of the view size per axis
@@ -302,6 +321,8 @@ type Geometry = (String, Arc<Mesh>, Arc<Bvh>);
 /// Rendering mode state kept by the app.
 #[derive(Default)]
 pub struct RenderView {
+    // Presentation only, kept out of the render key so hiding the card preserves samples
+    card_hidden: bool,
     job: Option<Job>,
     gpu: Option<GpuView>,
     /// Why the GPU tracer cannot take the scene of this key (a limit: the CPU renders it instead).
@@ -884,13 +905,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
 
         // No more samples are traced, but "Save render..." still reads the retained image back
         if let Some(view) = app.render.gpu.take() {
-            let mut read = view.read.lock().unwrap_or_else(PoisonError::into_inner);
-            if matches!(*read, Read::Wanted) {
-                let mut encoder = render_state.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_render_save") });
-                *read = Read::Copied(Readback::new(&render_state.device, &mut encoder, view.shown_texture()));
-                render_state.queue.submit([encoder.finish()]);
-            }
-            drop(read);
+            view.copy_requested_image(&render_state);
             if poll_read(app, &render_state.device, &view) {
                 ctx.request_repaint();
             }
@@ -932,6 +947,11 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
     if let Some(view) = previous.as_mut() {
         // Read the completed callback before resizing replaces its status
         view.has_image |= view.status.lock().unwrap_or_else(PoisonError::into_inner).samples > 0;
+
+        // Renderer Settings can request a save before the viewport replaces the visible texture
+        if view.size != size {
+            view.copy_requested_image(&render_state);
+        }
     }
 
     let mut view = match previous {
@@ -939,6 +959,9 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
         old => {
             let out = GpuTracer::output_texture(&render_state.device, size.0, size.1);
             let out_view = out.create_view(&Default::default());
+
+            // A submitted copy owns its buffer and can finish after the viewport changes size
+            let read = old.as_ref().map(|view| view.read.clone()).unwrap_or_default();
 
             // A resized view keeps its scene and egui texture id
             let old_has_image = old.as_ref().is_some_and(|previous| previous.has_image);
@@ -989,7 +1012,7 @@ fn advance_gpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Op
                 status: Arc::default(),
                 spp: old_spp,
                 spp_control,
-                read: Arc::default(),
+                read,
                 has_image: old_has_image,
                 held,
                 held_out,
@@ -1288,6 +1311,7 @@ pub(crate) struct CardEdit {
     cpu: Option<bool>,
     save: bool,
     back: bool,
+    hide: bool,
 }
 
 /// The whole number a samples or bounces field landed on, held to `1..=max`.
@@ -1307,14 +1331,24 @@ fn count_field(ui: &mut Ui, label: &'static str, value: u32, max: u32) -> Option
         .flatten()
 }
 
-/// The Rendering card at the top start of the 3D view while Rendering mode is on: the render's status and progress,
-/// its settings, "Save render..." and "Back to painting". It reads the app only; what its controls change comes back
-/// in `out` for [`apply_card`].
+/// Render progress floats over the view until hidden. The settings panel keeps its controls.
 pub(crate) fn card<'c>(app: &'c TextureCraftApp, out: &'c mut Option<CardEdit>) -> Option<Placed<'c>> {
-    if app.ui.mode != crate::state::Mode::Rendering {
+    if app.ui.mode != crate::state::Mode::Rendering || app.render.card_hidden {
         return None;
     }
+    let body = move |ui: &mut Ui, _: &mut BodyCx<'_>| {
+        render_progress(app, ui);
+        Button::new(tr("Hide render card"))
+            .tooltip(tr("Show it again in Renderer Settings"))
+            .show(ui)
+            .clicked()
+            .then_some(CardEdit { hide: true, ..Default::default() })
+    };
+    Some(Placed::container_with_output("render-card", GroupBox::new(tr("RENDERING"), None).fill(false).surface(SurfaceKind::Popup), body, out))
+}
 
+/// Both presentations report the currently shown image. Return whether that image can be saved.
+fn render_progress(app: &TextureCraftApp, ui: &mut Ui) -> bool {
     // After `advance`, the GPU view exists exactly when the GPU took the frame
     let on_gpu = app.render.gpu.is_some();
     let max = app.ui.render.max_samples.max(1);
@@ -1355,43 +1389,17 @@ pub(crate) fn card<'c>(app: &'c TextureCraftApp, out: &'c mut Option<CardEdit>) 
         .map(|(_, error)| trf("The GPU couldn't render this scene: {error}", &[("error", error)]));
     let saving = app.render.gpu.as_ref().is_some_and(|g| !matches!(*g.read.lock().unwrap_or_else(PoisonError::into_inner), Read::Idle));
     let ready = if on_gpu { samples > 0 && !saving } else { !failed && app.render.shown.is_some() && app.render.shown_effects == Some(effects) };
-    let offers_cpu = app.render_state.as_ref().is_some_and(|rs| GpuTracer::supported(&rs.device));
-    let settings = app.ui.render;
-
-    let body = move |ui: &mut Ui, _: &mut BodyCx<'_>| {
-        let mut edit = CardEdit::default();
-        let line = Text::new(status.clone()).shade(Shade::Muted);
-        match &refused {
-            Some(reason) => line.tooltip(reason.clone()).show(ui),
-            None => line.show(ui),
-        };
-        if let Some(failure) = &failure {
-            Text::new(failure.clone()).tone(Tone::Bad).show(ui);
-        }
-
-        Progress::new(samples as f32 / max as f32).show(ui);
-        Row::new().show(ui, |ui, _| {
-            edit.max_samples = count_field(ui, tr("Samples"), settings.max_samples, texturecraft_render::trace::MAX_TRACE_SAMPLES);
-            edit.bounces = count_field(ui, tr("Bounces"), settings.bounces, texturecraft_render::trace::MAX_BOUNCES);
-        });
-        let denoise = Checkbox::new(Bind::given(settings.denoise))
-            .label(tr("Denoise"))
-            .tooltip(tr("Filter the remaining noise while keeping edges and texture detail"))
-            .show(ui);
-        edit.denoise = denoise.events.landed().copied().filter(|&on| on != settings.denoise);
-        if offers_cpu {
-            let cpu = Checkbox::new(Bind::given(settings.cpu))
-                .label(tr("Render on the CPU"))
-                .tooltip(tr("Path trace on the processor instead of the graphics card (slower)"))
-                .show(ui);
-            edit.cpu = cpu.events.landed().copied().filter(|&on| on != settings.cpu);
-        }
-
-        edit.save = Button::new(tr("Save render...")).enabled(ready).show(ui).clicks > 0;
-        edit.back = Button::new(tr("Back to painting")).show(ui).clicks > 0;
-        (edit != CardEdit::default()).then_some(edit)
+    let line = Text::new(status.clone()).shade(Shade::Muted);
+    match &refused {
+        Some(reason) => line.tooltip(reason.clone()).show(ui),
+        None => line.show(ui),
     };
-    Some(Placed::container_with_output("render-card", GroupBox::new(tr("RENDERING"), None).fill(false).surface(SurfaceKind::Popup), body, out))
+    if let Some(failure) = &failure {
+        Text::new(failure.clone()).tone(Tone::Bad).show(ui);
+    }
+
+    Progress::new(samples as f32 / max as f32).show(ui);
+    ready
 }
 
 /// Writes what the Rendering card changed in a pass: its settings, a save of the shown render and the return to
@@ -1411,9 +1419,12 @@ pub(crate) fn apply_card(app: &mut TextureCraftApp, edit: CardEdit) {
         settings.cpu = cpu;
     }
 
+    if edit.hide {
+        app.render.card_hidden = true;
+    }
     if edit.save {
-        match app.render.gpu.as_ref() {
-            Some(g) => *g.read.lock().unwrap_or_else(PoisonError::into_inner) = Read::Wanted,
+        match app.render.gpu.as_ref().zip(app.render_state.as_ref()) {
+            Some((view, state)) => view.request_save(state),
             None => {
                 let png = app.render.encode_shown_png();
                 save(app, png);
@@ -1484,17 +1495,42 @@ impl RenderView {
     }
 }
 
-/// Window > Views > Renderer Settings: what the path tracer is doing. It sets its samples per
-/// frame by itself and uses the camera and environment from Display Settings.
+/// Window > Views > Renderer Settings. The controls remain available with the card hidden
 pub(crate) fn settings_body(app: &mut TextureCraftApp, ui: &mut Ui) {
     let tracer = if app.render.gpu.is_some() { tr("GPU") } else { tr("CPU") };
-    let samples = app.render.samples.to_string();
+
     Field::new(tr("Tracer")).value(tracer).show(ui, |ui, _| {
         Text::new(tracer).shade(Shade::Muted).show(ui);
     });
-    Field::new(tr("Samples")).value(samples.clone()).show(ui, |ui, _| {
-        Text::new(samples.clone()).shade(Shade::Muted).show(ui);
+    let ready = render_progress(app, ui);
+    let shown = Checkbox::new(Bind::given(!app.render.card_hidden)).label(tr("Show render card")).show(ui);
+    if let Some(on) = shown.events.landed() {
+        app.render.card_hidden = !*on;
+    }
+    let mut edit = CardEdit::default();
+    let offers_cpu = app.render_state.as_ref().is_some_and(|rs| GpuTracer::supported(&rs.device));
+    let settings = app.ui.render;
+
+    Row::new().show(ui, |ui, _| {
+        edit.max_samples = count_field(ui, tr("Samples"), settings.max_samples, texturecraft_render::trace::MAX_TRACE_SAMPLES);
+        edit.bounces = count_field(ui, tr("Bounces"), settings.bounces, texturecraft_render::trace::MAX_BOUNCES);
     });
+    let denoise = Checkbox::new(Bind::given(settings.denoise))
+        .label(tr("Denoise"))
+        .tooltip(tr("Filter the remaining noise while keeping edges and texture detail"))
+        .show(ui);
+    edit.denoise = denoise.events.landed().copied().filter(|&on| on != settings.denoise);
+    if offers_cpu {
+        let cpu = Checkbox::new(Bind::given(settings.cpu))
+            .label(tr("Render on the CPU"))
+            .tooltip(tr("Path trace on the processor instead of the graphics card (slower)"))
+            .show(ui);
+        edit.cpu = cpu.events.landed().copied().filter(|&on| on != settings.cpu);
+    }
+
+    edit.save = Button::new(tr("Save render...")).enabled(ready).show(ui).clicks > 0;
+    edit.back = Button::new(tr("Back to painting")).show(ui).clicks > 0;
+    apply_card(app, edit);
     Text::new(tr("The path tracer adds samples while the view stands still. Environment and camera come from Display Settings.")).shade(Shade::Muted).show(ui);
 }
 
