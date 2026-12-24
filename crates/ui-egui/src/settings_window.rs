@@ -159,6 +159,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     let (ask_data_folder, ask_library_folder) = (host.ask_data_folder, host.ask_library_folder);
 
+    if state.selected != SettingsPage::Shortcuts.id() {
+        draft.inline_shortcuts.target = None;
+    }
     app.ui.windows.settings_state = state;
     if output.closed.is_some() {
         // OK has applied the working copy already (the window's apply); Cancel and the window's close drop it.
@@ -371,6 +374,30 @@ fn cores_in_total(cores: u32) -> String {
     trf("{count} cores in total", &[("count", &cores)])
 }
 
+/// Edit a whole CPU count while keeping the total outside the value box.
+#[cfg(not(target_arch = "wasm32"))]
+fn cpu_count_row(ui: &mut Ui, label: &'static str, value: u32, range: std::ops::RangeInclusive<u32>, total: &str) -> Option<u32> {
+    use craft::ui::display::{Shade, Text};
+    use craft::ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
+
+    let range = f64::from(*range.start())..=f64::from(*range.end());
+    Row::new()
+        .show(ui, |ui, _| {
+            let field = SliderField::new(label, Bind::given(f64::from(value)), range.clone())
+                .layout(SliderFieldLayout::Inline)
+                .short(true)
+                .step(1.0)
+                .field_decimals(FieldDecimals::Fixed(0))
+                .whole_steps()
+                .select_on_focus()
+                .show(ui);
+            Text::new(total.to_owned()).shade(Shade::Muted).show(ui);
+            field.edit.events.landed().map(|count| count.round() as u32)
+        })
+        .inner
+        .flatten()
+}
+
 /// A budget in MiB as a whole-number field gives it: empty is Auto (`None`), a typed size is held to
 /// `1..=u32::MAX`.
 fn budget_mib(value: Option<f64>) -> Option<u32> {
@@ -563,17 +590,11 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     // The browser does no file work on threads of its own
     #[cfg(not(target_arch = "wasm32"))]
     let machine = {
-        let cores = i64::from(shown.cores.max(1));
-        let threads = i64::from(work_threads_shown(prefs.work_threads, shown.cores));
         vec![
-            RowSpec::new(key::WORK_THREADS, tr("Max CPU threads for work"), RowKind::int(threads, 1..=cores).unit_text(&shown.cores_note))
+            RowSpec::new(key::WORK_THREADS, tr("Max CPU threads for work"), RowKind::Custom)
                 .tooltip(tr("Threads that paint, bake and export. Applies on restart.")),
-            RowSpec::new(
-                key::RESERVED_CORES,
-                tr("Cores kept for the UI"),
-                RowKind::int(i64::from(prefs.reserved_cores), 0..=cores).unit_text(&shown.cores_note),
-            )
-            .tooltip(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive.")),
+            RowSpec::new(key::RESERVED_CORES, tr("Cores kept for the UI"), RowKind::Custom)
+                .tooltip(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive.")),
             RowSpec::new(key::SAVE_RAM, tr("Max RAM for file work"), RowKind::int(i64::from(prefs.save_ram_percent), 0..=100).counting(UnitKind::Percent))
                 .help(&shown.save_ram_estimate)
                 .tooltip(&shown.save_ram_help),
@@ -663,6 +684,22 @@ fn set_general(prefs: &mut Prefs, shown: &GeneralShown, key: &str, value: PrefVa
 /// Draws the General page's custom row `key`; returns whether it changed the working copy.
 fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
     match key {
+        #[cfg(not(target_arch = "wasm32"))]
+        key::WORK_THREADS => {
+            let cores = host.shown.cores.max(1);
+            let shown = work_threads_shown(host.draft.prefs.work_threads, cores);
+            let Some(threads) = cpu_count_row(ui, tr("Max CPU threads for work"), shown, 1..=cores, &host.shown.cores_note) else { return false };
+            host.draft.prefs.work_threads = work_threads_stored(threads, cores);
+            true
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        key::RESERVED_CORES => {
+            let cores = host.shown.cores.max(1);
+            let shown = host.draft.prefs.reserved_cores.min(cores);
+            let Some(reserved) = cpu_count_row(ui, tr("Cores kept for the UI"), shown, 0..=cores, &host.shown.cores_note) else { return false };
+            host.draft.prefs.reserved_cores = reserved;
+            true
+        }
         key::BACKGROUND => background_row(host, ui),
         key::GPU_BUDGET => {
             use craft::ui::choice::Checkbox;

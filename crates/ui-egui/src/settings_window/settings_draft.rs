@@ -30,6 +30,7 @@ pub struct SettingsDraft {
     /// The Shortcuts dialog the Shortcuts page opens over the window, while it is open: its own working state, which
     /// `shortcuts_page` reads and writes and OK there turns into [`SettingsDraft::keymap`].
     pub(crate) shortcuts: Option<craft::menu::shortcuts::DialogState>,
+    pub(super) inline_shortcuts: shortcuts_page::InlineEditor,
 }
 
 // The nested Shortcuts dialog's state is how the window is shown, not a setting: two drafts with the same settings
@@ -77,6 +78,7 @@ impl SettingsDraft {
                 draft
             },
             shortcuts: None,
+            inline_shortcuts: shortcuts_page::InlineEditor::default(),
         }
     }
 
