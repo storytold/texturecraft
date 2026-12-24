@@ -18,16 +18,13 @@ use crate::TextureCraftApp;
 use crate::dock::with;
 use crate::edit_merge::merged;
 use crate::fill_material_panel::source_card;
-use crate::filter_rows::slider_row;
+use crate::filter_rows::{angle_row, slider_row};
 use crate::i18n::{n_, tr, trf};
 use crate::source_slot::SourceSlot;
 use crate::state::ViewLink;
 
 /// Slider range of a fill's scale or tiling
 const FILL_SCALE_RANGE: RangeInclusive<f32> = 0.01..=20.0;
-
-/// Slider range of a UV fill's rotation, a full turn
-const FILL_ROTATION_DEGREES_RANGE: RangeInclusive<f32> = 0.0..=360.0;
 
 /// Slider range of a fill's UV offset and world offset, one texture or mesh width either way
 const FILL_OFFSET_RANGE: RangeInclusive<f32> = -1.0..=1.0;
@@ -151,7 +148,8 @@ fn projection_transform(app: &mut TextureCraftApp, ui: &mut Ui, projection: &Pro
 
     let mut edits = Vec::new();
     edits.extend(tiling_row(app, ui, tiling, effect).into_iter().map(|(tiling, merge)| json!({"tiling": tiling, "merge": merge})));
-    let turned = slider_row(ui, tr("Rotation"), rotation, FILL_ROTATION_DEGREES_RANGE, 0, SliderFill::Start);
+    // A turn in whole degrees with its dial, as the fill's Rotation always read ("45°")
+    let turned = angle_row(ui, tr("Rotation"), rotation);
     edits.extend(turned.into_iter().map(|(rotation, merge)| json!({"rotation": rotation, "merge": merge})));
     edits.extend(offset_sliders(ui, ["U", "V"], offset).into_iter().map(|(offset, merge)| json!({offset_key: offset, "merge": merge})));
 

@@ -5,22 +5,24 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
 use craft::behavior::overlay::{Align, Side};
+use craft::theme::ControlSize;
 use craft::ui::buttons::{Button, IconButton, PopupMark, ToggleButton};
-use craft::ui::choice::{Checkbox, Segmented};
+use craft::ui::choice::{Checkbox, Segmented, Switch};
 use craft::ui::contract::overlay::{Anchor, Place};
-use craft::ui::contract::{Bind, Entry, LeastWidth, MemoProps, Props, Remember, Show, ShowContainer, Trigger};
+use craft::ui::contract::{Bind, Entry, Gap, LeastWidth, MemoProps, Props, Remember, Show, ShowContainer, Sizing, Trigger};
 use craft::ui::display::{Picture, PictureSize};
-use craft::ui::form::{Field, SliderField, SliderFieldLayout};
+use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::{ThumbAspect, ThumbSize};
 use craft::ui::menu::MenuItem;
 use craft::ui::patterns::presets::{PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetSource, PresetState, PresetView};
 use craft::ui::pickers::Select;
 use craft::ui::popover::Popover;
-use craft::ui::runtime::env::{Env, UnitKind};
+use craft::ui::runtime::env::{Env, UnitKind, with_env};
 use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::style::SurfaceKind;
-use craft::ui::text::TextField;
+use craft::ui::text::{NumberField, TextField, UnitPlacement};
+use craft::ui::value_drag::{AngleDial, AngleOrientation, DialLook, DialSize, Slider};
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::brush_ranges::{
@@ -92,6 +94,8 @@ struct SliderRow<'a> {
     value: f64,
     range: RangeInclusive<f64>,
     step: f64,
+    /// The decimals the value shows ("12.0", "60", "1.00")
+    decimals: usize,
     unit: Option<UnitKind>,
     enabled: bool,
     /// Why the row is greyed, shown as its hover text while it is
@@ -104,8 +108,7 @@ struct SliderRow<'a> {
 
 /// Shows `row` and queues its command on every edit
 fn slider(ui: &mut Ui, queue: &Queue, row: SliderRow<'_>) {
-    let SliderRow { label, value, range, step, unit, enabled, why_off, pen, send } = row;
-
+    let SliderRow { label, value, range, step, decimals, unit, enabled, why_off, pen, send } = row;
     // The trailing group runs with the body, so the last run's report stands
     let pen_edit = Cell::new(None::<bool>);
     let mut field = Field::new(t(label)).enabled(enabled);
@@ -119,12 +122,19 @@ fn slider(ui: &mut Ui, queue: &Queue, row: SliderRow<'_>) {
             pen_edit.set(toggled.value().copied());
         });
     }
-
     let shown = field
         .show(ui, |ui, _| {
-            let mut slider = SliderField::new(t(label), Bind::given(value), range.clone()).layout(SliderFieldLayout::Inline).step(step);
+            let mut slider = SliderField::new(t(label), Bind::given(value), range.clone())
+                .layout(SliderFieldLayout::Inline)
+                .step(step)
+                .typed_decimals(decimals)
+                .field_decimals(FieldDecimals::Fixed(decimals));
             if let Some(unit) = unit {
                 slider = slider.unit_kind(unit);
+            }
+            // A percent reads as the bare number ("60"), as the brush rows always did; an angle keeps its sign ("45°")
+            if unit == Some(UnitKind::Percent) {
+                slider = slider.unit_placement(UnitPlacement::After);
             }
             slider.show(ui)
         })
@@ -149,6 +159,7 @@ fn percent_slider(ui: &mut Ui, queue: &Queue, label: &'static str, key: &'static
             value: percent(fraction),
             range: wide(range),
             step: 1.0,
+            decimals: 0,
             unit: Some(UnitKind::Percent),
             enabled: true,
             why_off: None,
@@ -201,6 +212,7 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
                     value: percent(brush.size / MAX_BRUSH_SIZE),
                     range: wide(SIZE_PERCENT),
                     step: 1.0,
+                    decimals: 1,
                     unit: Some(UnitKind::Percent),
                     enabled: true,
                     why_off: None,
@@ -217,6 +229,7 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
                     value: percent(brush.min_size),
                     range: wide(FRACTION_PERCENT),
                     step: 1.0,
+                    decimals: 0,
                     unit: Some(UnitKind::Percent),
                     enabled: brush.size_pressure,
                     why_off: Some("Applies only while pen pressure on Size is on"),
@@ -251,9 +264,9 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
         orientation_fields(&brush) != orientation_fields(&defaults),
         json!({"angle": defaults.angle, "followPath": defaults.follow_path}),
         |ui| {
-            // The stamp with the angle's dial ring over it, beside the Angle slider
+            // The stamp with the angle's dial ring over it, beside the Angle slider: its caption over the track and the
+            // value at the caption line's end, as the Orientation row always read
             let angle = brush.angle;
-            let send = |value: f64| json!({"angle": value});
             Row::new().show(ui, |ui, _| {
                 thumbs
                     .picture(t("Stamp preview"), AppThumbKey::brush(BrushPicture::stamp(&brush, image.as_ref(), text_tint(ui)), BRUSH_SHEET))
@@ -261,24 +274,20 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
                     .checker(false)
                     .extent(PictureSize::Thumb(ThumbSize::Medium))
                     .show(ui);
-                slider(
-                    ui,
-                    &queue,
-                    SliderRow {
-                        label: "Angle",
-                        value: f64::from(brush.angle),
-                        range: wide(ANGLE),
-                        step: 1.0,
-                        unit: Some(UnitKind::Degrees),
-                        enabled: true,
-                        why_off: None,
-                        pen: None,
-                        send: &send,
-                    },
-                );
+                let turned = SliderField::new(t("Angle"), Bind::given(f64::from(angle)), wide(ANGLE))
+                    .layout(SliderFieldLayout::Stacked)
+                    .step(1.0)
+                    .typed_decimals(0)
+                    .field_decimals(FieldDecimals::Fixed(0))
+                    .unit_kind(UnitKind::Degrees)
+                    .show(ui);
+                if let Some(next) = turned.value() {
+                    queue.push(json!({"angle": *next}));
+                }
             });
-            if let Some(next) = Checkbox::new(Bind::given(brush.follow_path)).label(t("Follow Path")).show(ui).value() {
-                queue.push(json!({"followPath": *next}));
+            // An on/off switch, as Follow Path always was
+            if let Some(next) = crate::filter_rows::toggle_row(ui, tr("Follow Path"), brush.follow_path) {
+                queue.push(json!({"followPath": next}));
             }
         },
     );
@@ -345,6 +354,44 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
+/// Keep the dial between the track and the degree field. Zero points up and the fade increases clockwise.
+fn fade_row(ui: &mut Ui, label: &'static str, value: f32, enabled: bool) -> Option<f64> {
+    let mut field = Field::new(t(label)).enabled(enabled);
+    if !enabled {
+        field = field.disabled_reason(t("Fades only while Backface culling is on"));
+    }
+    let value = f64::from(value);
+    let mut edit = None;
+    field.show(ui, |ui, _| {
+        Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
+            let track = Slider::new(Bind::given(value), wide(ANGLE_FADE)).label(t(label)).step(1.0).short(true).sizing(Sizing::FillWidth).show(ui);
+            let dial = with_env(
+                ui,
+                |overrides| {
+                    overrides.values.set(DialSize::Small).set(DialLook::Ring);
+                },
+                |ui| {
+                    AngleDial::new(Bind::given(value))
+                        .range(wide(ANGLE_FADE))
+                        .orientation(AngleOrientation::Clockwise)
+                        .label(crate::i18n::trf("{name} dial", &[("name", &tr(label))]))
+                        .show(ui)
+                },
+            );
+            let number = NumberField::new(t(label), Bind::given(Some(value)))
+                .range(wide(ANGLE_FADE))
+                .step(1.0)
+                .whole_only(true)
+                .unit_kind(UnitKind::Degrees)
+                .sizing(Sizing::Content)
+                .size(ControlSize::Sm)
+                .show(ui);
+            edit = track.value().copied().or_else(|| dial.value().copied()).or_else(|| number.edit.events.landed().copied().flatten());
+        });
+    });
+    edit.filter(|next| *next != value)
+}
+
 /// Alignment, Backface culling with its Angle fade under it, Size Space and Stamp depth
 fn projection_rows(ui: &mut Ui, queue: &Queue, brush: &BrushSettings) {
     let entries: Vec<Entry<u8>> = ALIGNMENTS.iter().enumerate().map(|(at, entry)| Entry::new(at as u8, t(entry.2))).collect();
@@ -363,52 +410,26 @@ fn projection_rows(ui: &mut Ui, queue: &Queue, brush: &BrushSettings) {
     }
 
     let culled = brush.backface_culling;
-    let toggled = Row::new()
-        .show(ui, |ui, _| {
-            Picture::painter(t("Backface culling"), ThumbAspect::SQUARE, move |cx, rect| backface_picture(cx, rect, culled)).show(ui);
-            Checkbox::new(Bind::given(culled)).label(t("Backface culling")).show(ui).value().copied()
-        })
-        .inner
-        .flatten();
+    // Keep the preview outside the field so only the switch inherits the field's label.
+    let mut toggled = None;
+    Row::new().gap(Gap::Tight).show(ui, |ui, _| {
+        Picture::painter(t("Backface culling"), ThumbAspect::SQUARE, move |cx, rect| backface_picture(cx, rect, culled)).show(ui);
+        Field::new(t("Backface culling")).sizing(Sizing::Content).show(ui, |ui, _| {
+            toggled = Switch::new(Bind::given(culled)).size(ControlSize::Sm).show(ui).value().copied();
+        });
+    });
     if let Some(next) = toggled {
         queue.push(json!({"backfaceCulling": next}));
     }
 
     // Faces only fade towards their edge while backfaces are culled
     let (from, to) = brush.angle_fade;
-    let why = "Fades only while Backface culling is on";
-    let fade_from = |value: f64| json!({"angleFade": [value, f64::from(to)]});
-    slider(
-        ui,
-        queue,
-        SliderRow {
-            label: "Angle fade from",
-            value: f64::from(from),
-            range: wide(ANGLE_FADE),
-            step: 1.0,
-            unit: Some(UnitKind::Degrees),
-            enabled: culled,
-            why_off: Some(why),
-            pen: None,
-            send: &fade_from,
-        },
-    );
-    let fade_to = |value: f64| json!({"angleFade": [f64::from(from), value]});
-    slider(
-        ui,
-        queue,
-        SliderRow {
-            label: "Angle fade to",
-            value: f64::from(to),
-            range: wide(ANGLE_FADE),
-            step: 1.0,
-            unit: Some(UnitKind::Degrees),
-            enabled: culled,
-            why_off: Some(why),
-            pen: None,
-            send: &fade_to,
-        },
-    );
+    if let Some(value) = fade_row(ui, "Angle fade from", from, culled) {
+        queue.push(json!({"angleFade": [value, to]}));
+    }
+    if let Some(value) = fade_row(ui, "Angle fade to", to, culled) {
+        queue.push(json!({"angleFade": [from, value]}));
+    }
 
     let spaces = [Entry::new(0u8, t("Object")), Entry::new(1, t("Viewport"))];
     let space = Field::new(t("Size Space"))
@@ -428,6 +449,7 @@ fn projection_rows(ui: &mut Ui, queue: &Queue, brush: &BrushSettings) {
             value: f64::from(brush.depth),
             range: wide(STAMP_DEPTH),
             step: 0.01,
+            decimals: 2,
             unit: None,
             enabled: true,
             why_off: None,
@@ -588,6 +610,6 @@ fn run_popover_work(app: &mut TextureCraftApp, work: &PopoverWork) -> bool {
 
 /// The sRGB text ink the brush pictures are drawn in on their well, so they read in every theme
 fn text_tint(ui: &Ui) -> [u8; 3] {
-    let ink = ui.visuals().text_color();
+    let ink = craft::ui::style::rgba_color(Env::of(ui).tokens.color.text.normal);
     [ink.r(), ink.g(), ink.b()]
 }

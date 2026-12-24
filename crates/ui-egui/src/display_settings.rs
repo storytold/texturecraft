@@ -12,7 +12,7 @@ use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::UnitKind;
 use craft::ui::sections::{JumpSection, JumpTabs, Section};
-use craft::ui::text::TextField;
+use craft::ui::text::{TextField, UnitPlacement};
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::ViewMode;
@@ -106,8 +106,10 @@ fn slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f6
 /// A percent row over a fraction (0..1) shown as 0..100: the edited fraction
 fn percent(ui: &mut Ui, label: &'static str, fraction: f32, enabled: bool) -> Option<f32> {
     let mut value = f64::from(fraction) * 100.0;
+    // The bare number ("35"), as the panel's percent rows always read
     let out = SliderField::new(tr(label), Bind::bound(&mut value), 0.0..=100.0)
         .unit_kind(UnitKind::Percent)
+        .unit_placement(UnitPlacement::After)
         .typed_decimals(0)
         .field_decimals(FieldDecimals::Fixed(0))
         .enabled(enabled)
