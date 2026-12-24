@@ -2,6 +2,7 @@
 //! file (and collection) in the system's font folders, read from each file's `name` table only,
 //! so listing hundreds of fonts stays quick. Native only; the browser has no font folders.
 
+use craft::font_catalog::{FontEnv, font_store_dir};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -37,8 +38,25 @@ fn font_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// The folders installed fonts are read from: the system's, then the user's own.
+/// The folders installed fonts are read from: the system's, then the user's own (the Craft font store last).
 pub fn font_folders() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (system, mut user) = platform_font_folders();
+    user.extend(craft_font_stores(&FontEnv::from_process()));
+    (system, user)
+}
+
+/// The Craft font store, where "Keep in Craft apps only" fonts live. A Flatpak's grant mounts the host's store under the
+/// sandbox's own `XDG_DATA_HOME` and at its host path, so `~/.local/share/craft-fonts` is searched there too.
+fn craft_font_stores(env: &FontEnv) -> Vec<PathBuf> {
+    let mut stores: Vec<PathBuf> = font_store_dir(env).into_iter().collect();
+    if env.flatpak && env.font_store.is_none() {
+        stores.extend(env.home.as_ref().map(|home| home.join(".local/share/craft-fonts")));
+    }
+    stores.dedup();
+    stores
+}
+
+fn platform_font_folders() -> (Vec<PathBuf>, Vec<PathBuf>) {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(windows) {
         let system = vec![PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts")];
@@ -150,6 +168,24 @@ fn name_string(table: &[u8], id: u16) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft::font_catalog::Os;
+
+    #[test]
+    fn font_folders_include_the_craft_font_store() {
+        let store = tempfile::tempdir().unwrap();
+        let env = FontEnv { font_store: Some(store.path().to_path_buf()), flatpak: true, ..FontEnv::default() };
+        assert_eq!(craft_font_stores(&env), vec![store.path().to_path_buf()]);
+    }
+
+    #[test]
+    fn flatpak_searches_both_font_mounts() {
+        let home = tempfile::tempdir().unwrap();
+        let private = home.path().join(".var/app/ai.storyteller.texturecraft/data");
+        let env = FontEnv { os: Os::Unix, home: Some(home.path().to_path_buf()), xdg_data_home: Some(private.clone()), flatpak: true, ..FontEnv::default() };
+        assert_eq!(craft_font_stores(&env), vec![private.join("craft-fonts"), home.path().join(".local/share/craft-fonts")]);
+        let outside = FontEnv { flatpak: false, ..env };
+        assert_eq!(craft_font_stores(&outside), vec![private.join("craft-fonts")]);
+    }
 
     /// A `name` table with the given (platform, language, name id, bytes) records.
     fn name_table(records: &[(u16, u16, u16, Vec<u8>)]) -> Vec<u8> {
