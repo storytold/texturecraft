@@ -439,6 +439,9 @@ fn rows_list(
         SetListMode::Painting => SelectMode::Single,
         SetListMode::Baking => SelectMode::Multi,
     };
+    // The Painting selection can be a UV tile; its parent remains the current texture set.
+    let current = selection.lead.filter(|_| mode == SetListMode::Painting).map(|key| RowKey::Set(key.set()));
+    let root_size_look = if mode == SetListMode::Painting { SelectLook::Mark } else { SelectLook::Quiet };
     let editing = view.editing;
     let focus_editor = view.focus_editor;
 
@@ -448,6 +451,7 @@ fn rows_list(
         .id_salt(("texture_set_list", owner))
         .select(select_mode)
         .selection(Bind::given(selection))
+        .current(current)
         // A Cmd/Ctrl click in the Baking list picks that set alone, as a plain click does: only Shift makes a range
         .command_click(mode == SetListMode::Baking)
         .tree(true)
@@ -465,6 +469,7 @@ fn rows_list(
                 None => {
                     let mut item = ListRow::new(row.name.clone())
                         .depth(0)
+                        .layer(true)
                         .cells(icx.cells())
                         .state(icx.row.clone())
                         .toggle(ToggleCell::eye(EYE, row.visible).name(tr("Show or hide the texture set")));
@@ -476,12 +481,12 @@ fn rows_list(
                         item = item.toggle(ToggleCell::check(INCLUDE, ToggleState::of(row.include), tr("Include {row} in bake")));
                     } else {
                         let name = trf("Shader of {name}", &[("name", &row.name)]);
-                        item = item.optional_field(Select::new(name, Bind::given(0_u8), &shader).look(SelectLook::Quiet), |_| {});
+                        item = item.optional_field(Select::new(name, Bind::given(0_u8), &shader).look(SelectLook::Mark), |_| {});
                     }
                     let size_name = trf("Size of {name}", &[("name", &row.name)]);
                     // Each size shows as wide as its face, as production's size menus did, so a row's longest entry
                     // ("Remove resolution override") never pushes the field over the row's checks
-                    item = item.trailing_field(Select::new(size_name, Bind::given(row.width), sizes).look(SelectLook::Quiet), move |shown| {
+                    item = item.trailing_field(Select::new(size_name, Bind::given(row.width), sizes).look(root_size_look), move |shown| {
                         if let Some(width) = shown.events.committed() {
                             actions.borrow_mut().push(Action::Resize(ts, *width));
                         }
@@ -650,9 +655,9 @@ fn tile_size_entries(mode: SetListMode, row: &SetRow, overridden: Option<u32>) -
 
 #[cfg(test)]
 mod tests {
-    use egui::vec2;
+    use egui::{Rect, Role, Shape, epaint::RectShape, vec2};
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
     use serde_json::json;
     use texturecraft_engine::core::project::{MAX_RESOLUTION, MIN_RESOLUTION};
 
@@ -669,6 +674,58 @@ mod tests {
             .build_eframe(|context| TextureCraftApp::new(context, session));
         harness.run_steps(4);
         harness
+    }
+
+    fn collect_rects<'a>(shape: &'a Shape, clip: Rect, out: &mut Vec<(Rect, &'a RectShape)>) {
+        match shape {
+            Shape::Rect(rect) => out.push((clip, rect)),
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect_rects(shape, clip, out)),
+            Shape::PaintChunk(shapes) => shapes.iter().for_each(|shape| collect_rects(&shape.shape, clip.intersect(shape.clip_rect), out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn the_current_texture_set_is_framed_and_filled_behind_its_selects() {
+        let mut harness = harness("material_ball");
+        // Give the optional shader select room to show beside the size select.
+        harness.set_size(vec2(2200.0, 2400.0));
+        harness.run_steps(4);
+        let session = &harness.state().session;
+        let name = &session.doc.project.texture_sets[session.ts()].name;
+        let item = harness.get_by_role_and_label(Role::TreeItem, name);
+        assert_eq!(item.accesskit_node().is_selected(), Some(true));
+        assert_eq!(item.accesskit_node().aria_current(), Some(egui::accesskit::AriaCurrent::Page));
+        let row = item.rect();
+        let centers = ["Size of {name}", "Shader of {name}"].map(|label| {
+            let label = crate::i18n::trf(label, &[("name", name)]);
+            harness.get_by_role_and_label(Role::ComboBox, &label).rect().center()
+        });
+
+        let output = harness.output();
+        let mut rects = Vec::new();
+        output.shapes.iter().for_each(|shape| collect_rects(&shape.shape, shape.clip_rect, &mut rects));
+        let spans_row = |clip: Rect, rect: &RectShape| {
+            (rect.rect.left() - row.left()).abs() <= 2.0
+                && (rect.rect.right() - row.right()).abs() <= 2.0
+                && (rect.rect.center().y - row.center().y).abs() <= 2.0
+                && centers.iter().all(|&center| rect.rect.intersect(clip).contains(center))
+        };
+        let fill =
+            rects.iter().position(|&(clip, rect)| spans_row(clip, rect) && rect.fill.a() > 0).expect("the selected fill spans the row behind both selects");
+        assert!(
+            rects.iter().any(|&(clip, rect)| spans_row(clip, rect)
+                && rect.stroke.width > 0.0
+                && rect.stroke.color.a() > 0
+                && rect.stroke.color.r() > rect.stroke.color.b()),
+            "the current set has a visible copper outline across the row"
+        );
+        assert!(
+            !rects[fill + 1..].iter().any(|&(clip, rect)| rect.fill.a() == 255
+                && rect.rect.width() < row.width() - 4.0
+                && centers.iter().any(|&center| rect.rect.intersect(clip).contains(center))),
+            "the resting selects leave the selected fill visible"
+        );
     }
 
     #[test]

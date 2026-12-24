@@ -6,10 +6,10 @@ use craft::behavior::{EditEvent, IconId, Mixed, keyed};
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{
-    Bind, Entry, FieldLayout, MemoProps, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, Trigger,
+    Bind, Entry, FieldLayout, LabelScheme, MemoProps, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, Trigger,
 };
 use craft::ui::display::Text;
-use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
+use craft::ui::form::{Field, FieldDecimals, FieldGroup, SliderField, SliderFieldLayout};
 use craft::ui::layout_components::Row;
 use craft::ui::list::{List, ListRow};
 use craft::ui::menu::Menu;
@@ -72,9 +72,21 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         Panel::new(tr("Texture Set Settings"))
             .id_salt(("texture_set_settings", ts))
             .show(ui, |ui, _| {
-                let mut edits = Section::new(tr("General Properties")).show(ui, |ui, _| general(ui, ts, &set, tile, &sizes)).inner.unwrap_or_default();
-                edits.extend(Section::new(tr("Channels")).show(ui, |ui, _| channels(ui, app, ts, &set)).inner.unwrap_or_default());
-                edits.extend(Section::new(tr("Mesh Maps")).show(ui, |ui, _| mesh_maps(ui, app, ts, &set)).inner.unwrap_or_default());
+                let mut edits = Section::fixed(tr("General Properties").to_uppercase())
+                    .show(ui, |ui, _| {
+                        FieldGroup::new(tr("General Properties")).labels(LabelScheme::Inspector).show(ui, |ui, _| general(ui, ts, &set, tile, &sizes)).inner
+                    })
+                    .inner
+                    .flatten()
+                    .unwrap_or_default();
+                edits.extend(
+                    Section::fixed(tr("Channels").to_uppercase())
+                        .show(ui, |ui, _| FieldGroup::new(tr("Channels")).labels(LabelScheme::Inspector).show(ui, |ui, _| channels(ui, app, ts, &set)).inner)
+                        .inner
+                        .flatten()
+                        .unwrap_or_default(),
+                );
+                edits.extend(Section::fixed(tr("Mesh Maps").to_uppercase()).show(ui, |ui, _| mesh_maps(ui, app, ts, &set)).inner.unwrap_or_default());
                 edits
             })
             .inner
@@ -95,7 +107,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// Name, description, size (of the UV tile picked in the list, else of the set), UV tiles and shader
 fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &[Entry<u32>]) -> Vec<Edit> {
     let mut edits = Vec::new();
-    Field::new(tr("Name")).value(set.name.clone()).show(ui, |ui, _| {
+    Field::new(tr("Name")).value(set.name.clone()).layout(FieldLayout::Beside).show(ui, |ui, _| {
         Text::new(set.name.clone()).show(ui);
     });
 
@@ -114,7 +126,7 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
 
     if let Some(udim) = tile {
         let label = trf("Size of UV tile {udim}", &[("udim", &udim)]);
-        if let Some(size) = select_row_in(ui, label, set.tile_resolution(udim), sizes, FieldLayout::Above) {
+        if let Some(size) = select_row_in(ui, label, set.tile_resolution(udim), sizes, FieldLayout::Beside) {
             edits.push(Edit::Run("textureSet.tile.resolution", json!({"ts": ts, "tile": udim, "resolution": size})));
         }
     } else {
@@ -137,7 +149,7 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
 fn size_pair(ui: &mut Ui, ts: usize, set: &TextureSet, sizes: &[Entry<u32>]) -> Option<Edit> {
     let square = set.resolution == set.height();
     Field::new(tr("Size"))
-        .layout(FieldLayout::Above)
+        .layout(FieldLayout::Beside)
         .show(ui, |ui, _| {
             Row::new()
                 .show(ui, |ui, _| {
@@ -169,10 +181,60 @@ fn size_pair(ui: &mut Ui, ts: usize, set: &TextureSet, sizes: &[Entry<u32>]) -> 
         .flatten()
 }
 
+/// Keep the whole caption beside the slider and numeric input when the three controls fit.
+fn height_strength_edit(ui: &mut Ui, ts: usize, strength: f32) -> Vec<EditEvent<f64>> {
+    use craft::behavior::{Flow, Proposal};
+    use craft::ui::runtime::env::Env;
+    use craft::ui::style::TypeRole;
+    use craft::ui::value_drag::Slider;
+    use egui::{Sense, vec2};
+
+    let label = tr("Height to normal strength");
+    let value = f64::from(strength);
+    let range = f64::from(*HEIGHT_STRENGTH_RANGE.start())..=f64::from(*HEIGHT_STRENGTH_RANGE.end());
+    let make_slider = || {
+        SliderField::new(label, Bind::given(value), range.clone())
+            .layout(SliderFieldLayout::Inline)
+            .field_decimals(FieldDecimals::Fixed(2))
+            .edit_target(("tss_height_strength", ts))
+    };
+    let mut slider = make_slider();
+
+    let mut caption = Text::new(label).role(TypeRole::Label);
+    let caption_size = caption.measure_in(ui, Proposal::Ideal);
+    let control_size = slider.measure_in(ui, Proposal::Ideal);
+    let track_size = Slider::new(Bind::given(value), range.clone()).measure_in(ui, Proposal::Ideal);
+    let width = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    let control_width = width - caption_size.x - gap;
+
+    // The pinned SliderField measures its ideal track even when asked for its minimum.
+    // Keep its measured number field and gap, and allow its track to shrink to a usable size.
+    let minimum_track = track_size.y.max(32.0);
+    let minimum_control = control_size.x - track_size.x + minimum_track;
+    if !(minimum_control..control_size.x).contains(&control_width) {
+        return Field::new(label)
+            .layout(FieldLayout::Beside)
+            .show(ui, |ui, _| make_slider().show(ui).edit.events.into_iter().collect())
+            .inner
+            .unwrap_or_default();
+    }
+
+    let height = caption_size.y.max(control_size.y);
+    let (row, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let direction = Env::of(ui).direction;
+    let (caption_column, rest) = Flow::new(row, direction.is_rtl()).take_start(caption_size.x);
+    let (_, controls) = rest.take_start(gap);
+    let caption_rect = Rect::from_center_size(caption_column.center(), caption_size);
+    let control_rect = Rect::from_center_size(controls.rect().center(), vec2(control_width, control_size.y));
+    caption.show_at(ui, caption_rect);
+    slider.show_at(ui, control_rect).edit.events.into_iter().collect()
+}
+
 /// Add or remove channels, a row per channel (name, format and its menu, remove), then how they mix
 fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> Vec<Edit> {
     let mut edits = Vec::new();
-    if Button::new(tr("Add or remove channels")).icon(IconId::new("list_plus")).show(ui).clicks > 0 {
+    if Button::new(tr("Add or remove channels")).icon(IconId::new("list_plus")).sizing(Sizing::FillWidth).show(ui).clicks > 0 {
         edits.push(Edit::Channels);
     }
     edits.extend(channel_list(ui, ts, set));
@@ -188,18 +250,7 @@ fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> 
     }
 
     // A drag is one gesture: its first change opens the undo step and the rest merge into it
-    let range = f64::from(*HEIGHT_STRENGTH_RANGE.start())..=f64::from(*HEIGHT_STRENGTH_RANGE.end());
-    let strength = Field::new(tr("Height to normal strength"))
-        .show(ui, |ui, _| {
-            let dragged = SliderField::new(tr("Height to normal strength"), Bind::given(f64::from(set.height_strength)), range.clone())
-                .layout(SliderFieldLayout::Inline)
-                .field_decimals(FieldDecimals::Fixed(2))
-                .edit_target(("tss_height_strength", ts))
-                .show(ui);
-            dragged.edit.events.into_iter().collect::<Vec<EditEvent<f64>>>()
-        })
-        .inner
-        .unwrap_or_default();
+    let strength = height_strength_edit(ui, ts, set.height_strength);
     for (strength, merge) in merged(ui.ctx(), &strength) {
         edits.push(Edit::Run("textureSet.settings", json!({"ts": ts, "heightStrength": strength as f32, "merge": merge})));
     }
@@ -209,6 +260,7 @@ fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> 
     let occlusion = AoMixing::ALL.map(|mixing| Entry::new(mixing, tr(if mixing == AoMixing::Multiply { "Multiply" } else { "None" })));
     let label = tr("Ambient occlusion mixing");
     let picked = Field::new(label)
+        .layout(FieldLayout::Beside)
         .show(ui, |ui, _| {
             let select = Select::new(label, Bind::given(set.ao_mixing), &occlusion);
             let select = if has_occlusion {
@@ -254,10 +306,8 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
         let (_, channel, format) = rows[*key];
         let name = tr(channel.label());
         let gear = IconButton::new(IconId::new("settings")).label(trf("{channel} format", &[("channel", &name)]));
-        let mut row = ListRow::new(name).strong(true).layer(true).detail(format.label()).trailing_field(gear, move |out| {
-            gear_sink.borrow_mut().push((channel, format, out.response.clone()));
-        });
         let remove = IconButton::new(IconId::new("close")).label(trf("Remove {channel}", &[("channel", &name)]));
+        let mut row = ListRow::new(name).strong(true).layer(true);
         if channel == Channel::BaseColor {
             // Base color cannot be removed: its row keeps the remove button's room, so its format lines up with the others'
             row = row.trailing_space(remove);
@@ -268,7 +318,11 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
                 }
             });
         }
-        row
+        // Trailing items are arranged from outermost to innermost, leaving the format text before the gear.
+        row.trailing_field(gear, move |out| {
+            gear_sink.borrow_mut().push((channel, format, out.response.clone()));
+        })
+        .trailing(format.label())
     });
 
     let mut edits = Vec::new();
@@ -296,7 +350,7 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
 /// baked map, and a shelf image dropped on the slot becomes the map
 fn mesh_maps(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> Vec<Edit> {
     let mut edits = Vec::new();
-    if Button::new(tr("Bake Mesh Maps")).icon(IconId::new("atom")).show(ui).clicks > 0 {
+    if Button::new(tr("Bake Mesh Maps")).icon(IconId::new("atom")).sizing(Sizing::FillWidth).show(ui).clicks > 0 {
         edits.push(Edit::Invoke("ui.mode.bake"));
     }
     let tabs = [PickerTab {
@@ -391,7 +445,10 @@ pub(crate) fn resolutions() -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
-    use egui::vec2;
+    use craft::theme::Variant;
+    use craft::ui::runtime::env::Env;
+    use craft::ui::style::rgba_color;
+    use egui::{Color32, epaint::ClippedShape, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
@@ -461,6 +518,115 @@ mod tests {
     }
 
     #[test]
+    fn texture_set_settings_keep_the_three_open_caps_headings() {
+        let harness = harness("material_ball");
+        for heading in ["GENERAL PROPERTIES", "CHANNELS", "MESH MAPS"] {
+            assert!(harness.query_by_role_and_label(egui::Role::Heading, heading).is_some(), "the settings panel shows {heading}");
+        }
+    }
+
+    #[test]
+    fn settings_captions_share_rows_with_their_controls() {
+        let harness = harness("material_ball");
+        for (label, control_role) in [("Normal mixing", egui::Role::ComboBox), ("Height to normal strength", egui::Role::Slider)] {
+            let caption = harness.get_by_role_and_label(egui::Role::Label, label).rect();
+            let control = harness.get_by_role_and_label(control_role, label).rect();
+            assert!(caption.right() < control.left(), "{label} caption sits before its control: {caption:?}, {control:?}");
+            assert!((caption.center().y - control.center().y).abs() <= 1.0, "{label} shares a row with its control: {caption:?}, {control:?}");
+        }
+
+        let track = harness.get_by_role_and_label(egui::Role::Slider, "Height to normal strength").rect();
+        let value = harness.get_by_role_and_label(egui::Role::SpinButton, "Height to normal strength").rect();
+        assert!(track.width() >= 32.0, "Height keeps usable pointer travel: {track:?}");
+        assert!(track.right() <= value.left(), "Height has separate slider and numeric controls: {track:?}, {value:?}");
+        assert!((track.center().y - value.center().y).abs() <= 1.0, "Height's number stays on the slider row: {track:?}, {value:?}");
+
+        let normal_caption = harness.get_by_role_and_label(egui::Role::Label, "Normal mixing").rect();
+        let normal_control = harness.get_by_role_and_label(egui::Role::ComboBox, "Normal mixing").rect();
+        let padding_caption = harness.get_by_role_and_label(egui::Role::Label, "UV padding").rect();
+        let padding_control = harness.get_by_role_and_label(egui::Role::ComboBox, "UV padding").rect();
+        assert!(
+            (normal_control.left() - padding_control.left()).abs() <= 0.5,
+            "channel selectors share a control column: {normal_control:?}, {padding_control:?}"
+        );
+        assert!((normal_caption.min.x - padding_caption.min.x).abs() <= 0.5, "channel captions start in one column: {normal_caption:?}, {padding_caption:?}");
+        assert!((padding_caption.center().y - padding_control.center().y).abs() <= 1.0, "UV padding shares a row: {padding_caption:?}, {padding_control:?}");
+    }
+
+    #[test]
+    fn height_strength_uses_one_row_when_it_fits_in_either_direction() {
+        use craft::ui::runtime::env::{Direction, with_env};
+
+        let name = "Height to normal strength";
+        for (width, beside) in [(180.0, false), (288.0, true), (460.0, true)] {
+            for direction in [Direction::Ltr, Direction::Rtl] {
+                let mut harness = Harness::builder().with_size(vec2(width, 160.0)).with_context_setup(crate::framework::install_headless).build_ui(move |ui| {
+                    with_env(
+                        ui,
+                        |scope| scope.direction = Some(direction),
+                        |ui| {
+                            height_strength_edit(ui, 0, 1.0);
+                        },
+                    );
+                });
+                harness.run_steps(4);
+                let caption = harness.get_by_role_and_label(egui::Role::Label, name).rect();
+                let track = harness.get_by_role_and_label(egui::Role::Slider, name).rect();
+                let value = harness.get_by_role_and_label(egui::Role::SpinButton, name).rect();
+
+                assert!(track.width() >= 32.0, "{width} {direction:?}: {track:?}");
+                assert!(!track.intersects(value), "{width} {direction:?}: {track:?}, {value:?}");
+                assert_eq!(track.center().y, value.center().y);
+                if beside {
+                    let controls = track.union(value);
+                    assert!(
+                        if direction.is_rtl() { controls.right() <= caption.left() } else { caption.right() <= controls.left() },
+                        "{width} {direction:?}: caption {caption:?}, controls {controls:?}"
+                    );
+                    assert!((caption.center().y - track.center().y).abs() <= 1.0);
+                } else {
+                    assert!(caption.bottom() <= track.top(), "{width} {direction:?}: caption {caption:?}, track {track:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn settings_paint_the_reviewed_captions_without_colons() {
+        let mut harness = harness("material_ball");
+        harness.state_mut().ui.prefs.language = "en".into();
+        harness.run_steps(4);
+
+        let painted: Vec<_> = painted_shapes(&harness.output().shapes)
+            .filter_map(|(clip, transform, shape)| {
+                let egui::Shape::Text(text) = shape else { return None };
+                let bounds = transform * text.visual_bounding_rect();
+                (bounds.is_positive() && clip.contains_rect(bounds)).then_some((text.galley.text(), bounds))
+            })
+            .collect();
+
+        for label in ["Name", "Normal mixing", "Height to normal strength"] {
+            let nearby: Vec<_> = harness
+                .query_all_by_role_and_label(egui::Role::Label, label)
+                .flat_map(|node| {
+                    let caption = node.rect().expand(2.0);
+                    painted.iter().filter_map(move |(text, bounds)| caption.contains_rect(*bounds).then_some(*text))
+                })
+                .collect();
+            assert!(nearby.contains(&label), "expected visible caption {label:?} without a colon; found {nearby:?}");
+        }
+    }
+
+    #[test]
+    fn the_channel_format_gear_precedes_remove() {
+        let harness = harness("material_ball");
+        let gear = harness.get_by_role_and_label(egui::Role::Button, "Roughness format").rect();
+        let remove = harness.get_by_role_and_label(egui::Role::Button, "Remove Roughness").rect();
+        assert!(gear.right() < remove.left(), "the channel format gear stands to the left of remove");
+        assert!(harness.query_by_role_and_label(egui::Role::Button, "Remove Base color").is_none());
+    }
+
+    #[test]
     fn a_uv_tile_picked_in_the_list_is_what_size_edits() {
         let mut harness = harness("udim_plane");
         let tiles = harness.state().session.doc.project.texture_sets[0].uv_tiles.clone();
@@ -477,15 +643,112 @@ mod tests {
     }
 
     #[test]
+    fn the_channels_and_bake_actions_fill_their_sections() {
+        let harness = harness("material_ball");
+        for (section, label) in [("CHANNELS", "Add or remove channels"), ("MESH MAPS", "Bake Mesh Maps")] {
+            let section = harness.get_by_role_and_label(egui::Role::Group, section);
+            let body = section.rect();
+            let button = section.get_by_role_and_label(egui::Role::Button, label).rect();
+            assert!(
+                (button.left() - body.left()).abs() <= 2.0 && (button.right() - body.right()).abs() <= 2.0,
+                "{label} fills its section: button {button:?}, section {body:?}"
+            );
+        }
+    }
+
+    fn painted_shapes(shapes: &[ClippedShape]) -> impl Iterator<Item = (Rect, egui::emath::TSTransform, &egui::Shape)> {
+        let mut pending: Vec<_> = shapes.iter().map(|clipped| (clipped.clip_rect, clipped.transform_after_tessellation, &clipped.shape)).collect();
+        std::iter::from_fn(move || {
+            while let Some((clip, transform, shape)) = pending.pop() {
+                match shape {
+                    egui::Shape::Vec(children) => pending.extend(children.iter().map(|shape| (clip, transform, shape))),
+                    egui::Shape::PaintChunk(children) => pending.extend(
+                        children
+                            .iter()
+                            .map(|child| (clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation, &child.shape)),
+                    ),
+                    _ => return Some((clip, transform, shape)),
+                }
+            }
+            None
+        })
+    }
+
+    fn painted_button_fill(shapes: &[ClippedShape], button: Rect, pixels_per_point: f32) -> Option<Color32> {
+        // The surface painter rounds the face to physical pixels; the accessibility bounds are unrounded.
+        let pixel = 1.0 / pixels_per_point;
+        let interior = button.shrink(pixel);
+        painted_shapes(shapes).find_map(|(clip, transform, shape)| {
+            let egui::Shape::Rect(face) = shape else { return None };
+            let bounds = transform * face.rect;
+            (face.fill.a() > 0
+                && face.blur_width == 0.0
+                && clip.contains_rect(interior)
+                && (bounds.min - button.min).length() <= pixel
+                && (bounds.max - button.max).length() <= pixel
+                && bounds.contains_rect(interior))
+            .then_some(face.fill)
+        })
+    }
+
+    #[test]
     fn the_channel_window_marks_unread_material_channels_but_not_user_channels() {
         let mut harness = harness("material_ball");
         click(&mut harness, egui::Role::Button, "Add or remove channels");
 
         // The dialog opens on the frame after the click and lays itself out before its checks are in the tree
         harness.run_steps(4);
-        let marked = |label: &str| harness.get_by_role_and_label(egui::Role::CheckBox, label).accesskit_node().description().is_some();
+        let dialog = harness.get_by_role_and_label(egui::Role::Dialog, "Add or remove channels").rect();
+        assert!((dialog.width() - 970.0).abs() <= 4.0, "the channel dialog takes its reference width: {dialog:?}");
+        let marked = |label: &str| {
+            let row_y = harness.get_by_role_and_label(egui::Role::CheckBox, label).rect().center().y;
+            harness.query_all_by_label("Not used by the shader").any(|marker| (marker.rect().center().y - row_y).abs() <= 1.0)
+        };
 
+        let base_weight = harness.get_by_role_and_label(egui::Role::CheckBox, "Base weight");
+        assert_eq!(base_weight.accesskit_node().description().as_deref(), Some("Not used by the shader"));
         assert!(marked("Base weight"), "a channel the shader ignores is marked");
-        assert!(!marked("User0"), "a user channel is not");
+        let user = harness.get_by_role_and_label(egui::Role::CheckBox, "User0");
+        assert!(user.accesskit_node().description().is_none(), "a user channel is not marked");
+
+        let apply = harness.get_by_role_and_label(egui::Role::Button, "Apply").rect();
+        let cancel = harness.get_by_role_and_label(egui::Role::Button, "Cancel").rect();
+        let all_sets = harness.get_by_role_and_label(egui::Role::CheckBox, "Apply to all Texture Sets").rect();
+        assert!(all_sets.right() < cancel.left() && cancel.right() < apply.left(), "the footer reads Apply to all Texture Sets, Cancel, then Apply");
+        assert!((0.0..=48.0).contains(&(dialog.right() - apply.right())), "the action buttons stay at the dialog's right edge: {dialog:?}, {apply:?}");
+
+        let x = |label: &str| harness.get_by_role_and_label(egui::Role::CheckBox, label).rect().left();
+        assert!(x("Base color") < x("Coat weight") && x("Coat weight") < x("Height") && x("Height") < x("User0"));
+        for title in ["BASE", "COAT", "GEOMETRY", "USER"] {
+            assert!(harness.query_by_label(title).is_some(), "the dialog shows the open {title} group");
+        }
+
+        // Neutral outlined buttons have no fill at rest, so hover each action without changing focus or activating it
+        let env = Env::of_root(&harness.ctx);
+        let tokens = env.tokens.tokens().as_ref();
+        let [neutral, primary] = [Variant::SECONDARY, Variant::PRIMARY].map(|variant| rgba_color(variant.resolve(tokens).fill.hover));
+        assert_ne!(neutral, primary, "the test theme distinguishes neutral and primary hover fills");
+        for label in ["Cancel", "Apply"] {
+            harness.hover_at(harness.get_by_role_and_label(egui::Role::Button, label).rect().center());
+            harness.run_steps(4);
+            let button = harness.get_by_role_and_label(egui::Role::Button, label).rect();
+            let fill = painted_button_fill(&harness.output().shapes, button, harness.output().pixels_per_point);
+            assert_eq!(fill, Some(neutral), "{label} paints a neutral button face under the pointer");
+        }
+    }
+
+    #[test]
+    fn the_channel_window_fits_a_narrow_viewport() {
+        let mut harness = harness("material_ball");
+        harness.set_size(vec2(760.0, 2400.0));
+        harness.run_steps(4);
+        let ctx = harness.ctx.clone();
+        crate::channel_manager::open(harness.state_mut(), &ctx, 0);
+        harness.run_steps(4);
+
+        let dialog = harness.get_by_role_and_label(egui::Role::Dialog, "Add or remove channels").rect();
+        let viewport = ctx.content_rect();
+        assert!(viewport.contains_rect(dialog), "the channel dialog stays inside the viewport: {dialog:?}");
+        assert!((dialog.width() - (viewport.width() - 24.0)).abs() <= 4.0, "the narrow dialog keeps its reference side margins: {dialog:?}");
     }
 }
