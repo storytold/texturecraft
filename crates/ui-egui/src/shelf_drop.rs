@@ -31,6 +31,7 @@ pub(crate) enum AssetZone {
 pub(crate) struct ShelfDrop {
     pub(crate) asset: Asset,
     pub(crate) set: Option<usize>,
+    part: Option<String>,
     pub(crate) at: Pos2,
 }
 
@@ -53,10 +54,28 @@ pub(crate) fn slot_takes(zone: AssetZone) -> impl Fn(&ShelfDrag) -> bool {
     move |drag| takes(zone, &drag.asset)
 }
 
-/// The texture set of the surface at `point` in the 3D view whose rect is `rect`.
-fn set_at(app: &TextureCraftApp, rect: Rect, point: Pos2) -> Option<usize> {
+fn ctrl_at_drop(app: &TextureCraftApp, ui: &Ui) -> bool {
+    // Drop delivery can happen after the frame in which Ctrl was released
+    let mods = drag::drop_modifiers(ui.ctx());
+    if app.bindings.platform().is_mac() { mods.ctrl } else { mods.cmd }
+}
+
+/// The set and optional mesh part to highlight or apply to, using the same hit on hover and release
+fn surface_at(app: &TextureCraftApp, rect: Rect, point: Pos2, on_part: bool) -> Option<(usize, Option<usize>)> {
     let local = point - rect.min;
-    app.session.texture_set_at(Vec2::new(local.x, local.y), app.session.viewport)
+    let hit = app.session.pick(Vec2::new(local.x, local.y), app.session.viewport)?;
+    let set = app.session.texture_set_of_material(hit.material)?;
+    if on_part {
+        let first = hit.tri.saturating_mul(3);
+        let index = app
+            .session
+            .mesh
+            .submeshes
+            .iter()
+            .position(|part| part.material == hit.material && part.start <= first && first < part.start.saturating_add(part.count))?;
+        return Some((set, Some(index)));
+    }
+    Some((set, None))
 }
 
 /// A view as the framework's drop target of shelf drags.
@@ -64,6 +83,7 @@ struct ViewTarget<'a> {
     app: &'a TextureCraftApp,
     rect: Rect,
     zone: AssetZone,
+    ctrl: bool,
 }
 
 impl DropTarget<ShelfDrag> for ViewTarget<'_> {
@@ -75,8 +95,13 @@ impl DropTarget<ShelfDrag> for ViewTarget<'_> {
         }
 
         // The background of the 3D view takes nothing
-        let set = if self.zone == AssetZone::View3d && payload.asset.goes_onto_set() { Some(set_at(self.app, self.rect, at)?) } else { None };
-        Some(ShelfDrop { asset: payload.asset.clone(), set, at })
+        let (set, part) = if self.zone == AssetZone::View3d && payload.asset.goes_onto_set() {
+            let (set, part) = surface_at(self.app, self.rect, at, self.ctrl && payload.asset.is_material())?;
+            (Some(set), part.map(|index| self.app.session.mesh.submeshes[index].name.clone()))
+        } else {
+            (None, None)
+        };
+        Some(ShelfDrop { asset: payload.asset.clone(), set, part, at })
     }
 
     fn mark(&self, _: &ShelfDrop) -> DropMark {
@@ -86,7 +111,7 @@ impl DropTarget<ShelfDrag> for ViewTarget<'_> {
 
 /// The shelf drop released over the view `rect` on `layer`, once, on the release.
 pub(crate) fn view_target(app: &TextureCraftApp, ui: &mut Ui, layer: UiLayer, rect: Rect, zone: AssetZone) -> Option<ShelfDrop> {
-    let target = ViewTarget { app, rect, zone };
+    let target = ViewTarget { app, rect, zone, ctrl: ctrl_at_drop(app, ui) };
     drag::zone_target::<ShelfDrag, _>(ui, ui.scope_id(), DropZone::new(layer, rect), &target)
 }
 
@@ -104,20 +129,20 @@ pub(crate) fn drop(app: &mut TextureCraftApp, drop: ShelfDrop, view: AssetZone) 
                 screen_position: drop.at,
             });
         }
-        (asset, Some(set)) => onto_set(app, set, asset),
+        (asset, Some(set)) => onto_set(app, set, asset, drop.part),
         (asset, None) => crate::shelf::apply_dropped(app, asset),
     }
 }
 
 /// Selects texture set `set`, then applies `asset` on it as a drop does.
-pub(crate) fn onto_set(app: &mut TextureCraftApp, set: usize, asset: &Asset) {
+fn onto_set(app: &mut TextureCraftApp, set: usize, asset: &Asset, part: Option<String>) {
     if app.run("textureSet.select", json!({"ts": set})).is_some() {
-        crate::shelf::apply_dropped(app, asset);
+        crate::shelf::apply_to_surface(app, asset, part);
     }
 }
 
 /// The texture set under a shelf drag over the 3D view `rect`, for the view to outline.
-pub(crate) fn set_under_drag(app: &TextureCraftApp, ui: &Ui, rect: Rect) -> Option<usize> {
+pub(crate) fn surface_under_drag(app: &TextureCraftApp, ui: &Ui, rect: Rect) -> Option<(usize, Option<usize>)> {
     if app.ui.mode != Mode::Painting {
         return None;
     }
@@ -128,7 +153,7 @@ pub(crate) fn set_under_drag(app: &TextureCraftApp, ui: &Ui, rect: Rect) -> Opti
         return None;
     }
 
-    set_at(app, rect, pointer)
+    surface_at(app, rect, pointer, payload.asset.is_material() && ctrl_at_drop(app, ui))
 }
 
 /// The commands a shelf asset dropped `position` of the row of `layer` runs, in order: a material goes inside a folder

@@ -72,6 +72,10 @@ on Mac. Use Fn if the keyboard sends media keys instead of function keys.
   starting a brush stroke to bypass its stencil for that stroke. Projection still
   requires its source image.
 - In the layer stack, Alt+click a mask to view it and Shift+click to toggle it.
+- In Painting mode, hold Ctrl while dropping a shelf material onto a mesh part in
+  the 3D view. This adds a geometry mask by part name. Where two parts share UV
+  texels in one texture set, the material can show on both or miss the target.
+  Use non-overlapping UV islands or separate texture sets for independent coverage.
 
 ## Features without a matching action
 
@@ -82,4 +86,4 @@ on Mac. Use Fn if the keyboard sends media keys instead of function keys.
   Mod+2 and Mod+3 stay unbound.
 - The layer clipboard supports whole layers. It cannot transfer just the paint
   and effects into an existing layer. Ctrl+Shift+C/V on Windows and Linux and
-  Command+Option+C/V on Mac stay free. There is no distinct Ctrl+drop material mode.
+  Command+Option+C/V on Mac stay free.

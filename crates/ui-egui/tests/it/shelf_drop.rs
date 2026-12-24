@@ -57,6 +57,13 @@ fn drop_material(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
 
 /// Drag the shelf tile of `asset` to `position` and release it there, through the pointer events of a user
 pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asset, position: Pos2) {
+    start_drag(harness, asset, position);
+    harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    harness.run_steps(2);
+    harness.state_mut().ui.shelf_filter.clear();
+}
+
+fn start_drag(harness: &mut Harness<'_, TextureCraftApp>, asset: Asset, position: Pos2) {
     let (tab, label) = match &asset {
         Asset::Material(id) => {
             let material = MATERIALS.iter().find(|material| material.id == *id).expect("a built-in material");
@@ -79,15 +86,69 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
     harness.run_steps(1);
     harness.hover_at(position);
     harness.run_steps(2);
-
-    harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    harness.run_steps(2);
-    harness.state_mut().ui.shelf_filter.clear();
 }
 
 /// Top-level layer count of each texture set
 fn stack_sizes(harness: &Harness<'_, TextureCraftApp>) -> Vec<usize> {
     harness.state().session.doc.project.texture_sets.iter().map(|set| set.stack.len()).collect()
+}
+
+#[test]
+fn material_part_drop_tracks_ctrl_until_release_and_undo_removes_the_layer() {
+    let mut h = sample_app();
+    let before = stack_sizes(&h);
+    let base = point_over(&h, Some(1));
+    start_drag(&mut h, Asset::Material("copper"), base);
+    for modifiers in [Modifiers::NONE, Modifiers::CTRL, Modifiers::NONE, Modifiers::CTRL] {
+        h.event(Event::ModifiersChanged(modifiers));
+        h.run_steps(2);
+        assert_eq!(h.query_by_label("Material on Base").is_some(), modifiers.ctrl);
+        if modifiers.ctrl {
+            let hint = h.get_by_label("Material on Base").rect();
+            assert!(hint.top() >= h.state().viewport_rect.top() + 30.0, "clear of Solo and the view pickers");
+        }
+        assert_eq!(stack_sizes(&h), before);
+    }
+    h.event(Event::PointerButton { pos: base, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::CTRL });
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(2);
+    let s = &mut h.state_mut().session;
+    assert_eq!(s.ts(), 1);
+    let top = *s.doc.project.texture_sets[1].stack.last().unwrap();
+    assert_eq!(s.doc.project.layer(top).unwrap().geometry_mask, Some(vec!["Base".to_owned()]));
+    s.undo().unwrap();
+    assert_eq!(stack_sizes(&h), before);
+}
+
+/// Drags copper over the Base and releases it with `at_release` held; the keys change to `at_delivery` only after the
+/// release frame, when the view takes the drop. Returns the new top-level layer of the Base's stack.
+fn drop_copper_on_base_as_keys_change(at_release: Modifiers, at_delivery: Modifiers) -> Option<Vec<String>> {
+    let mut h = sample_app();
+    let base = point_over(&h, Some(1));
+    let before: Vec<_> = h.state().session.doc.project.texture_sets[1].stack.clone();
+    start_drag(&mut h, Asset::Material("copper"), base);
+    h.event(Event::ModifiersChanged(at_release));
+    h.run_steps(2);
+    h.event(Event::PointerButton { pos: base, button: PointerButton::Primary, pressed: false, modifiers: at_release });
+    h.step();
+    assert_eq!(h.state().session.doc.project.texture_sets[1].stack, before, "the view takes the drop in the frame after the release");
+    h.event(Event::ModifiersChanged(at_delivery));
+    h.run_steps(2);
+
+    let s = &h.state().session;
+    let added: Vec<_> = s.doc.project.texture_sets[1].stack.iter().filter(|id| !before.contains(id)).copied().collect();
+    let [layer] = added[..] else { panic!("one new layer on the Base, got {added:?}") };
+    s.doc.project.layer(layer).unwrap().geometry_mask.clone()
+}
+
+#[test]
+fn ctrl_held_at_release_drops_on_the_part_even_if_let_go_before_delivery() {
+    assert_eq!(drop_copper_on_base_as_keys_change(Modifiers::CTRL, Modifiers::NONE), Some(vec!["Base".to_owned()]));
+}
+
+#[test]
+fn ctrl_pressed_after_a_plain_release_still_drops_on_the_whole_set() {
+    assert_eq!(drop_copper_on_base_as_keys_change(Modifiers::NONE, Modifiers::CTRL), None);
 }
 
 #[test]

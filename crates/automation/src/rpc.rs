@@ -103,7 +103,10 @@ impl Headless {
             "bake.mesh.add" => self.add_bake_mesh(required(p, "path")?, bool_of(p, "cage")?),
             "resource.import" => self.import_resource(required(p, "path")?),
             "material.save" => self.material_save(p),
-            "material.load" => self.material_load(required(p, "path")?),
+            "material.load" => {
+                texturecraft_engine::materials::command_part(method, p)?;
+                self.material_load(required(p, "path")?)
+            }
             "textures.export" => self.export(p),
             "render" => {
                 let o = RenderOptions {

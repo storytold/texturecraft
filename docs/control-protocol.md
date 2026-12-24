@@ -1072,9 +1072,33 @@ Saving and linked cooks share one reservation for the configured RAM allowance. 
 until a cook releases the reservation. An explicit save or cook that conflicts with the other
 operation returns a busy error and can be retried.
 
+For a part drop, finish any paint stroke and choose a name from `textureSet.parts`
+on the active set. Check the receiver's `command.list` for the exact enabled
+`material.applyToPart` or `material.loadToPart` ID before calling `command.run`.
+Stop if it is unavailable. Never send `part` to `material.apply` or `material.load`.
+Older receivers can ignore the extra field and add a layer over the whole set.
+The scoped commands add a masked layer or folder at the top in one undo step.
+For a saved smart material, `material.loadToPart` and Ctrl-dropping onto a mesh part
+replace the copy's root geometry mask with just the chosen part, even if the saved
+mask excluded that part or allowed no parts. Child geometry masks stay unchanged.
+Use `material.load` to keep the saved root mask as well.
+The workspace `material.load` method and MCP `material_load` tool are unscoped.
+The usual restrictions on host paths apply to `material.loadToPart`.
+
+**Shared UVs.** `material.applyToPart` and `material.loadToPart` use the same geometry
+mask as holding Ctrl while dropping a material in the 3D view.
+When two parts share a texel in one texture set,
+the mask checks just one triangle for that texel. If the triangle belongs to the
+chosen part, both parts can show the material there. If it belongs to the other part,
+the chosen part can have a gap. For independent coverage, give the parts non-overlapping
+UV islands or put them in separate texture sets.
+
 | Command | Params |
 |---|---|
-| `material.load` | `{path, above?, inside?, index?}`: `.tcmat`, `.mcmat` or `.mcraft` (cooked first) |
+| `material.apply` | `{material, above?, inside?, below?, top?, index?}` adds a built-in material by ID or label. |
+| `material.load` | `{path, above?, inside?, below?, top?, index?}` loads a `.tcmat`, `.mcmat` or `.mcraft` file (cooked first). |
+| `material.applyToPart` | `{material, part}` adds a built-in material with a geometry mask for the named part. |
+| `material.loadToPart` | `{path, part}` loads a material with a geometry mask for the named part. Requires permission to read the host path. |
 | `material.link.set` | `{layer?, id, value, cook?: true}`: a number, `[..]`, a bool, `"#rrggbb"` or a typed `{"t", "v"}`; re-cooks unless `cook: false` |
 | `material.link.preset` | `{layer?, name, cook?: true}` |
 | `material.link.map` | `{layer?, channel, output}`: the channel reads another output of the material |

@@ -853,6 +853,28 @@ fn oversized_bake_high_poly_leaves_the_view_renderable() {
 }
 
 #[test]
+fn material_part_drop_outlines_only_the_named_part_of_a_shared_set() {
+    let Some((mut h, frame)) = setup() else { return };
+    let mut mesh = primitives::material_ball();
+    mesh.submeshes[1].material = 0;
+    h.renderer.set_mesh(&h.device, &h.queue, &mesh, MESH_ID + 1);
+    let all = shaded(&frame, |s| s.highlight = Some(texturecraft_render::SetHighlight { set: 0, color: [1.0, 0.5, 0.0] }));
+    let plain = render(&mut h, &frame, "drop_plain");
+    let both = render(&mut h, &all, "drop_both");
+    let mut parts = Vec::new();
+    for index in [0, 1] {
+        h.renderer.set_highlight_part(&h.device, &h.queue, &mesh, MESH_ID + 1, index);
+        let one = shaded(&all, |s| s.highlight_part = Some(index));
+        let part = render(&mut h, &one, "drop_part");
+        assert!(part.px != plain.px, "the selected part has an outline");
+        assert!(part.px != both.px, "the other part stays clear");
+        parts.push(part);
+    }
+    assert!(parts[0].px != parts[1].px);
+    assert_same(&render(&mut h, &all, "drop_after_ctrl"), &both, "releasing Ctrl restores the whole set");
+}
+
+#[test]
 fn bake_low_poly_visibility_also_filters_its_wireframe_but_not_by_selected_set() {
     let Some((mut headless, frame)) = setup() else { return };
 

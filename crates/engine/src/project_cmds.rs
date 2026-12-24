@@ -42,7 +42,16 @@ pub fn specs() -> Vec<CommandSpec> {
             None,
             "{material: id or label, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n} — above the selection by default; `above` (+ `inside` for a folder), `below`, `top` or `index` in the top-level stack (0 = bottom) place it",
             always,
-            material
+            |s, p| material(s, p, "material.apply")
+        ),
+        cmd!(
+            "material.applyToPart",
+            "Add smart material to a mesh part",
+            [],
+            None,
+            "{material: id or label, part: mesh part name} — masked top layer on the active texture set",
+            always,
+            |s, p| material(s, p, "material.applyToPart")
         ),
         cmd!("material.list", "List materials", [], None, "{}", always, |_, _| Ok(json!(
             crate::materials::MATERIALS.iter().map(|m| json!({"id": m.id, "label": m.label, "smart": m.smart})).collect::<Vec<_>>()
@@ -88,9 +97,9 @@ fn rename(session: &mut Session, params: &Value) -> Result<Value> {
     Ok(json!({ "name": name }))
 }
 
-fn material(s: &mut Session, p: &Value) -> Result<Value> {
-    let id = strp(p, "material").ok_or_else(|| bad("material.apply", "`material` is required"))?;
-    let l = crate::materials::apply_at(s, id, Place::from_params(p))?;
+fn material(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
+    let id = strp(p, "material").ok_or_else(|| bad(cmd, "`material` is required"))?;
+    let l = crate::materials::apply_at(s, id, Place::for_command(s, p, cmd)?)?;
     Ok(json!({ "layer": l.0 }))
 }
 

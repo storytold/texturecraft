@@ -137,6 +137,37 @@ impl BridgeClient {
 
     /// Call a control method; returns its `result` or the app's error.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, AutomationError> {
+        let steps = match method {
+            "command.run" => std::slice::from_ref(&params),
+            "command.batch" => params["steps"].as_array().map(Vec::as_slice).unwrap_or_default(),
+            "material.load" => {
+                texturecraft_engine::materials::command_part(method, &params)?;
+                &[]
+            }
+            _ => &[],
+        };
+
+        // Older windows accept unknown placement parameters and can edit the whole set
+        let mut scoped = std::collections::BTreeSet::new();
+        for step in steps {
+            let cmd = step["id"].as_str().unwrap_or_default();
+            if texturecraft_engine::materials::command_part(cmd, &step["params"])?.is_some() {
+                scoped.insert(cmd);
+            }
+        }
+        if !scoped.is_empty() {
+            let list = self.request("command.list", json!({"filter":"material."})).await?;
+            for cmd in scoped {
+                if !list.as_array().is_some_and(|rows| rows.iter().any(|row| row["id"] == cmd && row["enabled"] == true)) {
+                    return Err(crate::bad(format!("the connected window does not offer `{cmd}` for this project")));
+                }
+            }
+        }
+
+        self.request(method, params).await
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, AutomationError> {
         // The agent server reads requests of at most 1 MiB; say so before sending a longer one.
         if let Auth::Handshake = self.auth {
             let len = serde_json::to_string(&params).map_or(0, |p| p.len());

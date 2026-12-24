@@ -11,7 +11,7 @@ use texturecraft_core::{EffectKind, Fill, LayerId, LayerKind, Project, Source, T
 
 use crate::commands::{CommandSpec, always, has_layer};
 use crate::materials::Place;
-use crate::session::{Document, StackTarget};
+use crate::session::Document;
 use crate::{EngineError, Result, Session, cmd};
 
 /// Smart material file extension.
@@ -27,7 +27,16 @@ pub fn specs() -> Vec<CommandSpec> {
             None,
             "{path: .tcmat smart material, .mcmat MaterialCraft material or .mcraft package, above?: layer id, inside?: bool, below?: layer id, top?: true, index?: n} — above the selection by default, or placed like material.apply",
             always,
-            load
+            |s, p| load(s, p, "material.load")
+        ),
+        cmd!(
+            "material.loadToPart",
+            "Add smart material from file to a mesh part",
+            [],
+            None,
+            "{path: .tcmat, .mcmat or .mcraft file, part: mesh part name} — add at the top of the active set, replacing the root geometry mask with this part and keeping child masks",
+            always,
+            |s, p| load(s, p, "material.loadToPart")
         ),
     ]
 }
@@ -170,12 +179,9 @@ impl Session {
             }
 
             let ts = s.ts();
-            let sel = s.selected_layer();
-            let inside = sel.and_then(|l| s.doc.project.layer(l).ok()).is_some_and(|l| l.is_group());
-            let id = crate::layer_ops::copy_tree(&source, root, &mut s.doc, ts, sel, inside, 0)?;
-            place.apply(s, id)?;
-            s.select_one(ts, id);
-            s.target = StackTarget::Content;
+            let (above, inside) = place.insertion(s, ts);
+            let id = crate::layer_ops::copy_tree(&source, root, &mut s.doc, ts, above, inside, 0)?;
+            place.apply(s, ts, id)?;
             Ok(id)
         })?;
 
@@ -205,14 +211,14 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn load(s: &mut Session, p: &Value) -> Result<Value> {
-    let path = strp(p, "path").ok_or_else(|| bad("material.load", "`path` is required"))?;
+fn load(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
+    let path = strp(p, "path").ok_or_else(|| bad(cmd, "`path` is required"))?;
     let source = std::path::Path::new(path);
-    let place = Place::from_params(p);
+    let place = Place::for_command(s, p, cmd)?;
     let project = if crate::link_cmds::is_link_file(source) {
         None
     } else {
-        let file = crate::resource_cmds::open_resource_file("material.load", source)?;
+        let file = crate::resource_cmds::open_resource_file(cmd, source)?;
         texturecraft_formats::project_file::load_smart_material_project(file).map_err(fe)?
     };
 
@@ -234,6 +240,6 @@ fn save(_: &mut Session, _: &Value) -> Result<Value> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn load(_: &mut Session, _: &Value) -> Result<Value> {
+fn load(_: &mut Session, _: &Value, _: &str) -> Result<Value> {
     Err(EngineError::Other("file paths are not available in the browser".into()))
 }
