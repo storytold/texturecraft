@@ -10,9 +10,11 @@ mod symmetry_manipulator_arrow;
 pub(crate) mod view_overlay;
 
 use craft::behavior::IconId;
+use craft::behavior::overlay::MinWidth;
 use craft::ui::buttons::{IconButton, PopupMark, ToggleButton};
-use craft::ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, LeastWidth, POPOVER_PAD, PopupKind, Props as _, Show as _, ShowContainer as _, pad_of};
 use craft::ui::popover::Popover;
+use craft::ui::runtime::env::Env;
 use craft::ui::runtime::overlay::CloseReason;
 use egui::Ui;
 use texturecraft_engine::Tool;
@@ -27,6 +29,11 @@ use crate::i18n::tr;
 
 /// The icon of the Symmetry toggle and of its settings button
 const ICON: &str = "flip_horizontal";
+/// Settings have a distinct gear icon from the Symmetry toggle.
+const SETTINGS_ICON: &str = "settings";
+
+/// Reference width of the symmetry settings popup, in points.
+const SETTINGS_POPUP_WIDTH: u16 = 340;
 
 /// Radial copies a brush gets when radial symmetry is enabled
 const DEFAULT_RADIAL_COUNT: u8 = 6;
@@ -93,7 +100,7 @@ pub(crate) fn toolbar_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     // No tooltip on the settings button; its label names it for screen readers
-    let settings = IconButton::new(IconId::new(ICON)).label(tr("Symmetry settings")).popup(PopupKind::Dialog).popup_mark(PopupMark::Menu).show(ui);
+    let settings = IconButton::new(IconId::new(SETTINGS_ICON)).label(tr("Symmetry settings")).popup(PopupKind::Dialog).popup_mark(PopupMark::Menu).show(ui);
     if settings.clicks != 0 {
         app.symmetry_settings_open = !app.symmetry_settings_open;
     }
@@ -102,7 +109,14 @@ pub(crate) fn toolbar_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     // Pick point waits ends the pick and keeps the popover, as the colour bar does with its eyedropper; the next closes it
     let mut open = app.symmetry_settings_open;
     let picking = app.picking_symmetry_plane;
-    let shown = Popover::new(tr("Symmetry settings"), Bind::bound(&mut open)).opened_by(&settings.response).show(ui, |ui, _| settings_popup::show(app, ui));
+    let padding = pad_of(&Env::of(ui).tokens, POPOVER_PAD);
+    let content_width = (f32::from(SETTINGS_POPUP_WIDTH) - 2.0 * padding).max(0.0).round() as u16;
+    let shown = Popover::new(tr("Symmetry settings"), Bind::bound(&mut open))
+        .opened_by(&settings.response)
+        // A content-fit popover measures its own width inside the overlay frame.
+        .least_width(LeastWidth::Points(content_width))
+        .overlay(|overlay| overlay.min_width(MinWidth::Points(f32::from(SETTINGS_POPUP_WIDTH))).most_width(LeastWidth::Points(SETTINGS_POPUP_WIDTH)))
+        .show(ui, |ui, _| settings_popup::show(app, ui));
     if picking && shown.closed == Some(CloseReason::Escape) {
         app.picking_symmetry_plane = false;
         open = true;

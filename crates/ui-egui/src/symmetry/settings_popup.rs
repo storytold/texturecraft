@@ -1,16 +1,22 @@
 //! The symmetry settings popover: independent mirror and radial copies, their position and display
 
-use craft::color_ui::ui::ColorPopoverKind;
-use craft::ui::buttons::{Button, ToggleButton};
-use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
-use craft::ui::display::{Picture, PictureSize};
-use craft::ui::form::{FieldDecimals, SliderField};
-use craft::ui::layout_components::{Row, Stack};
-use craft::ui::list::{ThumbAspect, ThumbSize};
+use craft::behavior::ColumnWidth;
+use craft::theme::{CustomVariant, Emphasis, RadiusStep, Tokens, Variant, VariantLook, variant::Tone};
+use craft::ui::buttons::button::ButtonStyleKey;
+use craft::ui::buttons::toggle_button::ToggleButtonStyleKey;
+use craft::ui::buttons::{ActiveLook, Button, ToggleButton};
+use craft::ui::choice::{Checkbox, ChoiceLook, Radio, RadioGroup};
+use craft::ui::contract::{Bind, EditResponse, LeastWidth, Props as _, Show as _, ShowContainer as _};
+use craft::ui::display::{Picture, PictureSize, Text};
+use craft::ui::form::{FieldDecimals, SliderField, SliderFieldOutput};
+use craft::ui::layout::{CellAlign, RowAlign};
+use craft::ui::layout_components::{Grid, Row, Stack};
+use craft::ui::list::{ThumbAspect, ThumbPoints, ThumbSize};
 use craft::ui::primitives::{ContentPainterCx, PaintShape, StrokeWidth};
+use craft::ui::runtime::env::with_env;
 use craft::ui::sections::Section;
-use craft::ui::style::{Corners, DataColor, SurfaceKind};
+use craft::ui::style::{Corners, DataColor, SurfaceKind, TrackFill};
+use craft::ui::text::NumberLook;
 use egui::{Color32, Rect, Ui, vec2};
 use texturecraft_engine::paint::{FULL_TURN_DEGREES, MAX_RADIAL_COPIES, Symmetry};
 
@@ -22,13 +28,40 @@ use crate::theme::AXIS_NAMES;
 /// The Manipulator size slider's range
 const MANIPULATOR_SIZES: std::ops::RangeInclusive<f64> = 0.1..=1.0;
 
+/// The radial preview's size in the older settings surface
+const RADIAL_PREVIEW_SIZE: u16 = 96;
+
+/// The preview keeps its square, and the fields use the remaining popup width.
+const RADIAL_COLUMNS: &[ColumnWidth] = &[ColumnWidth::fill(1.0), ColumnWidth::Content];
+
+/// A compact color control beside its visible label
+const SYMMETRY_COLOR_WIDTH: u16 = 48;
+
 /// Decimals of the axis position fields and of the Manipulator size field
 const OFFSET_DECIMALS: usize = 2;
 const SIZE_DECIMALS: usize = 1;
 
+const AXIS_BUTTON: Variant = Variant::Custom(CustomVariant::new::<ButtonStyleKey>("texturecraft.symmetry-axis-button", axis_button_face));
+const AXIS_TOGGLE: Variant = Variant::Custom(CustomVariant::new::<ToggleButtonStyleKey>("texturecraft.symmetry-axis-toggle", axis_button_face));
+
+/// The grey control fill with regular control corners for the axis actions.
+fn axis_button_face(tokens: &Tokens) -> VariantLook {
+    VariantLook::of(Emphasis::Filled, Tone::Neutral, tokens).radius(RadiusStep::Control)
+}
+
 /// The popover's content. Brush settings go through the brush command on an edit only; display preferences are
 /// written on their own edits
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
+    with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(NumberLook::Plain);
+        },
+        |ui| show_controls(app, ui),
+    );
+}
+
+fn show_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     let (minimum, maximum) = app.viewport_mesh_bounds.get(&app.session.mesh);
     let half_extent = (maximum - minimum) * 0.5;
     let mut edited = app.session.tool.brush.symmetry;
@@ -38,7 +71,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         Row::new().show(ui, |ui, _| {
             for (axis, name) in AXIS_NAMES.into_iter().enumerate() {
                 let on = mirror(&mut edited, axis);
-                if let Some(&checked) = Checkbox::new(Bind::given(*on)).label(name).id_salt(axis).show(ui).value() {
+                let checkbox = Checkbox::new(Bind::given(*on)).label(name).id_salt(axis);
+                if let Some(&checked) = show_checkbox(ui, checkbox).value() {
                     *on = checked;
                     edits = true;
                 }
@@ -47,7 +81,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     });
 
     // Radial copies are on from two: turning them on gives the default count, turning them off none
-    if let Some(&on) = Checkbox::new(Bind::given(edited.radial > 1)).label(tr("Radial symmetry")).show(ui).value() {
+    let checkbox = Checkbox::new(Bind::given(edited.radial > 1)).label(tr("Radial symmetry"));
+    if let Some(&on) = show_checkbox(ui, checkbox).value() {
         edited.radial = if on { DEFAULT_RADIAL_COUNT } else { 0 };
         edits = true;
     }
@@ -56,24 +91,27 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     if radial {
         let preview_color = super::view_overlay::color(app.ui.symmetry.color, u8::MAX);
         Section::new(tr("Radial settings")).show(ui, |ui, _| {
-            let axis = RadioGroup::new(tr("Axis"), Bind::given(edited.axis)).show(ui, |ui, _| {
-                Row::new().show(ui, |ui, _| {
-                    for (axis, name) in AXIS_NAMES.into_iter().enumerate() {
-                        Radio::new(axis as u8).label(name).show(ui);
-                    }
-                });
-            });
-            if let Some(&axis) = axis.output.value() {
-                edited.axis = axis;
-                edits = true;
-            }
-
             Row::new().show(ui, |ui, _| {
-                Stack::new().show(ui, |ui, _| {
+                Text::new(tr("Axis")).show(ui);
+                let axis = RadioGroup::new(tr("Axis"), Bind::given(edited.axis)).show(ui, |ui, _| {
+                    Row::new().show(ui, |ui, _| {
+                        for (axis, name) in AXIS_NAMES.into_iter().enumerate() {
+                            Radio::new(axis as u8).label(name).show(ui);
+                        }
+                    });
+                });
+                if let Some(&axis) = axis.output.value() {
+                    edited.axis = axis;
+                    edits = true;
+                }
+            });
+
+            Grid::new(RADIAL_COLUMNS).fill_width().cells(CellAlign::Top).show(ui, |ui, _| {
+                Stack::new().fill_width().show(ui, |ui, _| {
                     let count = SliderField::new(tr("Count"), Bind::given(f64::from(edited.radial)), 2.0..=f64::from(MAX_RADIAL_COPIES))
                         .step(1.0)
-                        .field_decimals(FieldDecimals::Fixed(0))
-                        .show(ui);
+                        .field_decimals(FieldDecimals::Fixed(0));
+                    let count = show_slider(ui, count);
                     if let Some(&count) = count.value() {
                         edited.radial = count.round().clamp(2.0, f64::from(MAX_RADIAL_COPIES)) as u8;
                         edits = true;
@@ -81,8 +119,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
                     let span = SliderField::new(tr("Angle span"), Bind::given(f64::from(edited.angle_span)), 0.0..=f64::from(FULL_TURN_DEGREES))
                         .step(1.0)
-                        .field_decimals(FieldDecimals::Fixed(0))
-                        .show(ui);
+                        .field_decimals(FieldDecimals::Fixed(0));
+                    let span = show_slider(ui, span);
                     if let Some(&span) = span.value() {
                         edited.angle_span = span as f32;
                         edits = true;
@@ -91,7 +129,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
                 let copies = edited;
                 Picture::painter(tr("Radial copies"), ThumbAspect::SQUARE, move |cx, rect| copies_preview(cx, rect, &copies, preview_color))
-                    .extent(PictureSize::Thumb(ThumbSize::Large))
+                    .extent(PictureSize::Thumb(ThumbSize::Custom(ThumbPoints::new(RADIAL_PREVIEW_SIZE))))
                     .show(ui);
             });
         });
@@ -104,8 +142,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             let position = SliderField::new(name, Bind::given(f64::from(edited.offset[axis])), range)
                 .field_decimals(FieldDecimals::Fixed(OFFSET_DECIMALS))
                 .enabled(movable[axis])
-                .id_salt(axis)
-                .show(ui);
+                .id_salt(axis);
+            let position = show_slider(ui, position);
             if let Some(&position) = position.value() {
                 edited.offset[axis] = position as f32;
                 edits = true;
@@ -116,21 +154,30 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         Row::new().show(ui, |ui, _| {
             for (axis, name) in AXIS_NAMES.into_iter().enumerate() {
                 let label = format!("{} {name}", tr("Center"));
-                if Button::new(label).enabled(movable[axis]).id_salt(axis).show(ui).clicks != 0 {
+                if Button::new(label).variant(AXIS_BUTTON).enabled(movable[axis]).id_salt(axis).show(ui).clicks != 0 {
                     edited.offset[axis] = 0.0;
                     edits = true;
                 }
             }
         });
 
-        ToggleButton::new(tr("Pick point"), Bind::bound(&mut app.picking_symmetry_plane)).enabled(movable.contains(&true)).show(ui);
+        ToggleButton::new(tr("Pick point"), Bind::bound(&mut app.picking_symmetry_plane))
+            .variant(AXIS_TOGGLE)
+            .active_look(ActiveLook::Pressed)
+            .enabled(movable.contains(&true))
+            .show(ui);
     });
 
     Section::new(tr("Display")).show(ui, |ui, _| {
         let color = app.ui.symmetry.color;
-        if let Some(edit) = crate::color_bar::color_bar(app, ui, tr("Symmetry color display"), None, color, ColorPopoverKind::Hanging) {
-            app.ui.symmetry.color = edit.color;
-        }
+        Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
+            Text::new(tr("Symmetry color display")).show(ui);
+            Stack::new().width(LeastWidth::Points(SYMMETRY_COLOR_WIDTH)).show(ui, |ui, _| {
+                if let Some(edit) = crate::color_bar::color_swatch(app, ui, tr("Symmetry color display"), None, color) {
+                    app.ui.symmetry.color = edit.color;
+                }
+            });
+        });
         if edited.x || edited.y || edited.z {
             check(ui, tr("Show plane"), &mut app.ui.symmetry.show_plane, true);
         }
@@ -147,8 +194,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
         let size = SliderField::new(tr("Manipulator size"), Bind::given(f64::from(app.ui.symmetry.manipulator_size)), MANIPULATOR_SIZES)
             .field_decimals(FieldDecimals::Fixed(SIZE_DECIMALS))
-            .enabled(app.ui.symmetry.show_manipulator)
-            .show(ui);
+            .enabled(app.ui.symmetry.show_manipulator);
+        let size = show_slider(ui, size);
         if let Some(&size) = size.value() {
             app.ui.symmetry.manipulator_size = size as f32;
         }
@@ -171,7 +218,29 @@ fn mirror(symmetry: &mut Symmetry, axis: usize) -> &mut bool {
 
 /// A display check box labelled `label` that writes `value` on its edit, enabled while `enabled`
 fn check(ui: &mut Ui, label: &'static str, value: &mut bool, enabled: bool) {
-    Checkbox::new(Bind::bound(value)).label(label).enabled(enabled).show(ui);
+    show_checkbox(ui, Checkbox::new(Bind::bound(value)).label(label).enabled(enabled));
+}
+
+/// Accent the slider's filled track in this popup, including when the numeric field is edited.
+fn show_slider(ui: &mut Ui, slider: SliderField<'_>) -> SliderFieldOutput {
+    with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(TrackFill::Accent);
+        },
+        |ui| slider.show(ui),
+    )
+}
+
+/// Use a neutral checkbox well without changing the neighboring radial axis radios.
+fn show_checkbox(ui: &mut Ui, checkbox: Checkbox<'_>) -> EditResponse<bool> {
+    with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(ChoiceLook::Well);
+        },
+        |ui| checkbox.show(ui),
+    )
 }
 
 /// Where the radial copies go, on a dark well: the stroke in the well's ink on the right, its copies in `copy_color`
@@ -184,7 +253,7 @@ fn copies_preview(cx: &ContentPainterCx, rect: Rect, symmetry: &Symmetry, copy_c
     let ring = rect.width().min(rect.height()) * RING_FRACTION;
     let ink = cx.ink();
     cx.with_draw(|draw| {
-        draw.surface(rect, SurfaceKind::Well, Corners::All);
+        draw.surface(rect, SurfaceKind::Canvas, Corners::All);
         for copy in 0..symmetry.radial {
             // Screen y points down: positive angles turn counter-clockwise
             let angle = symmetry.radial_angle(copy);

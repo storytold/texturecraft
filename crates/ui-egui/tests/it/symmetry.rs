@@ -2,7 +2,7 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{Queryable, by};
+use egui_kittest::kittest::{NodeT, Queryable, by};
 use serde_json::{Value, json};
 use texturecraft_engine::Tool;
 use texturecraft_engine::geom::glam::Vec3;
@@ -26,6 +26,8 @@ fn app_harness() -> Harness<'static, TextureCraftApp> {
         .wgpu()
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    // Literal accessibility labels below need stable English across host locales.
+    harness.state_mut().ui.prefs.language = "en".into();
     harness.state_mut().session.tool.tool = Tool::Paint;
     harness.run_steps(4);
     harness
@@ -70,6 +72,19 @@ fn number_field<'a>(harness: &'a Harness<'_, TextureCraftApp>, label: &'a str) -
 /// The settings button: the open popover carries the same name, so the button is found by its role
 fn settings_button<'a>(harness: &'a Harness<'_, TextureCraftApp>) -> egui_kittest::Node<'a> {
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Symmetry settings")
+}
+
+/// The frame recorded by the popup host for the settings button's anchored layer.
+fn settings_popup_rect(harness: &Harness<'_, TextureCraftApp>) -> egui::Rect {
+    let opener = settings_button(harness).rect().center();
+    let popups = craft::ui::runtime::overlay::open_popups(&harness.ctx);
+    let (_, _, rect) =
+        popups.iter().find(|(_, anchor, _)| anchor.contains(opener)).unwrap_or_else(|| panic!("Symmetry settings has no popup at {opener:?}: {popups:?}"));
+    *rect
+}
+
+fn settings_dialog_rect(harness: &Harness<'_, TextureCraftApp>) -> egui::Rect {
+    harness.get_by_role_and_label(egui::accesskit::Role::Dialog, "Symmetry settings").rect()
 }
 
 /// Type a complete value in the number field beside a uniquely labelled slider
@@ -168,11 +183,58 @@ fn radial_axis_edits_preserve_combined_symmetry() {
 }
 
 #[test]
+fn the_symmetry_popup_keeps_its_visible_labels_and_large_radial_preview() {
+    use egui::accesskit::Role;
+
+    let mut harness = app_harness();
+    harness.state_mut().run("tool.brush", json!({"symmetryX": true, "symmetryRadial": 6})).unwrap();
+    harness.run_steps(2);
+    let adjacent_pickers = |harness: &Harness<'_, TextureCraftApp>| harness.query_all_by_role_and_label(Role::Button, "Pick color").count();
+    let before = adjacent_pickers(&harness);
+    settings_button(&harness).click();
+    harness.run_steps(2);
+
+    let axis = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Axis").rect();
+    let first_radio = harness.get_by_role_and_label(egui::accesskit::Role::RadioButton, "X").rect();
+    assert!(axis.right() <= first_radio.left() && first_radio.y_range().contains(axis.center().y), "Axis shares the radio buttons' row");
+
+    let label = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Symmetry color display");
+    assert!(label.rect().is_positive(), "the color name is visible beside its swatch");
+    let swatch = harness.get_by_role_and_label(egui::accesskit::Role::ColorWell, "Symmetry color display");
+    assert!(swatch.rect().width() <= 48.0, "the color swatch keeps its compact 48-point size: {:?}", swatch.rect());
+    assert_eq!(adjacent_pickers(&harness), before, "the compact swatch has no adjacent screen-pick button");
+    let preview = harness.get_by_label("Radial copies");
+    assert!(preview.rect().width() >= 90.0, "the radial preview retains its 96-point target size: {:?}", preview.rect());
+
+    swatch.click();
+    harness.run_steps(3);
+    assert!(harness.query_by_role_and_label(Role::Button, "Sample color from the screen").is_some(), "the opened picker retains its screen-pick button");
+}
+
+#[test]
+fn symmetry_center_buttons_are_disabled_for_inactive_axes() {
+    let mut harness = app_harness();
+    harness.state_mut().run("tool.brush", json!({"symmetryX": true})).unwrap();
+    settings_button(&harness).click();
+    harness.run_steps(2);
+
+    assert!(!harness.get_by_role_and_label(egui::accesskit::Role::Button, "Center X").accesskit_node().is_disabled());
+    for axis in ["Y", "Z"] {
+        assert!(
+            harness.get_by_role_and_label(egui::accesskit::Role::Button, &format!("Center {axis}")).accesskit_node().is_disabled(),
+            "an inactive axis cannot be centered",
+        );
+    }
+}
+
+#[test]
 fn the_popup_creates_and_edits_mirror_and_radial_copies_independently() {
     let mut harness = app_harness();
     harness.state_mut().run("tool.brush", json!({"symmetryOn": false})).unwrap();
     settings_button(&harness).click();
     harness.run_steps(2);
+    let mirror = settings_popup_rect(&harness);
+    let mirror_dialog = settings_dialog_rect(&harness);
     let history = harness.state().session.history_labels();
 
     for axis in ["X", "Z"] {
@@ -181,6 +243,14 @@ fn the_popup_creates_and_edits_mirror_and_radial_copies_independently() {
     }
     harness.get_by_label("Radial symmetry").click();
     harness.run_steps(2);
+    let radial = settings_popup_rect(&harness);
+    let radial_dialog = settings_dialog_rect(&harness);
+    assert!((mirror.width() - 340.0).abs() <= 2.0, "mirror mode keeps the reference popup width: {mirror:?}");
+    assert!((radial.width() - mirror.width()).abs() <= 1.0, "radial controls do not grow the popup: {mirror:?} to {radial:?}");
+    assert!((mirror_dialog.width() - mirror.width()).abs() <= 2.0, "the visible Mirror dialog fills its frame: {mirror_dialog:?} in {mirror:?}");
+    assert!((radial_dialog.width() - radial.width()).abs() <= 2.0, "the visible Radial dialog fills its frame: {radial_dialog:?} in {radial:?}");
+    let preview = harness.get_by_label("Radial copies").rect();
+    assert!(preview.width() >= 90.0 && radial.contains_rect(preview), "the radial preview stays full size inside {radial:?}: {preview:?}");
 
     let settings = brush(&mut harness);
     assert_eq!(settings["symmetry"], json!([true, false, true]));
@@ -220,6 +290,9 @@ fn the_popup_creates_and_edits_mirror_and_radial_copies_independently() {
     harness.run_steps(2);
     harness.get_by_label("Radial symmetry").click();
     harness.run_steps(2);
+
+    let mirror_again = settings_dialog_rect(&harness);
+    assert!((mirror_again.width() - mirror_dialog.width()).abs() <= 1.0, "closing radial settings keeps the visible Mirror width: {mirror_again:?}");
 
     let settings = brush(&mut harness);
     assert_eq!(settings["symmetry"], json!([false, true, false]), "disabling radial symmetry keeps the mirror");
