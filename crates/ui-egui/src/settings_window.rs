@@ -152,10 +152,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         ask_library_folder: false,
     };
     host.follow();
-    // In-app like production, with OK and Cancel only.
-    // PLAN: assumed `PreferencesWindow::hide_apply()` flag (chrome-w2, ruling #34)
-    let output =
-        PreferencesWindow::new(Bind::bound(&mut state)).mode(PreferencesMode::Staged).embedded().hide_apply().title(tr("Settings")).show(ui, &mut host);
+    let window = PreferencesWindow::new(Bind::bound(&mut state)).mode(PreferencesMode::Staged).hide_apply().title(tr("Settings"));
+    #[cfg(not(target_os = "macos"))]
+    let window = window.embedded();
+    let output = window.show(ui, &mut host);
     #[cfg(not(target_arch = "wasm32"))]
     let (ask_data_folder, ask_library_folder) = (host.ask_data_folder, host.ask_library_folder);
 
@@ -946,5 +946,75 @@ mod tests {
 
         assert!(app.framework_host.files().pending_pick().is_none(), "the answer ends the ask");
         assert_eq!(app.ui.windows.settings_draft.unwrap().prefs.data_folder, before);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use crate::TextureCraftApp;
+
+    #[test]
+    fn on_macos_settings_is_a_modal_os_window_that_its_close_button_cancels() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1600.0, 960.0))
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                ctx.set_embed_viewports(false);
+            })
+            .build_eframe(|cc| TextureCraftApp::new(cc, texturecraft_engine::sample_session(128, 32).unwrap()));
+        h.state_mut().ui.prefs.language = "en".into();
+
+        // Runs the window's pass inside the root's, as eframe does; `close` presses its close button, `esc` Escape
+        let opened = Rc::new(Cell::new(None));
+        let shown = Rc::clone(&opened);
+        let close = Rc::new(Cell::new(false));
+        let pressed = Rc::clone(&close);
+        let esc = Rc::new(Cell::new(false));
+        let esc_pressed = Rc::clone(&esc);
+        egui::Context::set_immediate_viewport_renderer(move |context, viewport| {
+            shown.set(Some(viewport.ids.this));
+            let events = if pressed.take() { vec![egui::ViewportEvent::Close] } else { Vec::new() };
+            let mut input = egui::RawInput { viewport_id: viewport.ids.this, ..Default::default() };
+            if esc_pressed.take() {
+                let key = egui::Key::Escape;
+                input.events.push(egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+            }
+            input
+                .viewports
+                .insert(viewport.ids.this, egui::ViewportInfo { parent: Some(viewport.ids.parent), focused: Some(true), events, ..Default::default() });
+            let mut output = context.run_ui(input, viewport.viewport_ui_cb);
+            output.textures_delta.clear();
+        });
+
+        let ctx = h.ctx.clone();
+        crate::menus::invoke(h.state_mut(), &ctx, "ui.settings");
+        h.run_steps(3);
+        assert!(opened.get().is_some(), "Settings has an OS window of its own");
+        assert!(h.query_by_label("Cancel").is_none(), "the settings are not drawn in the main window");
+
+        h.state_mut().ui.windows.settings_draft.as_mut().unwrap().prefs.autosave_minutes += 1;
+        let before = h.state().ui.prefs.autosave_minutes;
+        close.set(true);
+        h.run_steps(3);
+        assert!(!h.state().ui.windows.settings, "the close button closes Settings");
+        assert_eq!(h.state().ui.prefs.autosave_minutes, before, "and drops the changes, as Cancel does");
+
+        opened.set(None);
+        crate::menus::invoke(h.state_mut(), &ctx, "ui.settings");
+        h.run_steps(3);
+        h.state_mut().ui.windows.settings_draft.as_mut().unwrap().prefs.autosave_minutes += 1;
+        // eframe reports the open child to the root, so its focus survives between passes.
+        let child = opened.get().expect("Settings reopens in its own window");
+        h.input_mut().viewports.insert(child, egui::ViewportInfo { parent: Some(egui::ViewportId::ROOT), focused: Some(true), ..Default::default() });
+        h.run_steps(2);
+        esc.set(true);
+        h.run_steps(3);
+        assert!(!h.state().ui.windows.settings, "Esc closes Settings");
+        assert_eq!(h.state().ui.prefs.autosave_minutes, before, "and drops the changes, as Cancel does");
     }
 }
