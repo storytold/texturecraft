@@ -646,6 +646,8 @@ pub struct Session {
     pub(crate) display_stroke_end: Option<DisplayStrokeEnd>,
     /// Layer clipboard: a document snapshot and the copied layer (or effect).
     pub clipboard: Option<(Document, LayerId)>,
+    /// Independent snapshot for paint-and-effects-only pastes.
+    pub(crate) content_clipboard: Option<(Document, LayerId)>,
     /// Channel blending copied from an effect (see [`crate::effect_blending_cmds`])
     pub blending_clipboard: Option<crate::effect_blending_cmds::CopiedBlending>,
     /// Mask copied from a layer (see [`crate::mask_clipboard`])
@@ -782,6 +784,7 @@ impl Session {
             stroke: None,
             display_stroke_end: None,
             clipboard: None,
+            content_clipboard: None,
             blending_clipboard: None,
             mask_clipboard: None,
             images: Default::default(),
