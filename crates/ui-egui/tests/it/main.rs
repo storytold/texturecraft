@@ -145,6 +145,7 @@ mod filter_transform;
 mod stencil;
 mod symmetry;
 mod symmetry_2d;
+mod system_theme;
 mod tile_generator_panel;
 
 /// eframe's in-memory storage, shared by the tests that save and restore the UI state
