@@ -492,7 +492,7 @@ fn keep_unnamed_session_fields(ui: &mut crate::UiState, current: &mut crate::UiS
         };
     }
 
-    keep!(filter_picker, property_views, layer_stack, texture_sets, log_selection, log_id, history_follow, uv_view);
+    keep!(filter_picker, property_views, layer_stack, texture_sets, log_selection, log_id, history_follow, uv_view, geometry_mask_clipboard);
 }
 
 /// The banners `ui.banner` sets, found by their `key`.
@@ -1044,6 +1044,7 @@ mod tests {
     fn ui_set_keeps_every_skipped_field_the_patch_does_not_name() {
         let ctx = egui::Context::default();
         let mut app = app();
+        app.ui.geometry_mask_clipboard = Some(json!(["Body"]));
         app.ui.log_selection = craft::behavior::selection::Selection::new(vec![1, 3], Some(3), Some(1));
         let selection = app.ui.log_selection.clone();
         let swap = !app.ui.swap_views;
@@ -1051,6 +1052,7 @@ mod tests {
         let set = handle(&mut app, &ctx, "ui.set", &json!({"swap_views": swap}));
         assert_eq!(set["ok"], true, "{set}");
         assert_eq!(app.ui.swap_views, swap);
+        assert_eq!(app.ui.geometry_mask_clipboard, Some(json!(["Body"])));
         assert_eq!(app.ui.log_selection, selection, "an unrelated patch reset the Log selection");
     }
 
