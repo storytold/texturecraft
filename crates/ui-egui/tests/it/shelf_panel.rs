@@ -61,6 +61,27 @@ fn the_search_narrows_the_picked_type_and_greys_types_without_matches() {
 }
 
 #[test]
+fn escape_clears_the_shelf_search_and_the_clear_button_remains_available() {
+    let mut harness = shelf(REFERENCE_WINDOW);
+    harness.state_mut().ui.shelf_filter = "rust".into();
+    harness.run_steps(3);
+
+    assert!(harness.query_by_role_and_label(egui::Role::Button, "Clear search").is_some(), "the explicit clear button remains available");
+    harness.get_by_role_and_label(egui::Role::TextInput, "Search").click();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+
+    assert!(harness.state().ui.shelf_filter.is_empty(), "Escape clears the typed search");
+
+    harness.state_mut().ui.shelf_filter = "rust".into();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::Role::Button, "Clear search").click();
+    harness.run_steps(3);
+    assert!(harness.state().ui.shelf_filter.is_empty(), "the external clear button still clears the search");
+}
+
+#[test]
 fn unavailable_project_images_do_not_make_textures_match() {
     let mut harness = shelf(REFERENCE_WINDOW);
     harness.state_mut().session.doc.resources.insert("unavailable-preview.png".into(), vec![0].into());
@@ -110,6 +131,36 @@ fn the_thumbnail_size_menu_switches_to_the_list() {
     assert_eq!(harness.state().ui.shelf_view, texturecraft_ui_egui::shelf_view::ShelfView::List);
     let row = harness.get_by_label(material).rect();
     assert!(row.width() > tile.width(), "a list row spans the grid, wider than the tile it replaces");
+}
+
+#[test]
+fn asset_grid_elides_long_names_on_one_visible_line() {
+    const TITLE: &str = "Aluminium Brushed";
+    let harness = shelf(REFERENCE_WINDOW);
+    let tile = crate::shelf_tile(&harness, TITLE).rect();
+
+    let mut shapes: Vec<_> = harness.output().shapes.iter().map(|clipped| (clipped.clip_rect, &clipped.shape)).collect();
+    let galley = loop {
+        let (clip, shape) = shapes.pop().expect("the full accessible title has visible caption paint inside its tile");
+        match shape {
+            egui::Shape::Vec(children) => shapes.extend(children.iter().map(|shape| (clip, shape))),
+            egui::Shape::Text(text) => {
+                // Craft can shorten the layout job before handing it to egui.
+                let painted = text.galley.text();
+                let is_title = painted == TITLE || painted.strip_suffix('\u{2026}').is_some_and(|prefix| !prefix.is_empty() && TITLE.starts_with(prefix));
+                let bounds = text.visual_bounding_rect();
+                if is_title && bounds.is_positive() && tile.expand(1.0).contains_rect(bounds) && clip.contains_rect(bounds) {
+                    break &text.galley;
+                }
+            }
+            _ => {}
+        }
+    };
+
+    assert_eq!(galley.rows.len(), 1, "the grid caption paints on one row");
+    let visible = galley.rows[0].row.text();
+    let prefix = visible.strip_suffix('\u{2026}').expect("the visible row ends with an ellipsis");
+    assert!(!prefix.is_empty() && prefix != TITLE && TITLE.starts_with(prefix), "the ellipsis follows a shortened part of the accessible title");
 }
 
 #[test]
@@ -301,4 +352,37 @@ fn hiding_non_applicable_folders_under_favorites_hides_the_folders_of_other_asse
 
     assert!(harness.query_by_label("Starter assets").is_some(), "the favorite's library shows");
     assert!(harness.query_by_label("Project").is_none(), "the project image is no favorite, so its library hides");
+}
+
+#[test]
+fn the_search_clear_and_library_chevron_buttons_paint_visible_icons() {
+    let mut harness = shelf(REFERENCE_WINDOW);
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.state_mut().ui.shelf_filter = "rust".into();
+    harness.run_steps(4);
+
+    let labels = ["Clear search", "Browse inside All libraries"];
+    let buttons = labels.map(|label| harness.get_by_role_and_label(egui::Role::Button, label).rect());
+    let mut paint: Vec<_> = harness.output().shapes.iter().map(|s| (&s.shape, s.clip_rect, s.transform_after_tessellation)).collect();
+    let mut drawn = [false; 2];
+    while let Some((shape, clip, transform)) = paint.pop() {
+        match shape {
+            egui::Shape::Vec(children) => paint.extend(children.iter().map(|shape| (shape, clip, transform))),
+            egui::Shape::PaintChunk(children) => {
+                paint.extend(children.iter().map(|s| (&s.shape, clip.intersect(transform * s.clip_rect), transform * s.transform_after_tessellation)))
+            }
+            egui::Shape::Mesh(mesh)
+                if mesh.texture_id != egui::TextureId::default() && mesh.vertices.len() == 4 && mesh.vertices.iter().any(|vertex| vertex.color.a() > 0) =>
+            {
+                let bounds = transform * shape.visual_bounding_rect();
+                for (slot, button) in drawn.iter_mut().zip(buttons) {
+                    *slot |= bounds.is_positive() && clip.contains_rect(bounds) && button.contains_rect(bounds);
+                }
+            }
+            _ => {}
+        }
+    }
+    for (label, present) in labels.into_iter().zip(drawn) {
+        assert!(present, "{label} is accessible and must also paint its icon");
+    }
 }

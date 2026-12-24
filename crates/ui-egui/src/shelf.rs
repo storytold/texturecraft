@@ -5,13 +5,17 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+use craft::behavior::IconId;
 use craft::host::queue::Priority;
 use craft::i18n::matcher::Matcher;
-use craft::ui::contract::{Bind, LeastWidth, ListDrag, MemoKey, MemoProps, SelectMode, Show as _, ShowContainer as _};
+use craft::ui::buttons::IconButton;
+use craft::ui::contract::{Bind, LeastWidth, ListDrag, MemoKey, MemoProps, Props as _, SelectMode, Show as _, ShowContainer as _, Sizing};
 use craft::ui::display::{PictureSize, Text};
 use craft::ui::layout::RowAlign;
 use craft::ui::layout_components::{Row, Stack};
-use craft::ui::patterns::presets::{PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetRowMenu, PresetSource, PresetState};
+use craft::ui::patterns::presets::{
+    PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetRowMenu, PresetSource, PresetState, PresetTiles, PresetView,
+};
 use craft::ui::runtime::env::Env;
 use craft::ui::sections::Panel;
 use craft::ui::text::TextField;
@@ -309,7 +313,13 @@ fn show(app: &mut TextureCraftApp, ui: &mut Ui, query: &mut ShelfQuery) {
             let mut guard = state.borrow_mut();
             let (app, query) = &mut *guard;
             crate::shelf_folders::breadcrumb(ui, &paths, &mut query.path);
-            let _ = TextField::search(tr("Search"), Bind::bound(&mut query.filter)).show(ui);
+            Row::new().fill_width().show(ui, |ui, _| {
+                let search = tr("Search");
+                let _ = TextField::search(search, Bind::bound(&mut query.filter)).clear_button(false).placeholder(search).sizing(Sizing::FillWidth).show(ui);
+                if !query.filter.is_empty() && IconButton::new(IconId::new("close")).label(tr("Clear search")).tooltip(tr("Clear search")).show(ui).clicked() {
+                    query.filter.clear();
+                }
+            });
             // The type row at the start, the thumbnail size menu at its end
             Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
                 crate::shelf_tabs::row(ui, &mut query.tab, &counts);
@@ -333,6 +343,7 @@ struct ShelfRows {
     pictures: Arc<BTreeMap<ShelfKey, AppThumbKey>>,
     /// The app's picture stores; a picture that finishes loading repaints through them, not through the rows' key
     thumbs: Thumbs,
+    grid_view: bool,
     /// A digest of what the sections under the tiles show
     sections: u64,
 }
@@ -341,6 +352,7 @@ impl MemoProps for ShelfRows {
     fn key(&self, key: &mut MemoKey) {
         MemoProps::key(&self.rows, key);
         MemoProps::key(&*self.pictures, key);
+        key.write(&[u8::from(self.grid_view)]);
         key.write(&self.sections.to_le_bytes());
     }
 }
@@ -393,6 +405,7 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
     let pictures: Arc<BTreeMap<ShelfKey, AppThumbKey>> = Arc::new(entries.iter().filter_map(|(entry, _)| Some((entry.key(), picture(app, entry)?))).collect());
     let current: Vec<ShelfKey> = entries.iter().filter(|(entry, _)| entry.in_use(app)).map(|(entry, _)| entry.key()).collect();
     let (view, zoom) = crate::shelf_view::state(app.ui.shelf_view);
+    let grid_view = view == PresetView::Grid;
     let ctx = ui.ctx().clone();
 
     // PLAN: assumed `Thumbs: Clone` (its stores are `Arc` handles, as.A9); the drag picture and the tile painter are `'static`/`fn` and cannot borrow the app
@@ -400,7 +413,7 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
     let drag_thumbs = thumbs.clone();
     let drag_pictures = pictures.clone();
     let drag_ctx = ctx.clone();
-    let inputs = ShelfRows { rows, pictures, thumbs, sections: sections_version(app, input) };
+    let inputs = ShelfRows { rows, pictures, thumbs, grid_view, sections: sections_version(app, input) };
     let version = MemoKey::of(&inputs) as u64;
 
     let target = RefCell::new(None::<ShelfKey>);
@@ -413,7 +426,11 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
             PresetFns::new(|inputs: &ShelfRows, _| inputs.rows.clone()).can_rename(|_, _| false).can_delete(|_, _| false).can_move(|_, _| false).thumb(
                 |inputs, cx, rect, info| {
                     if let Some(key) = inputs.pictures.get(info.key) {
-                        inputs.thumbs.paint(cx, rect, key);
+                        if inputs.grid_view {
+                            inputs.thumbs.paint_shelf_grid(cx, rect, key);
+                        } else {
+                            inputs.thumbs.paint(cx, rect, key);
+                        }
                     }
                 },
             ),
@@ -427,8 +444,9 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
             .select(SelectMode::Single)
             .selection(Bind::kept())
             .thumb_range(TileZoom::Ladder)
+            .tiles(PresetTiles::Thumbnails)
             .list_style(PresetListStyle::Zoom)
-            .caption_place(CaptionPlace::Below)
+            .caption_place(if grid_view { CaptionPlace::BelowInline } else { CaptionPlace::BelowWrapped })
             .current(current)
             .drags(true)
             .drag_payload(|drag: &ListDrag<ShelfKey>| {
