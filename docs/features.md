@@ -26,6 +26,7 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   lines (Ctrl+Shift+click snaps them to 15 degree steps), and painting directly in the **2D UV view**.
   Brush, symmetry and the other tool settings stay when you open another project and when you
   restart the app.
+  Hiding a texture set hides its mirror intersection lines without moving the symmetry plane.
 - **Geometry decals:** drop an image on the surface, then move, scale and turn its frame, keep the image's proportions
   while sizing it or flip it; it stays an editable fill layer. Mirror across X, Y or Z (optionally flipping the copy's image in U or V)
   to place a copy on the opposite side of the mesh (move the mirror plane with Axis position); it follows the decal.

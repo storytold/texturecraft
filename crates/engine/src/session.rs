@@ -16,6 +16,7 @@ use texturecraft_texel::TILE;
 pub use crate::display_padding::DisplayPadding;
 use crate::fill_mode::FillMode;
 pub use crate::stencil_look::StencilLook;
+use crate::stroke_view::{StrokeView, visible_triangle_mask};
 use crate::{EngineError, Result};
 
 /// Padding (texels) applied to composites for display.
@@ -699,6 +700,8 @@ pub struct Session {
     symmetry_cuts: [Arc<Vec<[Vec3; 2]>>; 3],
     /// The mesh id, symmetry offset and mirrored axes `symmetry_cuts` was computed at.
     symmetry_cut_inputs: Option<(u64, [f32; 3], [bool; 3])>,
+    /// Texture set order matters when several sets reference the same material.
+    symmetry_cut_visibility: Vec<(usize, bool)>,
     /// The sampled surface curve of each stored mesh-space path, by path effect and index, with the shape it was
     /// sampled from (L-65): kept in step by `sync_path_samples`.
     pub(crate) path_samples: BTreeMap<(LayerId, usize), (texturecraft_core::PathShape, crate::path_tool::PathSurfaceSamples)>,
@@ -740,6 +743,7 @@ impl Session {
             mesh_sizes: Vec::new(),
             symmetry_cuts: Default::default(),
             symmetry_cut_inputs: None,
+            symmetry_cut_visibility: Vec::new(),
             path_samples: BTreeMap::new(),
             path_samples_mesh: None,
             orm_export_device: None,
@@ -834,7 +838,7 @@ impl Session {
             .unwrap_or_else(|| MeshSize { radius: self.mesh_sizes.first().map_or_else(|| self.mesh.radius(), |size| size.radius), uv_density: 1.0 })
     }
 
-    /// Where the mirror plane `p[axis] = center[axis] + offset[axis]` cuts the mesh's triangles; empty for an axis whose mirror is off or past 2
+    /// Where the mirror plane `p[axis] = center[axis] + offset[axis]` cuts visible triangles. Empty for a disabled or invalid axis.
     pub fn symmetry_cut_lines(&self, axis: usize) -> Arc<Vec<[Vec3; 2]>> {
         self.symmetry_cuts.get(axis).cloned().unwrap_or_default()
     }
@@ -845,21 +849,32 @@ impl Session {
         self.sync_symmetry_cuts();
     }
 
-    /// Recompute the mirror cuts when the mesh, the symmetry offset or the mirrored axes differ from the ones they were computed at;
-    /// only a mirrored axis walks the mesh
+    /// Keep the mirror planes on the full mesh, clipping just the intersection lines to visible materials.
     pub(crate) fn sync_symmetry_cuts(&mut self) {
         let symmetry = &self.tool.brush.symmetry;
         let inputs = (self.mesh_id, symmetry.offset, [symmetry.x, symmetry.y, symmetry.z]);
-        if self.symmetry_cut_inputs == Some(inputs) {
+        let sets = &self.doc.project.texture_sets;
+        let visibility = || sets.iter().map(|set| (set.material, set.visible));
+        let mirrored = inputs.2.contains(&true);
+        if self.symmetry_cut_inputs == Some(inputs) && (!mirrored || self.symmetry_cut_visibility.iter().copied().eq(visibility())) {
             return;
         }
 
+        self.symmetry_cut_inputs = Some(inputs);
+        self.symmetry_cut_visibility.clear();
+        if !mirrored {
+            self.symmetry_cuts = Default::default();
+            return;
+        }
+
+        self.symmetry_cut_visibility.extend(visibility());
+        let hidden = StrokeView::hidden_materials(sets);
+        let visible = (!hidden.is_empty()).then(|| visible_triangle_mask(&self.mesh, &hidden));
         let (lo, hi) = self.mesh.bounds();
         let origin = symmetry.origin((lo + hi) * 0.5);
         self.symmetry_cuts = std::array::from_fn(|axis| {
-            if inputs.2[axis] { Arc::new(crate::symmetry_cut_lines::cut_lines(&self.mesh, axis, origin[axis])) } else { Default::default() }
+            if inputs.2[axis] { Arc::new(crate::symmetry_cut_lines::cut_lines(&self.mesh, axis, origin[axis], visible.as_deref())) } else { Default::default() }
         });
-        self.symmetry_cut_inputs = Some(inputs);
     }
 
     /// The empty state: no project is open. Holds a tiny placeholder document that the UI never
@@ -1166,6 +1181,7 @@ impl Session {
     pub(crate) fn try_invalidate_changed(&mut self, previous_document: &Document) -> Result<()> {
         self.follow_uv_layouts(&previous_document.project)?;
         self.sync_caches()?;
+        self.sync_symmetry_cuts();
 
         // Removed path effects must release their cached painted tiles
         if self.path_cache.as_ref().is_some_and(|cache| self.paths(cache.eid).is_none()) {
