@@ -1,7 +1,7 @@
 //! The simple adjustment filters, the blurs, Highpass and Grayscale Conversion
 
 use serde_json::json;
-use texturecraft_engine::core::{Channel, ConversionMode, EffectKind, Filter, GrayscaleConversion, HighpassSpace, lum};
+use texturecraft_engine::core::{Blur3d, Channel, ConversionMode, EffectKind, Filter, GrayscaleConversion, HighpassSpace, lum};
 use texturecraft_engine::{Session, execute};
 
 use crate::filter_support::{SIZE, add_filter, filter_of, roughness, session, set};
@@ -254,6 +254,29 @@ fn blurs_take_intensity() {
     set(&mut s, directional, json!({"radius": 4.0}));
 
     assert_eq!(filter_of(&s, directional), Filter::DirectionalBlur { radius: 4.0, angle: 90.0 }, "radius in texels at 2K still sets it");
+}
+
+/// 3D Blur adds with library defaults, clamps radius and quality, undoes in one step, and round-trips through JSON
+#[test]
+fn blur_3d_takes_radius_and_quality_and_undoes() {
+    let mut s = fill(0.3);
+    let effect = add_filter(&mut s, json!({"filter": "blur3d"}));
+    assert_eq!(filter_of(&s, effect), Filter::Blur3d(Blur3d::LIBRARY));
+
+    set(&mut s, effect, json!({"radius": 0.1, "quality": 0.8}));
+
+    assert_eq!(filter_of(&s, effect), Filter::Blur3d(Blur3d { radius: 0.1, quality: 0.8 }));
+
+    set(&mut s, effect, json!({"radius": 99.0, "quality": -2.0}));
+
+    assert_eq!(filter_of(&s, effect), Filter::Blur3d(Blur3d { radius: Blur3d::MAX_RADIUS, quality: 0.0 }));
+
+    execute(&mut s, "edit.undo", &json!({})).unwrap();
+
+    assert_eq!(filter_of(&s, effect), Filter::Blur3d(Blur3d { radius: 0.1, quality: 0.8 }), "one undo step");
+
+    let saved = serde_json::to_value(filter_of(&s, effect)).unwrap();
+    assert_eq!(serde_json::from_value::<Filter>(saved).unwrap(), filter_of(&s, effect));
 }
 
 /// Highpass takes Radius in Blur Intensity's unit (a new one 3), Color Space and Apply To Alpha; a Highpass saved before loads and saves as before

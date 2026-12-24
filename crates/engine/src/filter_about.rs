@@ -40,6 +40,7 @@ const ABOUT: &[(&str, FilterAbout)] = &[
     ("bakedLightingEnvironment", about("Lights the base color with the viewport environment.", &["lighting", "environment", "shading"])),
     ("replaceColor", about("Swaps one color for another, keeping the shading.", &["color", "replace", "swap"])),
     ("blur", about("Softens the input: each texel spreads into its neighbours.", &["blur", "soften"])),
+    ("blur3d", about("Blurs over the 3D surface so the result continues across UV seams.", &["blur", "3d", "world", "seam"])),
     ("blurDirectional", about("Smears the input along one direction.", &["blur", "motion", "direction"])),
     ("blurSlope", about("Smears the values downhill along a noise height field.", &["blur", "slope", "flow"])),
     ("sharpen", about("Makes the details crisper.", &["sharpen", "detail"])),
