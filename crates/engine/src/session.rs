@@ -49,6 +49,8 @@ pub struct SetCache {
     /// Texels across and down (`TextureSet::size`).
     pub size: (u32, u32),
     pub gbuf: Arc<UvGBuffer>,
+    /// The material's UV islands, found when a 2D view stroke with symmetry first needs them
+    pub(crate) islands: std::sync::OnceLock<texturecraft_geom::TrianglePartition>,
     pub dilation: DisplayPadding,
     /// The set's UV padding mode and the display padding it gives
     pub uv_padding: UvPaddingMode,
@@ -97,6 +99,7 @@ impl SetCache {
         Ok(SetCache {
             size: (w, h),
             gbuf,
+            islands: std::sync::OnceLock::new(),
             dilation,
             uv_padding: ts.uv_padding,
             formats: ts.formats(),
@@ -2030,6 +2033,7 @@ impl Session {
                     + c.gbuf.bary.capacity() * size_of::<[f32; 2]>()
                     + c.covered_tiles.capacity() * size_of::<(u32, u32)>()
                     + c.dilation.bytes()
+                    + c.islands.get().map_or(0, texturecraft_geom::TrianglePartition::bytes)
             })
             .sum();
         Memory { pixels: self.doc.pixels.bytes(), composites, cache: self.caches.iter().map(|c| c.below.bytes()).sum(), geometry }

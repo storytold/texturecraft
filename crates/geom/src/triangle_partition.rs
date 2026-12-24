@@ -88,6 +88,13 @@ impl TrianglePartition {
     pub fn group(&self, triangle: u32) -> Option<&[u32]> {
         self.index_of(triangle).and_then(|group| self.groups.get(group)).map(Vec::as_slice)
     }
+
+    /// Bytes the groups and the map from triangles to groups hold
+    pub fn bytes(&self) -> usize {
+        self.groups.capacity() * size_of::<Vec<u32>>()
+            + self.groups.iter().map(|group| group.capacity() * size_of::<u32>()).sum::<usize>()
+            + self.group_of.capacity() * size_of::<(u32, usize)>()
+    }
 }
 
 /// Texture coordinates of `triangle`'s corners
