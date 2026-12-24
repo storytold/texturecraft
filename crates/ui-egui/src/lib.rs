@@ -986,7 +986,11 @@ impl TextureCraftApp {
                     self.session.camera = before;
                 }
 
-                self.toast(error.to_string(), true);
+                if id == "file.exportTextures" {
+                    self.desktop_export_error(error.to_string());
+                } else {
+                    self.toast(error.to_string(), true);
+                }
                 None
             }
         }

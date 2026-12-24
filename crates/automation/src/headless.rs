@@ -418,7 +418,7 @@ impl Headless {
         let dir = params.get("dir").and_then(Value::as_str).filter(|dir| !dir.is_empty()).ok_or_else(|| bad("`dir` is required"))?;
         let options = file_cmds::export_options(&self.session, params, "textures.export")?;
         let set_count = self.session.set_count();
-        let sets: Vec<usize> = match params.get("ts") {
+        let sets: Vec<usize> = match file_cmds::export_set_selector(params) {
             None | Some(Value::Null) => (0..set_count).collect(),
             Some(Value::String(selection)) if selection == "all" => (0..set_count).collect(),
             Some(value) => vec![

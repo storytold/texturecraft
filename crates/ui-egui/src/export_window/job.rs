@@ -15,7 +15,16 @@ use crate::state::ExportSetPlan;
 
 /// Texture sets ticked in the export dialog.
 pub(super) fn export_selection(app: &TextureCraftApp) -> Vec<usize> {
-    (0..app.session.set_count()).filter(|i| !app.ui.export.skip.contains(i)).collect()
+    (0..app.session.set_count())
+        .filter(|i| {
+            if app.ui.export.skip.contains(i) {
+                return false;
+            }
+            let Some(settings) = app.ui.export.sets.get(i) else { return true };
+            let tiles = &app.session.doc.project.texture_sets[*i].uv_tiles;
+            tiles.is_empty() || tiles.iter().any(|tile| !settings.excluded_tiles.contains(tile))
+        })
+        .collect()
 }
 
 /// How far a running export is, 0 to 1.
@@ -42,6 +51,9 @@ pub(crate) fn logic(app: &mut TextureCraftApp) {
         crate::export_templates::update_previews(app);
         return;
     }
+
+    super::restore_export_settings(app);
+    super::separate_templates(app);
 
     // Settings saved under the default template's old name
     if !app.session.has_user_export_preset(&app.ui.export.preset)
@@ -97,6 +109,7 @@ pub(crate) fn step(app: &mut TextureCraftApp, ctx: &egui::Context) {
 pub(crate) fn include_all(app: &mut TextureCraftApp) {
     app.ui.export.skip.clear();
     for o in app.ui.export.sets.values_mut() {
+        o.excluded_tiles.clear();
         o.maps.values_mut().for_each(|m| m.enabled = true);
     }
     app.ui.export.sets.retain(|_, o| !o.is_default());
@@ -110,7 +123,7 @@ pub(crate) fn open_output_directory(app: &mut TextureCraftApp, ctx: &egui::Conte
     let dir = std::path::PathBuf::from(directory);
     let opened = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| app.reveal_in_folder(ctx, &dir));
     if let Err(e) = opened {
-        app.toast(trf("Could not open {folder}: {error}", &[("folder", &dir.display()), ("error", &e)]), true);
+        app.desktop_export_error(trf("Could not open {folder}: {error}", &[("folder", &dir.display()), ("error", &e)]));
     }
 }
 
@@ -152,7 +165,7 @@ pub(super) fn start_export(app: &mut TextureCraftApp) {
     export.console = vec![ConsoleLine::Step(tr("Preparing texture export").into())];
     if let Some(error) = error {
         export.console.push(ConsoleLine::Step(error.clone()));
-        app.toast(error, true);
+        app.desktop_export_error(error);
         return;
     }
 
@@ -230,7 +243,7 @@ fn export_step(app: &mut TextureCraftApp) {
     let name = app.session.doc.project.texture_sets.get(set_index).map(|t| t.name.clone()).unwrap_or_default();
 
     // Project edits can invalidate the frozen filenames or output sizes
-    params["ts"] = json!(set_index);
+    *super::export_set_index(&mut params) = json!(set_index);
     if let Some(Ok(initial)) = job.preview.iter().find(|plan| plan.index == Some(set_index)).map(|plan| &plan.files) {
         let current = texturecraft_engine::execute(&mut app.session, "export.plan", &params);
         if !current.is_ok_and(|current| planned_file_shapes(&current).eq(planned_file_shapes(initial))) {
@@ -273,7 +286,7 @@ fn export_step(app: &mut TextureCraftApp) {
     // A USD asset that could not be written also shows as an error toast
     let usd_failure = response_strings(&response, "warnings").find(|warning| warning.starts_with(texturecraft_engine::file_cmds::USD_ASSET_FAILED));
     if let Some(warning) = usd_failure {
-        app.toast(warning.to_string(), true);
+        app.desktop_export_error(warning);
     }
 
     // Names relative to the output folder keep a template's folders

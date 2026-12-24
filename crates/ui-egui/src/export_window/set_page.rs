@@ -142,6 +142,19 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, ts: usize) {
         })
         .show(ui, |ui, _| output_maps(ui, ts, &rows, &overrides.maps, &map_sizes, &edits));
 
+    let psd = rows.iter().any(|row| {
+        let own = overrides.maps.get(&row.map);
+        let file = own.and_then(|m| m.file_type.as_ref()).unwrap_or(&row.inherited);
+        own.is_none_or(|m| m.enabled) && FileFormat::from_extension(&file.format) == Some(FileFormat::Psd)
+    });
+    if psd {
+        let note = if set.uv_tiles.is_empty() { tr("All PSD maps are layers in one file.") } else { tr("All PSD maps are layers in one file per UV tile.") };
+        Text::new(note).show(ui);
+    }
+    if !set.uv_tiles.is_empty() {
+        tile_rows(ui, set, &mut overrides);
+    }
+
     for edit in edits.into_inner() {
         match edit {
             MapEdit::Enabled(map, on) => overrides.maps.entry(map).or_default().enabled = on,
@@ -313,8 +326,45 @@ fn output_maps(ui: &mut Ui, ts: usize, rows: &[MapRow], maps: &BTreeMap<usize, M
     }
 }
 
+/// UV tiles excluded from this export. Newly added tiles start included.
+fn tile_rows(ui: &mut Ui, set: &texturecraft_engine::core::TextureSet, settings: &mut SetExport) {
+    let excluded = &mut settings.excluded_tiles;
+    let mut menu = None;
+    Section::fixed(tr("UV tiles"))
+        .actions([HeaderAction::Menu])
+        .menu(|ui, _| {
+            for (pick, label) in [(MapsMenu::Check, tr("Check all")), (MapsMenu::Uncheck, tr("Uncheck all")), (MapsMenu::Invert, tr("Invert all"))] {
+                if MenuItem::new(label).show(ui).ran {
+                    menu = Some(pick);
+                }
+            }
+        })
+        .show(ui, |ui, _| {
+            for &tile in &set.uv_tiles {
+                let size = set.tile_resolution(tile);
+                let mut label = trf("UV tile {tile}", &[("tile", &tile)]);
+                if size != set.resolution {
+                    label.push_str(&format!(" ({size}x{size})"));
+                }
+                let mut enabled = !excluded.contains(&tile);
+                craft::ui::choice::Checkbox::new(Bind::bound(&mut enabled)).label(label).show(ui);
+                if enabled {
+                    excluded.remove(&tile);
+                } else {
+                    excluded.insert(tile);
+                }
+            }
+        });
+    match menu {
+        Some(MapsMenu::Check) => excluded.clear(),
+        Some(MapsMenu::Uncheck) => excluded.extend(&set.uv_tiles),
+        Some(MapsMenu::Invert) => *excluded = set.uv_tiles.iter().copied().filter(|tile| !excluded.contains(tile)).collect(),
+        _ => {}
+    }
+}
+
 /// The template texture set `ts` exports with
-fn set_template(app: &TextureCraftApp, ts: usize) -> String {
+pub(crate) fn set_template(app: &TextureCraftApp, ts: usize) -> String {
     app.ui.export.sets.get(&ts).and_then(|o| o.preset.clone()).unwrap_or_else(|| app.ui.export.preset.clone())
 }
 

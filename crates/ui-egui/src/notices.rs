@@ -68,6 +68,7 @@ pub(crate) struct Shown {
     pub text: String,
     /// Whether it reports a failure.
     pub error: bool,
+    pub desktop_only: bool,
 }
 
 /// One post the app follows until its toast ends.
@@ -79,6 +80,7 @@ struct Follow {
     action: Option<ToastAction>,
     text: String,
     error: bool,
+    desktop_only: bool,
     /// The app took the notice back; `show` removes its toast once it has one.
     withdrawn: bool,
 }
@@ -104,7 +106,11 @@ impl Notices {
 
     /// Every notice posted and not ended or withdrawn, oldest first, delivered or still queued.
     pub(crate) fn shown(&self) -> Vec<Shown> {
-        self.follow().iter().filter(|entry| !entry.withdrawn).map(|entry| Shown { text: entry.text.clone(), error: entry.error }).collect()
+        self.follow()
+            .iter()
+            .filter(|entry| !entry.withdrawn)
+            .map(|entry| Shown { text: entry.text.clone(), error: entry.error, desktop_only: entry.desktop_only })
+            .collect()
     }
 
     /// A failure notice, from any thread.
@@ -118,11 +124,11 @@ impl Notices {
 
     fn post(&self, text: String, error: bool, sticky: bool, action: Option<ToastAction>) -> NoticeId {
         // Plain notices hide after 3 s and failures after 6 s, as the old toasts did.
-        self.post_for(text, error, sticky, action, if error { ERROR_SECONDS } else { NOTICE_SECONDS })
+        self.post_for(text, error, sticky, action, if error { ERROR_SECONDS } else { NOTICE_SECONDS }, false)
     }
 
     /// Posts a notice that hides after `seconds` unless it is sticky.
-    fn post_for(&self, text: String, error: bool, sticky: bool, action: Option<ToastAction>, seconds: f32) -> NoticeId {
+    fn post_for(&self, text: String, error: bool, sticky: bool, action: Option<ToastAction>, seconds: f32, desktop_only: bool) -> NoticeId {
         // PLAN: assumed `PostedNotice::timeout(Option<f32>)` (L-146, chrome-w1 adds it); the center hands it to the card.
         let mut notice = PostedNotice::new(text.clone()).tone(if error { Tone::Bad } else { Tone::Accent }).timeout(Some(seconds));
         if sticky {
@@ -132,7 +138,7 @@ impl Notices {
             notice = notice.action(tr(action.label()).to_string());
         }
         let id = self.center.enqueue(notice);
-        self.follow().push(Follow { notice: id, toast: None, action, text, error, withdrawn: false });
+        self.follow().push(Follow { notice: id, toast: None, action, text, error, desktop_only, withdrawn: false });
         id
     }
 }
@@ -141,6 +147,11 @@ impl TextureCraftApp {
     /// A notice that hides after the center's timeout; `error` shows it as a failure.
     pub(crate) fn toast(&mut self, text: impl Into<String>, error: bool) {
         self.notices.post(text.into(), error, false, None);
+    }
+
+    /// Export errors can name the output directory even after the user switches projects.
+    pub(crate) fn desktop_export_error(&mut self, text: impl Into<String>) {
+        self.notices.post_for(text.into(), true, false, None, ERROR_SECONDS, true);
     }
 
     /// A warning that stays until the user dismisses it (a failure the user must read).
@@ -156,7 +167,7 @@ impl TextureCraftApp {
     /// A notice with a button that runs `action`, up for `seconds` (a notice the user needs longer to act on).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn toast_with_action_for(&mut self, text: impl Into<String>, error: bool, action: ToastAction, seconds: f32) {
-        self.notices.post_for(text.into(), error, false, Some(action), seconds);
+        self.notices.post_for(text.into(), error, false, Some(action), seconds, false);
     }
 
     /// Posts the notice unless one with the same text is still up.
