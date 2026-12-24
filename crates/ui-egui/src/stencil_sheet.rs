@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
 use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing, clicked};
 use craft::ui::display::Picture;
 use craft::ui::display::PictureSize;
 use craft::ui::form::{Field, FieldDecimals, SliderField};
@@ -13,8 +13,8 @@ use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::{ThumbAspect, ThumbSize};
 use craft::ui::patterns::presets::PickerField;
 use craft::ui::pickers::Select;
-use craft::ui::primitives::ContentPainterCx;
 use craft::ui::primitives::textures::Priority;
+use craft::ui::primitives::{ContentPainterCx, FacePaint, WellFill};
 use craft::ui::sections::DropAction;
 use craft::ui::value_drag::AngleDial;
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, TextureId, Ui, pos2, vec2};
@@ -105,13 +105,23 @@ fn stencil_slot(app: &mut TextureCraftApp, ui: &mut Ui) {
     let tabs = [PickerTab { icon: IconId::new("frame_corners"), name: tr("Stencils"), groups: vec![PickerGroup { header: None, items: textures }] }];
 
     let mut output = None;
-    let drop = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
+    let drop = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).sizing(Sizing::FillWidth).show(ui, |ui, _| {
         let shown = resource_picker::show(ui, tr("Stencil"), Bind::given(current.clone()), &tabs, &app.thumbs, |picker| {
             let picker = picker
                 .field(PickerField::Card)
+                .face_sizing(Sizing::FillWidth)
+                .face_thumb_size(ThumbSize::Medium)
+                .placeholder(tr("None"))
                 .detail(detail)
                 .tooltip(tr("S + left-drag rotates (with Shift in 15° steps), S + right-drag scales, S + middle-drag moves the stencil"));
-            if has_stencil { picker.clear_part(tr("Clear stencil")) } else { picker }
+            if has_stencil {
+                picker.clear_part(tr("Clear stencil"))
+            } else {
+                picker.face_thumb(FacePaint::new(0, |cx, rect| {
+                    let well = cx.with_draw(|draw| draw.role(|colors| colors.surface.sunken).egui());
+                    cx.with_draw(|draw| draw.swatch_well(rect, CornerRadius::ZERO, WellFill::Color(craft::theme::Srgba::from(well))));
+                }))
+            }
         });
         if shown.picked.is_some() || shown.cleared {
             output = Some(shown);
@@ -285,6 +295,51 @@ mod tests {
 
     use super::*;
     use crate::thumbs::Thumbs;
+
+    fn visible_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        let mut pending: Vec<_> = shapes.iter().map(|clipped| clipped.shape.clone()).collect();
+        let mut text = Vec::new();
+        while let Some(shape) = pending.pop() {
+            match shape {
+                egui::Shape::Text(shape) => text.push(shape.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => pending.extend(shapes),
+                _ => {}
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn an_empty_stencil_slot_shows_a_square_none_and_its_pick_hint() {
+        let ctx = egui::Context::default();
+        let geometry = texturecraft_engine::geom::primitives::material_ball();
+        let session = texturecraft_engine::Session::new_project("Stencil slot label", geometry, "builtin:material_ball", None, 128).unwrap();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = TextureCraftApp::new(&cc, session);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| stencil_slot(&mut app, ui));
+        let text = visible_text(&output.shapes);
+        output.textures_delta.clear();
+
+        assert!(text.iter().any(|shown| shown == tr("None")), "an empty stencil is named None");
+        assert!(text.iter().any(|shown| shown == tr("Pick an image to paint through")), "the detail explains what the empty slot accepts");
+        let mut shapes: Vec<_> = output.shapes.iter().map(|item| (&item.shape, item.clip_rect, item.transform_after_tessellation)).collect();
+        while let Some((shape, clip, transform)) = shapes.pop() {
+            match shape {
+                egui::Shape::Vec(children) => shapes.extend(children.iter().map(|child| (child, clip, transform))),
+                egui::Shape::PaintChunk(children) => shapes.extend(
+                    children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+                ),
+                egui::Shape::Rect(square) => {
+                    let bounds = transform * square.rect;
+                    if clip.contains_rect(bounds) && bounds.width() >= 24.0 && (bounds.width() - bounds.height()).abs() < 0.5 {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("the empty stencil card must paint its placeholder square");
+    }
 
     #[test]
     fn a_tiny_offset_tiled_stencil_repeats_across_the_placement_picture() {

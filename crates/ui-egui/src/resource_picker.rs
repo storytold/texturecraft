@@ -10,7 +10,7 @@ use craft::theme::Srgba;
 use craft::theme::variant::Tone;
 use craft::ui::contract::{Bind, BodyCx, CollectionEvent, MemoKey, MemoProps, ShowCollection as _};
 use craft::ui::patterns::presets::{PresetFns, PresetPicker, PresetPickerOutput, PresetRow, PresetSource, ThumbInfo};
-use craft::ui::primitives::{ContentPainterCx, WellFill};
+use craft::ui::primitives::{ContentPainterCx, FacePaint, WellFill};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::memory::with_session;
 use craft::ui::tabs::{Tab as TabItem, TabKind, TabStrip};
@@ -97,6 +97,10 @@ fn never<K>(_: &PickerRows<'_, K>, _: &RowKey<K>) -> bool {
 /// Paints the picture of the tile `info` names
 fn paint_thumb<K: Eq + Hash>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, rect: Rect, info: ThumbInfo<'_, RowKey<K>>) {
     let Some(picture) = inputs.index.get(info.key).and_then(|at| inputs.pictures.get(*at)).map(|(_, picture)| picture) else { return };
+    paint_picture(inputs.thumbs, cx, rect, picture);
+}
+
+fn paint_picture(thumbs: &Thumbs, cx: &ContentPainterCx, rect: Rect, picture: &TilePicture) {
     match picture {
         TilePicture::Shape(alpha, hardness) => {
             cx.with_draw(|draw| draw.swatch_well(rect, CornerRadius::ZERO, WellFill::Color(Srgba::from(egui::Color32::BLACK))));
@@ -109,7 +113,7 @@ fn paint_thumb<K: Eq + Hash>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, 
         TilePicture::Glyph(_) | TilePicture::Import => {}
         other => {
             if let Some(key) = other.thumb_key() {
-                inputs.thumbs.paint(cx, rect, &key);
+                thumbs.paint(cx, rect, &key);
             }
         }
     }
@@ -210,8 +214,7 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
     }
     let open_tab = memory.tab.unwrap_or(0).min(tabs.len().saturating_sub(1));
 
-    // The face shows the current item's picture from the rows, which are the open tab's: while the popover is on
-    // another tab than the current item's, the face shows the empty well under it
+    // The open tab supplies the browser rows. The closed face uses the bound item's picture across all tabs.
     let (rows, pictures) = tabs.get(open_tab).map(tab_rows).unwrap_or_default();
     let index = pictures.iter().enumerate().map(|(at, (key, _))| (key.clone(), at)).collect();
     let source = PresetSource::new(
@@ -257,6 +260,16 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
         .caption_place(CaptionPlace::BelowWrapped)
         .toolbar(true)
         .search(true);
+    let picture = current.as_ref().and_then(|key| tabs.iter().flat_map(PickerTab::items).find(|item| &item.id == key)).map(|item| &item.picture);
+    let picker = if let Some(picture) = picture.filter(|picture| !matches!(picture, TilePicture::Glyph(_) | TilePicture::Import)) {
+        let mut memo = MemoKey::new();
+        picture.key(&mut memo);
+        let picture = picture.clone();
+        let thumbs = thumbs.clone();
+        picker.face_thumb(FacePaint::new(memo.finish() as u64, move |cx, rect| paint_picture(&thumbs, cx, rect, &picture)))
+    } else {
+        picker
+    };
     let out = configure(picker).show(ui).map_keys(|key| match key {
         RowKey::Item(id) => Some(id),
         RowKey::Group(_) => None,

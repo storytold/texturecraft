@@ -85,7 +85,7 @@ fn the_slot_names_the_anchor_in_a_mask_it_reads() {
     let anchor = execute(&mut session, "effect.add.anchor", &json!({"layer": lower, "target": "mask", "name": "Wear"})).unwrap()["effect"].as_u64().unwrap();
     execute(&mut session, "layer.add.fill", &json!({})).unwrap();
     execute(&mut session, "mask.add.black", &json!({})).unwrap();
-    execute(&mut session, "effect.add.fill", &json!({"anchor": anchor})).unwrap();
+    execute(&mut session, "effect.add.fill", &json!({"target": "mask", "anchor": anchor})).unwrap();
     session.update();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1600.0, 2400.0))
