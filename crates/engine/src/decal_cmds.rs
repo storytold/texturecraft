@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use texturecraft_compose::axis_frame::{placed_from_axis, placing_moves_pattern};
 use texturecraft_compose::frame_placement::{MIN_FRAME_SIDE, culling_folds, folded, longer_side, placed, placement as frame_placement};
 use texturecraft_core::{
-    Channel, Decal, DecalFlip, DecalSymmetry, Effect, EffectKind, Fill, Layer, LayerId, LayerKind, Mask, MaskBackground, Projection, Source,
+    Channel, Decal, DecalFlip, DecalSymmetry, Effect, EffectKind, Fill, Layer, LayerId, LayerKind, Mask, MaskBackground, Procedural, ProceduralKind,
+    Projection, Source,
 };
 use texturecraft_geom::glam::{Quat, Vec2, Vec3};
 
@@ -22,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add decal",
             [],
             None,
-            "{image: resource name, channel?: a channel id (default baseColor) | \"mask\" (a new fill layer masked by the image's gray), x?, y?: viewport pixels (default: the view center; a point on another texture set selects it), viewport?: [w,h] | position?: [x,y,z], normal?: [x,y,z] (on the selected texture set), up?: [x,y,z] (the image's up; default the view's up, or the view direction when that is along the normal), size?: height | [w,h] (world units; default a quarter of the mesh), keepProportions?: true makes the height follow the width by the image's aspect, flipU?, flipV?: mirror the image left to right / top to bottom inside the frame, rotation?: degrees, depth?, symmetry?: x|y|z|off (also place a mirrored copy across the mesh center, perpendicular to that axis; it follows this decal), symmetryFlip?: none|u|v (flip the copy's image on top of the reflection), symmetryOffset?: world units from the mesh center along the axis to the mirror plane (default 0, within the mesh), name?} → {layer, decal, maskEffect: the mask fill effect holding the image with channel \"mask\", else null} — a fill layer projecting the image from a frame placed on the surface; seen from the front, the image reads the right way round",
+            "{image: resource name | procedural: pattern name, channel?: a channel id (default baseColor) | \"mask\" (a new fill layer masked by source luminance), x?, y?: viewport pixels (default: the view center; a point on another texture set selects it), texture_set?: the texture-set index expected under the point (refuses if the pick now reaches another set), viewport?: [w,h] | position?: [x,y,z], normal?: [x,y,z] (on the selected texture set), up?: [x,y,z] (the source's up; default the view's up, or the view direction when that is along the normal), size?: height | [w,h] (world units; default a quarter of the mesh), keepProportions?: true makes the height follow the width by the image's aspect (square for a procedural), flipU?, flipV?: mirror the source left to right / top to bottom inside the frame, rotation?: degrees, depth?, symmetry?: x|y|z|off (also place a mirrored copy across the mesh center, perpendicular to that axis; it follows this decal), symmetryFlip?: none|u|v (flip the copy's source on top of the reflection), symmetryOffset?: world units from the mesh center along the axis to the mirror plane (default 0, within the mesh), name?} → {layer, decal, maskEffect: the mask fill effect holding the source with channel \"mask\", else null} — a fill layer projecting the source from a frame placed on the surface",
             always,
             add
         ),
@@ -154,33 +155,16 @@ fn carried_up(s: &Session, from: (Vec3, Vec3), to: Vec3) -> Vec3 {
     Quat::from_rotation_arc(old_normal, new_normal) * old_up
 }
 
-fn add(session: &mut Session, params: &Value) -> Result<Value> {
-    let command = "layer.add.decal";
-    let image = strp(params, "image").ok_or_else(|| bad(command, "`image` is required"))?.to_string();
-    let resource = session.images.get(&image).ok_or_else(|| bad(command, format!("no image resource `{image}` (import it first)")))?;
-    let aspect = resource.width as f32 / resource.height.max(1) as f32;
-    let (center, normal, texture_set) = placement(session, command, params, session.ts(), false)?.ok_or_else(|| bad(command, "no placement"))?;
-
-    // None: the image masks a new fill layer
-    let target = match strp(params, "channel") {
-        Some("mask") => None,
-        _ => Some(channel_param(command, params, "channel")?.unwrap_or(Channel::BaseColor)),
-    };
-    let set_channels = session.doc.project.texture_set(texture_set)?.channel_list();
-    if let Some(channel) = target
-        && !set_channels.contains(&channel)
-    {
-        return Err(bad(command, format!("the texture set has no {} channel", channel.label())));
-    }
-
+/// Resolve the frame used by decal creation and the texture-drop preview.
+fn decal_frame(session: &Session, command: &str, params: &Value, center: Vec3, normal: Vec3, aspect: f32) -> Result<Decal> {
     let bounds = session.mesh.bounds();
     let mesh_diagonal = diagonal_of(bounds);
-    let default_height = mesh_diagonal * DEFAULT_HEIGHT;
-    let mut size = size_param(command, params, aspect, mesh_diagonal)?.unwrap_or([default_height * aspect, default_height]);
+    let height = mesh_diagonal * DEFAULT_HEIGHT;
+    let mut size = size_param(command, params, aspect, mesh_diagonal)?.unwrap_or([height * aspect, height]);
     if boolp(params, "keepProportions") == Some(true) && params.get("size").is_some_and(Value::is_array) {
         size[1] = (size[0] / aspect).clamp(mesh_diagonal * MIN_SIZE, mesh_diagonal * MAX_SIZE);
     }
-    let decal = Decal {
+    Ok(Decal {
         center: center.to_array(),
         normal: normal.to_array(),
         up: decal_up(session, command, params, normal)?.to_array(),
@@ -192,16 +176,79 @@ fn add(session: &mut Session, params: &Value) -> Result<Value> {
         // By default it reaches half its larger side into the surface
         depth: f32p(params, "depth").map_or(size[0].max(size[1]) * 0.5, |depth| depth.clamp(mesh_diagonal * MIN_SIZE, mesh_diagonal * MAX_SIZE)),
         symmetry: symmetry_param(command, params, None, bounds)?,
+    })
+}
+
+/// Resolve the same frame and surface as a default viewport drop without editing the session.
+pub fn preview_decal(session: &Session, image: &str, point: Vec2, viewport: Vec2) -> Option<Decal> {
+    let resource = session.images.get(image)?;
+    let aspect = resource.width as f32 / resource.height.max(1) as f32;
+    preview_frame(session, point, viewport, aspect)
+}
+
+/// A procedural has a square frame in the same world units as an image drop.
+pub fn preview_procedural_decal(session: &Session, point: Vec2, viewport: Vec2) -> Option<Decal> {
+    preview_frame(session, point, viewport, 1.0)
+}
+
+fn preview_frame(session: &Session, point: Vec2, viewport: Vec2, aspect: f32) -> Option<Decal> {
+    if !point.is_finite() || point.min_element() < 0.0 || point.x >= viewport.x || point.y >= viewport.y {
+        return None;
+    }
+    let viewport = crate::tool_cmds::checked_viewport_size(viewport)?;
+    let hit = session.pick(point, viewport)?;
+    session.texture_set_of_material(hit.material)?;
+    decal_frame(session, "layer.add.decal", &Value::Null, hit.pos, hit.nrm, aspect).ok()
+}
+
+fn add(session: &mut Session, params: &Value) -> Result<Value> {
+    let command = "layer.add.decal";
+    let (source, aspect, source_name) = match (params.get("image"), params.get("procedural")) {
+        (Some(_), Some(_)) => return Err(bad(command, "give `image` or `procedural`, not both")),
+        (None, Some(value)) => {
+            let name = value.as_str().ok_or_else(|| bad(command, "`procedural` must be a pattern name"))?;
+            let kind = ProceduralKind::parse(name).ok_or_else(|| bad(command, format!("unknown procedural `{name}`")))?;
+            (Source::Procedural { pattern: Procedural::new(kind), low: [0.1; 3], high: [0.9; 3], ramp: Vec::new() }, 1.0, kind.label().to_string())
+        }
+        _ => {
+            let image = strp(params, "image").ok_or_else(|| bad(command, "`image` is required"))?;
+            let resource = session.images.get(image).ok_or_else(|| bad(command, format!("no image resource `{image}` (import it first)")))?;
+            let aspect = resource.width as f32 / resource.height.max(1) as f32;
+            let name = std::path::Path::new(image).file_stem().and_then(|stem| stem.to_str()).unwrap_or("Decal").to_string();
+            (Source::image(image), aspect, name)
+        }
     };
+    let expected_texture_set = match params.get("texture_set") {
+        None => None,
+        Some(value) => {
+            Some(value.as_u64().and_then(|index| usize::try_from(index).ok()).ok_or_else(|| bad(command, "`texture_set` must be a non-negative index"))?)
+        }
+    };
+    let (center, normal, texture_set) = placement(session, command, params, session.ts(), false)?.ok_or_else(|| bad(command, "no placement"))?;
+    if expected_texture_set.is_some_and(|expected| expected != texture_set) {
+        return Err(bad(command, "the texture set under the drop point changed"));
+    }
+
+    // None: the source masks a new fill layer
+    let target = match strp(params, "channel") {
+        Some("mask") => None,
+        _ => Some(channel_param(command, params, "channel")?.unwrap_or(Channel::BaseColor)),
+    };
+    let set_channels = session.doc.project.texture_set(texture_set)?.channel_list();
+    if let Some(channel) = target
+        && !set_channels.contains(&channel)
+    {
+        return Err(bad(command, format!("the texture set has no {} channel", channel.label())));
+    }
+
+    let decal = decal_frame(session, command, params, center, normal, aspect)?;
 
     // A decal dropped on another texture set goes there and selects it, as a dropped material does
     if texture_set != session.ts() {
         crate::set_cmds::select_set(session, texture_set)?;
     }
 
-    let base = strp(params, "name")
-        .map(str::to_string)
-        .unwrap_or_else(|| std::path::Path::new(&image).file_stem().and_then(|stem| stem.to_str()).unwrap_or("Decal").to_string());
+    let base = strp(params, "name").map(str::to_string).unwrap_or(source_name);
     let name = session.doc.project.next_layer_name(texture_set, &base);
     let (id, mask_effect) = session.edit("Add decal", |session| {
         let id = session.doc.project.alloc_id();
@@ -209,10 +256,7 @@ fn add(session: &mut Session, params: &Value) -> Result<Value> {
             let effect_id = session.doc.project.alloc_id();
             let mut layer = Layer::new(id, name, LayerKind::Fill(Fill::default()), &set_channels);
             let mut mask = Mask::new(MaskBackground::Black);
-            mask.effects.push(Effect::new(
-                effect_id,
-                EffectKind::Fill { source: Source::image(image.clone()), projection: Projection::decal(decal), sampling: Default::default() },
-            ));
+            mask.effects.push(Effect::new(effect_id, EffectKind::Fill { source, projection: Projection::decal(decal), sampling: Default::default() }));
             layer.mask = Some(mask);
             crate::layer_cmds::insert_selected(session, layer)?;
             session.target = StackTarget::Effect(effect_id);
@@ -220,7 +264,7 @@ fn add(session: &mut Session, params: &Value) -> Result<Value> {
         };
 
         let mut fill = Fill { projection: Projection::decal(decal), ..Fill::default() };
-        fill.sources.insert(channel, Source::image(image.clone()));
+        fill.sources.insert(channel, source);
         crate::layer_cmds::insert_selected(session, Layer::new(id, name, LayerKind::Fill(fill), &[channel]))?;
         Ok((id, None))
     })?;

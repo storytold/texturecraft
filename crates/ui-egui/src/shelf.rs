@@ -66,6 +66,7 @@ pub enum Asset {
     Alpha(&'static str),
     Library(String),
     Texture(String),
+    Procedural(texturecraft_engine::core::ProceduralKind),
 }
 
 impl Asset {
@@ -76,7 +77,7 @@ impl Asset {
 
     /// Assets a 3D view drop puts on the texture set under the pointer
     pub fn goes_onto_set(&self) -> bool {
-        self.is_material() || matches!(self, Asset::Texture(_))
+        self.is_material() || matches!(self, Asset::Texture(_) | Asset::Procedural(_))
     }
 }
 
@@ -112,6 +113,7 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
         }
         Asset::Alpha(id) => ("tool.brush", json!({"alpha": {"library": id}})),
         Asset::Texture(name) => ("layer.add.image", json!({"name": name})),
+        Asset::Procedural(_) => return,
     };
 
     app.run(cmd, params);
