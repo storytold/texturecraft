@@ -290,6 +290,10 @@ impl PendingSync {
         #[cfg(target_arch = "wasm32")]
         let scene = gpu.sync_view(&mut app.session, self.aux, callback.frame.shade.bake, shift, f64::from(app.profiler.logic_ms), visible_uv);
         let reports = gpu.take_reports();
+        if gpu.record_layer_completion(&mut app.session) {
+            // The status slot may already have drawn before this viewport pass
+            frame::request_repaint(&self.ctx);
+        }
         let display_pending = gpu.display_pending(&app.session);
         let composite_pending = gpu.gpu_composite_pending();
         if scene.compositor_changed || display_pending || composite_pending {

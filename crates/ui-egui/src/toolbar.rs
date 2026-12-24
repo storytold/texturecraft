@@ -16,6 +16,7 @@ use craft::ui::rails::{LastUsed, RailFooter, RailTool as RailEntry, SlotId, Tool
 use craft::ui::runtime::commands::CommandRef;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::runtime::focus::FocusRequest;
+use craft::ui::runtime::frame;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::{FillMode, Tool};
@@ -487,6 +488,27 @@ fn resources_updater_button(ui: &mut Ui, _: bool, _: bool) -> bool {
     false
 }
 
+/// Keep the last message through the short composites after dabs and fills, without delaying actual work.
+fn show_gpu_progress(ctx: &egui::Context, pending: bool) -> bool {
+    // Ordinary fills can take about a fifth of a second on the reference sample
+    const PROGRESS_DELAY_SECONDS: f64 = 0.3;
+    let id = egui::Id::unique("gpu_composite_started");
+    if !pending {
+        ctx.data_mut(|data| data.remove::<f64>(id));
+        return false;
+    }
+
+    let now = frame::clock(ctx);
+    let started = ctx.data_mut(|data| *data.get_temp_mut_or(id, now));
+    let remaining = PROGRESS_DELAY_SECONDS - (now - started);
+    if remaining > 0.0 {
+        frame::request_repaint_after(ctx, remaining);
+        return false;
+    }
+
+    true
+}
+
 /// The status bar, the shell's status slot: the compositor mode with its reason, the running task's progress or the
 /// last log line, and the cache readout with the version and the GPU at the end
 pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraftApp) {
@@ -496,6 +518,8 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
     let readout_app: &TextureCraftApp = app;
 
     Bar::new(tr("Status"), BarKind::Status).trailing(|ui: &mut Ui, _: &mut BodyCx<'_>| cache_status::show(readout_app, ui)).show(ui, |ui, _| {
+        let gpu_progress = show_gpu_progress(ui.ctx(), app.gpu.as_ref().is_some_and(|gpu| gpu.gpu_composite_pending()));
+
         // A project opening or being created on a worker: only its progress and Cancel, which takes focus once
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(job) = &app.load_job {
@@ -529,7 +553,7 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
             StatusProgress::new(tr("CPU compositing"), Some(progress)).show(ui);
             // The CPU compositor reports progress without waking the window
             ui.ctx().request_repaint();
-        } else if app.gpu.as_ref().is_some_and(|gpu| gpu.gpu_composite_pending()) {
+        } else if gpu_progress {
             StatusProgress::new(tr("GPU compositing"), None).show(ui);
         } else if let Some(entry) = app.session.log.last() {
             StatusMessage::new(entry.message.clone()).show(ui);

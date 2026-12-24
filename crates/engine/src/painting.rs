@@ -993,6 +993,11 @@ impl Session {
         }
     }
 
+    /// The viewport may first see a short stroke after release, with no earlier preview frame.
+    pub fn displaying_released_stroke(&self) -> bool {
+        self.display_stroke_end.as_ref().is_some_and(|end| end.document_revision == self.revision)
+    }
+
     pub fn finished_display_stroke(&self, ts: usize, id: u64, previous_revision: u64) -> Option<&BTreeSet<(u32, u32)>> {
         let end = self.display_stroke_end.as_ref()?;
         let revision = self.caches.get(ts)?.material_revision;
@@ -1139,6 +1144,7 @@ impl Session {
         if let Some(cache) = self.caches.get_mut(stroke.ts) {
             self.display_stroke_end = Some(DisplayStrokeEnd {
                 id: stroke.display_id,
+                document_revision: self.revision,
                 ts: stroke.ts,
                 previous_revision,
                 revision: cache.material_revision,
@@ -1213,8 +1219,16 @@ impl Session {
             }
             if let Some(cache) = self.caches.get(st.ts) {
                 let revision = cache.material_revision;
-                self.display_stroke_end =
-                    Some(DisplayStrokeEnd { id: st.display_id, ts: st.ts, previous_revision: revision, revision, tiles: st.canvas.dirty, fed });
+                self.display_stroke_end = Some(DisplayStrokeEnd {
+                    id: st.display_id,
+                    // Cancellation owns no edits made while the stroke was active
+                    document_revision: st.start_revision,
+                    ts: st.ts,
+                    previous_revision: revision,
+                    revision,
+                    tiles: st.canvas.dirty,
+                    fed,
+                });
             }
         }
     }
