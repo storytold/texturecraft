@@ -438,7 +438,7 @@ fn a_drop_waiting_for_discard_confirmation_keeps_its_image_with_the_open_request
     assert_eq!(h.state().session.project_id, original);
     assert!(h.state().ui.windows.import_resources.is_none());
 
-    h.get_by_label("Don't Save").click();
+    h.get_by_label("Don't save").click();
     h.run_steps(3);
     super::project_loading::settle(&mut h);
 

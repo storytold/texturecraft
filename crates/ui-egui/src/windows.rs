@@ -17,6 +17,9 @@ use crate::state::Mode;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::host::PickRequest;
 
+mod unsaved_changes_prompt;
+use unsaved_changes_prompt::UnsavedChangesPrompt;
+
 /// The app's windows and dialogs for one pass, before the dialog host runs.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -111,7 +114,7 @@ fn discard_replaced_prompt(app: &mut TextureCraftApp) {
     app.ui.windows.unsaved = None;
     app.ui.windows.bake_running = None;
     // The questions name the replaced project; they close at the host's next run as closed from outside
-    if let Some(id) = app.framework_dialogs.get_mut::<HostedUnsavedChangesDialog>().map(|dialog| dialog.id()) {
+    if let Some(id) = app.framework_dialogs.get_mut::<UnsavedChangesPrompt>().map(|dialog| dialog.id()) {
         app.framework_dialogs.close_by_id(id);
     }
     crate::bake_running::close_prompt(app);
@@ -179,11 +182,11 @@ pub(crate) fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     // A question the host closed from outside (automation's cancel) answers Cancel; a replaced project's already
     // cleared `unsaved`, so its closing finds nothing pending below
-    let answer = app.framework_dialogs.take::<HostedUnsavedChangesDialog>().map(|result| result.ok().map_or(CloseAnswer::Cancel, |answer| answer.answer));
+    let answer = app.framework_dialogs.take::<UnsavedChangesPrompt>().map(|result| result.ok().map_or(CloseAnswer::Cancel, |answer| answer.answer));
     let Some(pending) = app.ui.windows.unsaved.clone() else {
         // The wait ended elsewhere (a save that let the close go on): the question goes with it
-        if app.framework_dialogs.cancel::<HostedUnsavedChangesDialog>(ctx) {
-            let _ = app.framework_dialogs.take::<HostedUnsavedChangesDialog>();
+        if app.framework_dialogs.cancel::<UnsavedChangesPrompt>(ctx) {
+            let _ = app.framework_dialogs.take::<UnsavedChangesPrompt>();
         }
         return;
     };
@@ -221,15 +224,22 @@ pub(crate) fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     #[cfg(target_arch = "wasm32")]
     let (busy, saved_by_dialog) = (false, false);
 
-    if !app.framework_dialogs.is_open::<HostedUnsavedChangesDialog>() {
-        let scope = if pending == Unsaved::Quit { CloseScope::Quit } else { CloseScope::Close };
-        let question = UnsavedChangesDialog::new(scope, app.session.doc.project.name.clone());
-        app.framework_dialogs.open(HostedUnsavedChangesDialog::new(question).held_ok());
+    if !app.framework_dialogs.is_open::<UnsavedChangesPrompt>() {
+        let name = app.session.doc.project.name.clone();
+        let (scope, message) = if pending == Unsaved::Quit {
+            (CloseScope::Quit, trf("Save the changes to {name} before closing?", &[("name", &name)]))
+        } else {
+            (CloseScope::Close, trf("Save the changes to {name} first?", &[("name", &name)]))
+        };
+        let question = UnsavedChangesDialog::new(scope, name).title(tr("Unsaved Changes")).message(message);
+        let dialog = HostedUnsavedChangesDialog::new(question).held_ok();
+        app.framework_dialogs.open(UnsavedChangesPrompt { dialog });
         ctx.request_repaint();
     }
 
     let save_asked = {
-        let Some(dialog) = app.framework_dialogs.get_mut::<HostedUnsavedChangesDialog>() else { return };
+        let Some(prompt) = app.framework_dialogs.get_mut::<UnsavedChangesPrompt>() else { return };
+        let dialog = &mut prompt.dialog;
         dialog.hold(busy);
         let save_asked = dialog.take_ok().is_some();
         let waiting = matches!(dialog.held_state(), Some(HeldOk::Waiting));
@@ -256,7 +266,8 @@ pub(crate) fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     {
         file_action(app, ctx, "file.save");
         let saved = !app.session.modified;
-        if let Some(dialog) = app.framework_dialogs.get_mut::<HostedUnsavedChangesDialog>() {
+        if let Some(prompt) = app.framework_dialogs.get_mut::<UnsavedChangesPrompt>() {
+            let dialog = &mut prompt.dialog;
             if saved {
                 dialog.answer_ok(Ok(()));
             } else {
@@ -729,8 +740,8 @@ mod tests {
     use super::*;
     use crate::state::Unsaved;
 
-    /// The question's replies, by the framework's words
-    const REPLIES: [&str; 3] = ["Save", "Don't Save", "Cancel"];
+    /// The question's English replies
+    const REPLIES: [&str; 3] = ["Save", "Don't save", "Cancel"];
 
     fn harness() -> Harness<'static, TextureCraftApp> {
         let session = texturecraft_engine::sample_session(256, 64).unwrap();
@@ -751,6 +762,61 @@ mod tests {
         let ctx = h.ctx.clone();
         let reply = crate::control::handle(h.state_mut(), &ctx, "ui.pick", &json!({"cancel": true}));
         assert!(reply.get("error").is_none(), "{reply}");
+    }
+
+    #[test]
+    fn the_unsaved_prompt_distinguishes_quitting_and_keeps_cancel_first() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (pending, ending) in [(Unsaved::Quit, "before closing?"), (Unsaved::Command("file.close".into()), "first?")] {
+            let mut h = harness();
+            let expected = format!("Save the changes to {} {ending}", h.state().session.doc.project.name);
+            h.state_mut().session.modified = true;
+            assert!(ask_to_save(h.state_mut(), pending));
+            h.run_steps(2);
+
+            let dialog = h.get_by_role_and_label(egui::Role::AlertDialog, "Unsaved Changes");
+            assert_eq!(dialog.accesskit_node().description().as_deref(), Some(expected.as_str()));
+            let [cancel, discard, save] = ["Cancel", "Don't save", "Save"].map(|label| h.get_by_role_and_label(egui::Role::Button, label).rect());
+            assert!(cancel.right() <= discard.left() && discard.right() <= save.left(), "Cancel and Don't save stand before Save");
+        }
+    }
+
+    #[test]
+    fn settings_and_export_titles_paint_at_their_dialog_centers() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (title, settings) in [("Settings", true), ("Export textures", false)] {
+            let mut h = harness();
+            h.state_mut().ui.windows.settings = settings;
+            h.state_mut().ui.windows.export = !settings;
+            h.run_steps(4);
+
+            let dialog = h.get_by_role_and_label(egui::Role::Dialog, title).rect();
+            let mut paint: Vec<_> = h.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+            let mut heading: Option<egui::Rect> = None;
+            while let Some((shape, clip, transform)) = paint.pop() {
+                match shape {
+                    egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
+                    egui::Shape::PaintChunk(children) => paint.extend(
+                        children
+                            .iter()
+                            .map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+                    ),
+                    egui::Shape::Text(text) if text.galley.text() == title => {
+                        let bounds = transform * shape.visual_bounding_rect();
+                        if bounds.is_positive()
+                            && clip.expand(1.0).contains_rect(bounds)
+                            && dialog.expand(1.0).contains_rect(bounds)
+                            && heading.is_none_or(|previous| bounds.top() < previous.top())
+                        {
+                            heading = Some(bounds);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let heading = heading.unwrap_or_else(|| panic!("{title} paints inside the dialog"));
+            assert!((heading.center().x - dialog.center().x).abs() < 2.0, "{title} is centered over the dialog");
+        }
     }
 
     #[test]

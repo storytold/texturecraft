@@ -184,7 +184,7 @@ fn an_interrupted_runs_copies_are_offered_until_answered() {
     second.state_mut().session.modified = true;
     press(&mut second, "Recover kept");
     second.run_steps(2);
-    second.get_by_label("Don't Save").focus();
+    second.get_by_label("Don't save").focus();
     second.run_steps(2);
     second.key_press(egui::Key::Enter);
     second.run_steps(4);
@@ -376,7 +376,7 @@ fn check_late_interrupted_run(folder: &Path) {
     assert!(owner.state().session.path.is_none());
 
     open_project(&mut owner, &saved);
-    owner.get_by_label("Don't Save").focus();
+    owner.get_by_label("Don't save").focus();
     owner.run_steps(2);
     owner.key_press(egui::Key::Enter);
     owner.run_steps(4);
@@ -677,7 +677,7 @@ fn check_stale_after_prompt(folder: &Path, save: bool) {
     execute(&mut project("replacement"), "file.saveCopy", &serde_json::json!({ "path": copy })).unwrap();
     std::fs::remove_file(copy.with_extension("origin.json")).unwrap();
 
-    harness.get_by_label(if save { "Save" } else { "Don't Save" }).click();
+    harness.get_by_label(if save { "Save" } else { "Don't save" }).click();
     let said = listen_until_settled(&mut harness);
 
     assert_eq!(harness.state().session.doc.project.name, "original");

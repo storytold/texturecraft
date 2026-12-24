@@ -2,12 +2,13 @@
 
 use craft::behavior::IconId;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, TooltipSpec};
-use craft::ui::dialog::Dialog;
+use craft::ui::contract::{Bind, FieldLayout, LabelScheme, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::dialog::{Dialog, DialogTitleAlign};
 use craft::ui::display::Icon;
 use craft::ui::form::Field;
 use craft::ui::primitives::IconSpec;
-use craft::ui::sections::{DialogRole, FooterButton};
+use craft::ui::runtime::env::with_env;
+use craft::ui::sections::{DialogFooterLook, DialogRole, FooterButton};
 use egui::Ui;
 
 use crate::TextureCraftApp;
@@ -29,10 +30,18 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 
     let mut open = true;
-    let output = Dialog::new(tr("Mesh Export Options"))
-        .opened(Bind::bound(&mut open))
-        .buttons([FooterButton::new(tr("Export"), DialogRole::Accept), FooterButton::new(tr("Cancel"), DialogRole::Cancel)])
-        .show(ui, |ui, _| {
+    let output = with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(LabelScheme::Inspector);
+            overrides.values.set(DialogTitleAlign::Centre);
+            overrides.values.set(DialogFooterLook::Start);
+        },
+        |ui| {
+            Dialog::new(tr("Mesh Export Options"))
+                .opened(Bind::bound(&mut open))
+                .buttons([FooterButton::new(tr("Export"), DialogRole::Accept), FooterButton::new(tr("Cancel"), DialogRole::Cancel)])
+                .show(ui, |ui, _| {
             // TextureCraft exports the mesh as it is: triangulated, without displacement
             RadioGroup::new(tr("Mesh export mode"), Bind::given(WITHOUT_DISPLACEMENT)).show(ui, |ui, _| {
                 Radio::new(WITHOUT_DISPLACEMENT).label(tr("Without displacement/tessellation")).show(ui);
@@ -69,7 +78,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                     .tooltip(TooltipSpec::new(tr("With displacement/tessellation")).disabled_text(tr(NOT_AVAILABLE)))
                     .show(ui);
             });
-        });
+                })
+        },
+    );
 
     if output.closed.is_some() || !open {
         app.ui.windows.mesh_export_options = None;

@@ -245,7 +245,7 @@ mod tests {
     }
 
     fn prompt_is_usable(h: &Harness<'_, TextureCraftApp>) -> bool {
-        ["Save", "Don't Save", "Cancel"].iter().all(|label| !h.get_by_role_and_label(egui::Role::Button, label).accesskit_node().is_disabled())
+        ["Save", "Don't save", "Cancel"].iter().all(|label| !h.get_by_role_and_label(egui::Role::Button, label).accesskit_node().is_disabled())
     }
 
     fn with_a_running_rebake(h: &mut Harness<'_, TextureCraftApp>) {

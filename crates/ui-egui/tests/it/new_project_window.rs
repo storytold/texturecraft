@@ -105,6 +105,115 @@ fn create_keeps_the_mesh_buffer_for_retry_and_drops_it_after_success() {
 }
 
 #[test]
+fn new_project_mesh_row_and_footer_follow_the_requested_layout() {
+    let mut h = harness();
+    h.ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+    let placeholder = h.get_by_label("No file selected");
+    let select = h.get_by_role_and_label(Role::Button, "Select...");
+    let cancel = h.get_by_role_and_label(Role::Button, "Cancel");
+    let create = h.get_by_role_and_label(Role::Button, "Create");
+
+    assert!(placeholder.rect().right() <= select.rect().left(), "the full placeholder sits before Select...");
+    assert!(cancel.rect().left() < create.rect().left(), "Cancel precedes the primary action");
+    let template = h.get_by_role_and_label(Role::ComboBox, "Project template").rect();
+    let resolution = h.get_by_role_and_label(Role::ComboBox, "Document resolution (px)").rect();
+    assert!((template.left() - resolution.left()).abs() < 2.0, "the Basic Settings dropdowns share a control column");
+    let mut information_has_keyboard_focus = false;
+    for _ in 0..64 {
+        if h.get_by_role_and_label(Role::Button, "3D mesh information").is_focused() {
+            information_has_keyboard_focus = true;
+            break;
+        }
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+    }
+    assert!(information_has_keyboard_focus, "Tab navigation reaches the mesh explanation");
+    h.run_steps(6);
+    let information = h.get_by_role_and_label(Role::Button, "3D mesh information");
+    assert!(information.is_focused(), "the explanation can be reached through keyboard focus");
+    assert_eq!(
+        information.accesskit_node().description().as_deref(),
+        Some("The mesh file to paint. Create is available once one is selected."),
+        "assistive technology receives the same explanation as the tooltip",
+    );
+    assert!(
+        h.query_by_label("The mesh file to paint. Create is available once one is selected.").is_some(),
+        "the tooltip is also shown when the keyboard focuses the control"
+    );
+    let baked_maps_explanation = "Import mesh normal maps and baked maps for all materials.";
+    assert!(h.get_by_role_and_label(Role::Label, baked_maps_explanation).rect().is_positive(), "the explanation is visible in the form");
+    let baked_maps_info = h.get_by_role_and_label(Role::Button, "Import baked maps information");
+    assert_eq!(
+        baked_maps_info.accesskit_node().description().as_deref(),
+        Some(baked_maps_explanation),
+        "the advanced-form explanation is exposed through the focusable button",
+    );
+    for (label, explanation) in [
+        ("Import cameras", "Keep the cameras stored in the mesh file"),
+        ("Rebuild mesh UVs", "Generate a fresh UV layout even when the mesh already has UVs. Meshes without UVs are always unwrapped."),
+    ] {
+        assert_eq!(h.query_all_by_role_and_label(Role::CheckBox, label).count(), 1, "{label} names one checkbox");
+        let information_label = format!("{label} information");
+        let information = h.get_by_role_and_label(Role::Button, &information_label);
+        assert_eq!(information.accesskit_node().description().as_deref(), Some(explanation));
+    }
+    for (label, explanation) in [
+        ("UV Tile settings (UDIMs)", "Paint meshes whose UVs span several UV tiles (UDIMs)"),
+        ("Physical size", "The real-world size of one unit of the mesh"),
+        ("Keep UV tiles together per material", "Each material keeps its UV tiles in one texture set, and strokes paint across tiles"),
+        ("Use a separate texture set for each tile", "Each UV tile becomes a texture set of its own"),
+        ("Use the mesh file’s unit scale", "Use the unit scale stored in the mesh file"),
+        ("Custom unit scale", "Set the size of one unit yourself"),
+        ("Scale material fills in real-world units", "Fill layers of applied materials are scaled in physical size instead of UV space"),
+    ] {
+        let information_label = format!("{label} information");
+        let information = h.get_by_role_and_label(Role::Button, &information_label).accesskit_node();
+        assert!(!information.is_disabled(), "{label} help is available even when its option is disabled");
+        assert_eq!(information.description().as_deref(), Some(explanation), "{label} has its help text on the focusable icon");
+    }
+    let mesh_units = h.get_by_role_and_label(Role::RadioButton, "Use the mesh file’s unit scale").accesskit_node();
+    assert_eq!(mesh_units.toggled(), Some(egui::accesskit::Toggled::True), "the mesh unit scale stays selected");
+    let custom_units = h.get_by_role_and_label(Role::RadioButton, "Custom unit scale").accesskit_node();
+    assert!(custom_units.is_disabled(), "custom unit scale remains unavailable");
+}
+
+#[test]
+fn mesh_select_stays_inside_a_narrow_new_project_dialog_with_a_long_filename() {
+    let session = texturecraft_engine::Session::new_project("Open", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(900.0, 1200.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    h.state_mut().ui.prefs.language = "en".into();
+    h.run_steps(2);
+    new_project(&mut h);
+    set(&mut h, "file", json!(format!("C:/{}mesh.obj", "a".repeat(240))));
+
+    let select = h.get_by_role_and_label(Role::Button, "Select...");
+    let dialog = h.get_by_role_and_label(Role::Dialog, "New Project");
+    assert!(
+        dialog.rect().contains_rect(select.rect()),
+        "Select... has a visible mouse hit target within the New Project dialog, including with a long filename"
+    );
+    let position = select.rect().center();
+    assert!(control(&mut h, "ui.inspect", json!({}))["pick"].is_null());
+
+    h.hover_at(position);
+    h.step();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: position, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.step();
+    }
+    // The dialog's path request is consumed on the next pass
+    h.step();
+
+    let state = control(&mut h, "ui.inspect", json!({}));
+    let pick = &state["pick"];
+    assert_eq!(pick["purpose"], "newProject.mesh", "clicking Select... opens the mesh picker");
+    assert_eq!(pick["kind"], "open");
+}
+
+#[test]
 fn replacing_the_project_through_the_command_discards_a_pending_pbr_import() {
     let dir = TempDir::new("new-project-pending-pbr");
     let mut h = harness();
@@ -317,7 +426,7 @@ fn create_asks_before_discarding_edits_made_after_the_form_opened() {
     assert!(h.query_all_by_role(Role::AlertDialog).next().is_some(), "Create asks whether to save the changes first");
     assert_eq!(h.state().session.doc.project.name, "Open");
 
-    h.get_by_role_and_label(Role::Button, "Don't Save").click();
+    h.get_by_role_and_label(Role::Button, "Don't save").click();
     h.run_steps(3);
     super::project_loading::settle(&mut h);
 
@@ -328,7 +437,7 @@ fn create_asks_before_discarding_edits_made_after_the_form_opened() {
     std::fs::write(path, TILE_1002_QUAD).unwrap();
     h.get_by_role_and_label(Role::Button, "Create").click();
     h.run_steps(3);
-    h.get_by_role_and_label(Role::Button, "Don't Save").click();
+    h.get_by_role_and_label(Role::Button, "Don't save").click();
     super::project_loading::step_until_submitted(&mut h);
 
     assert!(h.state().loading());

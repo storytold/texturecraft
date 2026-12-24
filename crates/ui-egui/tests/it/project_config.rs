@@ -119,6 +119,33 @@ fn own_tick(h: &mut Harness<'_, TextureCraftApp>) -> bool {
 }
 
 #[test]
+fn project_configuration_aligns_its_controls_and_keeps_disabled_option_help_available() {
+    let dir = temp_dir("configuration-field-layout");
+    let mut h = app_on_a_quad(&dir);
+    h.set_size(egui::vec2(1600.0, 1800.0));
+    open_window(&mut h);
+    let dialog = in_window(&h, Role::Dialog, TITLE).rect();
+    let select = in_window(&h, Role::Button, "Select...").rect();
+    let name = in_window(&h, Role::TextInput, "Project name").rect();
+    let format = in_window(&h, Role::ComboBox, "Normal map format").rect();
+    assert!(select.left() > dialog.center().x, "the mesh chooser sits in the trailing column");
+    assert!((name.left() - format.left()).abs() < 2.0, "the project name and normal format share a control column");
+
+    for caption in ["Reimport mesh", "UV Tile settings (UDIMs)", "Import cameras", "Preserve stroke positions on mesh", "Auto-unwrap"] {
+        let help = format!("{caption} information");
+        let info = in_window(&h, Role::Button, &help);
+        assert!(!info.accesskit_node().is_disabled(), "the explanation stays available for {caption}");
+        assert!(info.accesskit_node().description().is_some_and(|message| !message.is_empty()), "{caption} has an explanation");
+    }
+    let toggle = in_window(&h, Role::CheckBox, "Use UV Tile workflow").rect();
+    for label in ["Keep UV tiles together per material", "Use a separate texture set for each tile"] {
+        let radio = in_window(&h, Role::RadioButton, label);
+        assert!(radio.accesskit_node().is_disabled(), "{label} is disabled in Project Configuration");
+        assert!(radio.rect().left() > toggle.left(), "{label} is nested under its workflow checkbox");
+    }
+}
+
+#[test]
 fn tangent_space_per_fragment_is_checked_and_disabled() {
     let dir = temp_dir("tangent-space-ticked");
     let mut h = app_on_a_quad(&dir);
@@ -731,4 +758,16 @@ fn a_reopened_name_field_cannot_undo_to_a_discarded_draft() {
 
     let field = in_window(&h, Role::TextInput, "Project name");
     assert_eq!(field.accesskit_node().value().as_deref(), Some(original.as_str()));
+}
+
+#[test]
+fn physical_size_starts_open_and_cancel_precedes_ok() {
+    let dir = temp_dir("project-config-layout");
+    let mut h = app_on_a_quad(&dir);
+    open_window(&mut h);
+
+    assert!(in_window(&h, Role::RadioButton, "Custom unit scale").rect().is_positive(), "the initially open section shows its contents");
+    let cancel = in_window(&h, Role::Button, "Cancel");
+    let ok = in_window(&h, Role::Button, "OK");
+    assert!(cancel.rect().left() < ok.rect().left(), "Cancel precedes the primary action");
 }

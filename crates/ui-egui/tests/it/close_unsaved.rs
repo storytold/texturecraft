@@ -14,6 +14,7 @@ fn harness(modified: bool) -> Harness<'static, TextureCraftApp> {
         .with_size(egui::vec2(1600.0, 960.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    h.state_mut().ui.prefs.language = "en".into();
     h.run_steps(4);
     h
 }
@@ -37,7 +38,7 @@ fn closing_with_changes_asks_and_dont_save_closes() {
     assert!(sent(&h, &ViewportCommand::CancelClose), "the close waits for an answer");
     h.run_steps(2);
     assert_eq!(h.state().ui.windows.unsaved, Some(Unsaved::Quit), "the dialog is open");
-    h.get_by_role_and_label(Role::Button, "Don't Save").click();
+    h.get_by_role_and_label(Role::Button, "Don't save").click();
     h.step();
     assert!(sent(&h, &ViewportCommand::Close), "Don't save closes the app");
     assert!(h.state().ui.windows.unsaved.is_none());
@@ -79,7 +80,7 @@ fn a_dropped_project_waits_on_the_dialog() {
     h.run_steps(4);
     assert!(matches!(h.state().ui.windows.unsaved, Some(Unsaved::Load(ref name, _)) if name == "dropped.tcraft"), "the dialog is open");
     assert_ne!(h.state().session.doc.project.name, "Dropped", "the project stays until answered");
-    h.get_by_role_and_label(Role::Button, "Don't Save").click();
+    h.get_by_role_and_label(Role::Button, "Don't save").click();
     h.run_steps(2);
     assert_eq!(h.state().session.doc.project.name, "Dropped", "Don't save opens it");
     assert!(h.state().ui.windows.unsaved.is_none());
@@ -95,9 +96,9 @@ fn closing_the_project_with_changes_asks_first() {
     h.run_steps(4);
     assert_eq!(h.state().ui.windows.unsaved, Some(Unsaved::Command("file.close".into())), "the dialog is open");
     assert_eq!(name(&h), "Edited", "the project stays until answered");
-    h.get_by_role_and_label(Role::Button, "Don't Save").click();
+    h.get_by_role_and_label(Role::Button, "Don't save").click();
     h.run_steps(2);
-    assert!(!h.state().session.project_open, "Don't Save closes the project");
+    assert!(!h.state().session.project_open, "Don't save closes the project");
     assert!(h.state().ui.windows.unsaved.is_none() && !h.state().session.modified);
 }
 

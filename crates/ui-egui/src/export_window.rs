@@ -6,10 +6,11 @@ use std::borrow::Cow;
 
 use craft::behavior::{IconId, SelectionChange, keyed};
 use craft::ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, SaveKey, Show as _, ShowCollection as _, ShowContainer as _};
-use craft::ui::dialog::Dialog;
+use craft::ui::dialog::{Dialog, DialogTitleAlign};
 use craft::ui::display::{Divider, Progress, Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::runtime::commands::CommandScope;
+use craft::ui::runtime::env::with_env;
 use craft::ui::runtime::focus::Initial;
 use craft::ui::sections::{DialogRole, FooterButton};
 use craft::ui::tabs::{StripEnd, Tab, TabKind, TabStrip};
@@ -235,28 +236,36 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     if project_open {
         dialog = dialog.buttons(actions.iter().map(|(_, button)| button.clone())).footer(move |ui, _| footer_content(ui, progress, count.as_deref()));
     }
-    let shown = dialog.show(ui, |ui, _| {
-        if !project_open {
-            Text::new(tr("No project is open")).show(ui);
-            return;
-        }
+    let shown = with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(DialogTitleAlign::Centre);
+        },
+        |ui| {
+            dialog.show(ui, |ui, _| {
+                if !project_open {
+                    Text::new(tr("No project is open")).show(ui);
+                    return;
+                }
 
-        // The body takes the dialog's room, so the LIST OF EXPORTS split area that fills it has a height. While it shows
-        // Output templates the whole body is the templates' scope, so F2 renames the selected template wherever the
-        // keyboard is in the window, the tab strip included, as in the reference
-        let mut body = Stack::new().fill();
-        if tab == ExportTab::Templates {
-            body = body.command_scope(CommandScope::new(crate::menus::TEMPLATES_SCOPE));
-        }
-        body.show(ui, |ui, _| {
-            tab_strip(app, ui, tab);
-            match ExportTab::of(app.ui.export.tab) {
-                ExportTab::Templates => crate::export_templates::tab(app, ui),
-                ExportTab::List => list_tab::show(app, ui),
-                ExportTab::Settings => settings_tab(app, ui),
-            }
-        });
-    });
+                // The body takes the dialog's room, so the LIST OF EXPORTS split area that fills it has a height. While it shows
+                // Output templates the whole body is the templates' scope, so F2 renames the selected template wherever the
+                // keyboard is in the window, the tab strip included, as in the reference
+                let mut body = Stack::new().fill();
+                if tab == ExportTab::Templates {
+                    body = body.command_scope(CommandScope::new(crate::menus::TEMPLATES_SCOPE));
+                }
+                body.show(ui, |ui, _| {
+                    tab_strip(app, ui, tab);
+                    match ExportTab::of(app.ui.export.tab) {
+                        ExportTab::Templates => crate::export_templates::tab(app, ui),
+                        ExportTab::List => list_tab::show(app, ui),
+                        ExportTab::Settings => settings_tab(app, ui),
+                    }
+                });
+            })
+        },
+    );
 
     // `picked` indexes the list given to the dialog this pass
     let output = shown.output;
