@@ -661,3 +661,50 @@ fn opening_import_resources_replaces_project_configuration() {
     assert!(is_open(&h));
     assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Dialog, "Project Configuration").next().is_none());
 }
+
+/// Whether the last frame painted a see-through fill over the whole window, the backdrop a modal dialog dims the app with
+fn dims_the_window(h: &Harness<'_, TextureCraftApp>) -> bool {
+    fn veils(shape: &egui::Shape, screen: egui::Rect) -> bool {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().any(|shape| veils(shape, screen)),
+            egui::Shape::Rect(rect) => rect.rect.contains_rect(screen) && (1..u8::MAX).contains(&rect.fill.a()),
+            _ => false,
+        }
+    }
+    let screen = h.ctx.content_rect();
+    h.output().shapes.iter().any(|clipped| veils(&clipped.shape, screen))
+}
+
+#[test]
+fn the_dialog_dims_the_app_behind_it() {
+    let mut h = app();
+    assert!(!dims_the_window(&h), "nothing dims the app before the dialog opens");
+    invoke(&mut h);
+    assert!(is_open(&h));
+    assert!(dims_the_window(&h), "the app behind Import Resources is dimmed, as behind New Project");
+}
+
+#[test]
+fn a_project_dropped_while_pbr_import_waits_does_not_reach_through_it() {
+    let dir = TempDir::new("import-resources-pbr-project-drop");
+    let path = dir.join("Next.tcraft");
+    let project = Session::new_project("Next", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+    std::fs::write(&path, project.to_project_bytes().unwrap()).unwrap();
+    let mut h = app();
+    h.state_mut().session.modified = false;
+    let original = h.state().session.project_id;
+
+    h.input_mut().dropped_files = [png(&dir, "m_albedo.png"), png(&dir, "m_roughness.png"), png(&dir, "reference.png")].map(dropped_path::handle).into();
+    h.run_steps(3);
+    assert!(h.query_all_by_role_and_label(Role::Dialog, "Import PBR Textures").next().is_some());
+    assert!(h.state().ui.windows.import_resources.is_some(), "the loose image waits in Import Resources behind the PBR form");
+
+    h.hover_at(egui::pos2(800.0, 480.0));
+    h.run_steps(1);
+    h.input_mut().dropped_files = vec![dropped_path::handle(path)];
+    h.run_steps(3);
+    super::project_loading::settle(&mut h);
+
+    assert_eq!(h.state().session.project_id, original, "a project file does not reach through the PBR Import form");
+    assert!(h.query_all_by_role_and_label(Role::Dialog, "Import PBR Textures").next().is_some(), "the PBR form waits for its answer");
+}
