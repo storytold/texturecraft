@@ -527,6 +527,7 @@ impl Headless {
                         by = format!("{} (GPU path tracer)", gpu.adapter());
                         traced = Some(px);
                     }
+                    Ok(Err(error)) if material_texture_allocation_oom(&error) => by = format!("CPU path tracer (GPU material allocation failed: {error})"),
                     Ok(Err(error)) if texturecraft_render::gpu_memory::is_device_error(&error) => return Err(AutomationError::Other(error)),
                     Ok(Err(e)) => by = format!("CPU path tracer ({e})"),
                     Err(_) => {
@@ -584,6 +585,12 @@ impl Headless {
     }
 }
 
+/// Whether the GPU tracer failed specifically while allocating its material texture arrays.
+/// Other device errors and OOMs in later rendering stages remain visible to the caller.
+fn material_texture_allocation_oom(error: &str) -> bool {
+    error.starts_with("Not enough GPU memory for GPU path tracing: material textures.")
+}
+
 /// `{completed, results, failed: {index, id, error} | null}` for `command_batch`.
 pub fn batch_reply(results: Vec<Value>, failed: Option<(usize, &str, String)>) -> Value {
     json!({
@@ -596,6 +603,13 @@ pub fn batch_reply(results: Vec<Value>, failed: Option<(usize, &str, String)>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_material_texture_allocation_oom_uses_the_cpu_path_tracer() {
+        assert!(material_texture_allocation_oom("Not enough GPU memory for GPU path tracing: material textures. Close other GPU programs."));
+        assert!(!material_texture_allocation_oom("Not enough GPU memory for GPU path tracing: accumulation buffers. Close other GPU programs."));
+        assert!(!material_texture_allocation_oom("The GPU reported an error in GPU path tracing: material textures: invalid descriptor"));
+    }
 
     /// A link in the mesh's folder to another folder of the same workspace is not followed:
     /// the references stay in the mesh's folder, not just in the read root
