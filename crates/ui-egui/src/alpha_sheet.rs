@@ -28,6 +28,7 @@ use crate::brush_pictures::BrushPicture;
 use crate::i18n::{n_, tr};
 use crate::picker_group::PickerGroup;
 use crate::picker_tab::PickerTab;
+use crate::reset_tip;
 use crate::resource_picker;
 use crate::resource_picker_item::ResourcePickerItem;
 use crate::shelf::{Asset, ShelfDrag};
@@ -182,7 +183,8 @@ fn parameters_band(app: &mut TextureCraftApp, ui: &mut Ui) {
     Section::new(tr("Parameters").to_owned())
         .strength(HeaderStrength::Band)
         .controls(|ui, _| {
-            let button = IconButton::new(IconId::new("reset")).label(tr("Restore defaults").to_owned()).enabled(changed).show(ui);
+            let button =
+                IconButton::new(IconId::new("reset")).label(tr("Restore defaults").to_owned()).tooltip(reset_tip::on_band(changed)).enabled(changed).show(ui);
             reset = clicked(&button);
         })
         .show(ui, |ui, _| parameter_rows(ui, app, &mut edits));

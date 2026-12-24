@@ -398,6 +398,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         .buttons([FooterButton::new(tr("Not now"), DialogRole::Cancel).enabled(!opening).disabled_reason(tr("A copy is being opened"))])
         // It offers itself at start-up, on top of the window: Escape answers it before the user has clicked into it
         .unfocused_escape(UnfocusedEscape::Layer)
+        // One click on its buttons answers it, also while a menu is open
+        .takes_press_under_menu(true)
         // The dialog's own first focus must not take the keyboard from the row that asks for it, once, when it opens
         .initial_focus(Initial::Keep)
         .show(ui, |ui, _| {

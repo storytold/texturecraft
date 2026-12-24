@@ -9,6 +9,7 @@ use texturecraft_ui_egui::TextureCraftApp;
 
 use crate::fill_support::{click_label, click_node, fill_app, fill_of};
 use crate::filter_support::click_at;
+use crate::tooltip_support::{painted_at, rest_until_tooltip};
 use crate::{PROPERTIES_WINDOW, SETTLE_FRAMES};
 
 /// The app with a new fill layer (projected as `projection`) selected in Properties, and its layer id
@@ -168,4 +169,20 @@ fn crop(projection: &Projection) -> Option<ShapeCrop> {
         Projection::Planar { projector, .. } | Projection::Triplanar { projector, .. } => Some(projector.crop),
         _ => None,
     }
+}
+
+#[test]
+fn the_fill_reset_tooltip_stands_left_of_its_icon() {
+    const TIP: &str = "Restore defaults";
+
+    let (mut harness, layer) = app_with_fill("planar");
+    harness.state_mut().run("layer.fill.projection", json!({"layer": layer, "tiling": 3}));
+    harness.run_steps(SETTLE_FRAMES);
+    let icon = harness.get_by_role_and_label(Role::Button, "Reset Fill").rect();
+
+    rest_until_tooltip(&mut harness, icon.center(), TIP);
+
+    let tips = painted_at(&harness, TIP);
+    let [tip] = tips[..] else { panic!("one tooltip shows: {tips:?}") };
+    assert!(tip.right() <= icon.left() && tip.y_range().contains(icon.center().y), "on the title's line: {tip:?} {icon:?}");
 }

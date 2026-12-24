@@ -165,6 +165,7 @@ mod recovery_opening;
 mod recovery_request;
 mod reference;
 pub mod render_mode;
+mod reset_tip;
 mod resolution_band;
 mod resource_panel;
 mod resource_picker;

@@ -51,8 +51,17 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
 /// Tells the Reset UI question apart from the app's other standard prompts on the dialog host.
 const RESET_UI_PROMPT: &str = "reset-ui";
 
-/// Window ▸ Reset UI asks first; a repeated ask while the question is open opens no second one.
+/// The dialog host's id for the Reset UI question, from its kind and instance
+fn reset_ui_prompt_id() -> DialogId {
+    StandardPrompt::custom(String::new()).instance(RESET_UI_PROMPT).id()
+}
+
+/// Window ▸ Reset UI asks first, also beside another open question; asking again while its own is open adds no second one
 pub(crate) fn ask_reset_ui(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    if app.framework_dialogs.get_by_id::<StandardPrompt>(reset_ui_prompt_id()).is_some() {
+        return;
+    }
+
     let prompt = StandardPrompt::custom(
         tr("Reset the panels, view settings and interface language to their defaults? Other preferences and shortcuts stay.").to_owned(),
     )
@@ -61,14 +70,12 @@ pub(crate) fn ask_reset_ui(app: &mut TextureCraftApp, ctx: &egui::Context) {
     .button(PromptChoice::Proceed, tr("Reset").to_owned())
     .button(PromptChoice::Cancel, tr("Cancel").to_owned());
     // From inside the pass, so the dialog holds the window from this pass
-    let _ = app.framework_dialogs.open_unless_open_in(ctx, prompt);
+    app.framework_dialogs.open_in(ctx, prompt);
 }
 
 /// Applies the Reset UI answer the dialog host kept from its last pass.
 fn reset_ui(app: &mut TextureCraftApp) {
-    // The host knows the question by the id its kind and instance give it
-    let id: DialogId = StandardPrompt::custom(String::new()).instance(RESET_UI_PROMPT).id();
-    if let Some(DialogResult::Ok(answer)) = app.framework_dialogs.take_by_id::<StandardPrompt>(id)
+    if let Some(DialogResult::Ok(answer)) = app.framework_dialogs.take_by_id::<StandardPrompt>(reset_ui_prompt_id())
         && matches!(answer.choice, PromptChoice::Proceed)
     {
         app.ui.reset_ui();

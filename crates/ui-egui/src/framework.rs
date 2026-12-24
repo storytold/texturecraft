@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use craft::host::target::ShellInfo;
 use craft::host::{AppIconSource, AppInfo, Host};
+use craft::ui::contract::{TipExit, TipLook};
 use craft::ui::runtime::commands::CommandInput;
 use craft::ui::runtime::env::{RootEnv, Scale};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
@@ -145,6 +146,10 @@ impl TextureCraftApp {
 
         // Enter commits a typed number and returns subsequent keys to the shortcuts
         root.values.set(NumberKeys::Bar);
+
+        // A fading tooltip would stay on screen for as long as the window draws no frame, as while layers composite
+        root.values.set(TipExit::AtOnce);
+        root.values.set(TipLook::Card);
 
         // As the shortcuts always did, a held key runs its command again on each repeat
         root.shortcuts_repeat = true;

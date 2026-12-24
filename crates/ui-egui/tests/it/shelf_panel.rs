@@ -1,11 +1,13 @@
 //! The Assets panel: the type row, breadcrumb, side panes and saved searches
 
-use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, HarnessBuilder};
 use texturecraft_engine::brush_preset_cmds::UserBrush;
 use texturecraft_engine::materials::{MATERIALS, SmartMaterial};
 use texturecraft_engine::smart_masks::SMART_MASKS;
 use texturecraft_ui_egui::TextureCraftApp;
+
+use crate::tooltip_support::{paints, rest_until_tooltip, with_fades};
 
 /// The reference's capture window
 const REFERENCE_WINDOW: egui::Vec2 = egui::vec2(1920.0, 1032.0);
@@ -18,11 +20,12 @@ const EVERY_TYPE: usize = 8;
 
 /// The sample project with the shelf on the Materials type
 fn shelf(size: egui::Vec2) -> Harness<'static, TextureCraftApp> {
+    shelf_from(Harness::builder().with_size(size))
+}
+
+fn shelf_from(builder: HarnessBuilder<TextureCraftApp>) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
-    let mut harness = Harness::builder()
-        .with_size(size)
-        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
-        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut harness = builder.with_context_setup(texturecraft_ui_egui::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
     harness.state_mut().ui.shelf_tab = MATERIALS_TYPE;
     harness.run_steps(4);
     harness
@@ -110,6 +113,27 @@ fn the_thumbnail_size_menu_switches_to_the_list() {
     assert_eq!(harness.state().ui.shelf_view, texturecraft_ui_egui::shelf_view::ShelfView::List);
     let row = harness.get_by_label(material).rect();
     assert!(row.width() > tile.width(), "a list row spans the grid, wider than the tile it replaces");
+}
+
+#[test]
+fn the_thumbnail_size_tooltip_goes_in_the_frame_the_pointer_leaves_or_presses() {
+    const LABEL: &str = "Thumbnail size";
+
+    // Frames shorter than a fade, so one that fades out still paints in the next
+    let mut harness = shelf_from(Harness::builder().with_size(REFERENCE_WINDOW).with_step_dt(1.0 / 60.0));
+    with_fades(&mut harness);
+    let at = button(&harness, LABEL).rect().center();
+    let elsewhere = harness.ctx.content_rect().center();
+
+    rest_until_tooltip(&mut harness, at, LABEL);
+    harness.hover_at(elsewhere);
+    harness.step();
+    assert!(!paints(&harness, LABEL), "the pointer left");
+
+    rest_until_tooltip(&mut harness, at, LABEL);
+    harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.step();
+    assert!(!paints(&harness, LABEL), "the press opens the menu in its place");
 }
 
 #[test]

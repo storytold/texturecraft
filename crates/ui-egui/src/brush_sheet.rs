@@ -33,6 +33,7 @@ use crate::TextureCraftApp;
 use crate::brush_pictures::{BrushPicture, alignment_picture, dial_ring};
 use crate::fill_pictures::backface_picture;
 use crate::i18n::tr;
+use crate::reset_tip;
 use crate::thumbs::AppThumbKey;
 
 /// The place key of the brush sheet's pictures, apart from the same brush's pictures elsewhere
@@ -164,7 +165,7 @@ fn band(ui: &mut Ui, queue: &Queue, title: &'static str, open: bool, changed: bo
         .strength(HeaderStrength::Band)
         .initially_open(open)
         .controls(|ui, _| {
-            if IconButton::new(IconId::new("reset")).label(t("Restore defaults")).enabled(changed).show(ui).clicked() {
+            if IconButton::new(IconId::new("reset")).label(t("Restore defaults")).tooltip(reset_tip::on_band(changed)).enabled(changed).show(ui).clicked() {
                 queue.push(reset.clone());
             }
         })

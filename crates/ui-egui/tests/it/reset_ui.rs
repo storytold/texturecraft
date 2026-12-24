@@ -5,6 +5,7 @@ use craft::ui::shell::chrome_state;
 use egui::{Key, Role, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use serde_json::{Value, json};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::{Mode, ViewLayout};
@@ -48,6 +49,21 @@ fn invoke(h: &mut Harness<'_, TextureCraftApp>, id: &str) {
     let ctx = h.ctx.clone();
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, id);
     h.run_steps(2);
+}
+
+/// The result of a control request
+fn call(h: &mut Harness<'_, TextureCraftApp>, method: &str, params: &Value) -> Value {
+    let ctx = h.ctx.clone();
+    let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, method, params);
+    h.run_steps(2);
+    assert_eq!(reply["ok"], true, "{method}: {reply}");
+    reply["result"].clone()
+}
+
+/// The control protocol's ids of the open dialogs, the top one last
+fn dialog_ids(h: &mut Harness<'_, TextureCraftApp>) -> Vec<Value> {
+    let inspected = call(h, "ui.inspect", &json!({}));
+    inspected["dialogs"].as_array().unwrap().iter().map(|dialog| dialog["id"].clone()).collect()
 }
 
 fn prompt_open(h: &Harness<'_, TextureCraftApp>) -> bool {
@@ -128,4 +144,25 @@ fn escape_cancels_the_question_even_when_a_shortcut_binds_it() {
     let chrome = chrome_state(&h.ctx, ViewportId::ROOT);
     assert!(!chrome.chrome_hidden && !chrome.panels_hidden, "and did not run the command bound to it");
     assert!(view_kept(&h) && !h.state().ui.dock.is_open(Panel::Assets));
+}
+
+#[test]
+fn reset_ui_asks_while_another_question_is_open() {
+    let mut h = changed_app();
+    h.state_mut().framework_dialogs.open(StandardPrompt::custom("Another question".to_owned()).instance("other"));
+    h.run_steps(2);
+    let other = dialog_ids(&mut h);
+    assert_eq!(other.len(), 1);
+
+    // Asking twice opens one question
+    call(&mut h, "ui.menu.invoke", &json!({"id": "ui.resetUi"}));
+    call(&mut h, "ui.menu.invoke", &json!({"id": "ui.resetUi"}));
+    let both = dialog_ids(&mut h);
+    assert_eq!(both.len(), 2, "Reset UI asks beside the other question");
+    assert!(view_kept(&h), "nothing is reset before the answer");
+
+    let question = both.into_iter().find(|id| !other.contains(id)).unwrap();
+    call(&mut h, "ui.dialog.confirm", &json!({"dialog": question}));
+    everything_reset(&h);
+    assert_eq!(dialog_ids(&mut h), other, "the other question stays open");
 }

@@ -129,9 +129,13 @@ fn an_interrupted_runs_copies_are_offered_until_answered() {
     drop(first);
 
     let mut closed = start();
+    closed.get_by_role_and_label(egui::Role::MenuItem, "Edit").click();
+    closed.run_steps(3);
+    assert!(closed.query_by_label_contains("Redo").is_some(), "the Edit menu is open");
     press(&mut closed, "Not now");
 
-    assert!(!offers(&closed, "kept"));
+    assert!(!offers(&closed, "kept"), "one click answers the dialog");
+    assert!(closed.query_by_label_contains("Redo").is_none(), "and closes the menu");
 
     closed.state_mut().finish_session();
     drop(closed);

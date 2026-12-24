@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use craft::behavior::{IconId, Mixed};
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::Switch;
-use craft::ui::contract::{Bind, Entry, FieldLayout, GlyphLabel, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
+use craft::ui::contract::{Bind, Entry, FieldLayout, GlyphLabel, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec};
 use craft::ui::display::Picture;
 use craft::ui::form::Field;
 use craft::ui::layout_components::{Row, Stack};
@@ -37,6 +37,7 @@ use crate::move_on_model::{MoveOnModel, pad};
 use crate::placement::Placement;
 use crate::projection_kind::ProjectionKind;
 use crate::projection_preview::{PreviewColors, projection_preview};
+use crate::reset_tip;
 use crate::state::ViewLink;
 
 /// Centimetres in one mesh unit: meshes are read in metres
@@ -156,7 +157,7 @@ pub(crate) fn placement_sections(app: &mut TextureCraftApp, ui: &mut Ui, fill: &
     let shown = JumpTabs::section(ui, &key, jumped.as_ref(), None, |ui| {
         Section::new(key)
             .controls(|ui, _| {
-                if reset_button(ui, tr("Reset Fill"), changed) {
+                if reset_button(ui, tr("Reset Fill"), reset_tip::on_title(changed), changed) {
                     reset = true;
                 }
             })
@@ -172,9 +173,9 @@ pub(crate) fn placement_sections(app: &mut TextureCraftApp, ui: &mut Ui, fill: &
     crate::fill_symmetry_panel::symmetry_section(app, ui, &fill.projection, fill.sampling, base, jumped);
 }
 
-/// An icon button named `label` that resets a section, inert while the section is at its defaults; whether it was pressed
-fn reset_button(ui: &mut Ui, label: &'static str, changed: bool) -> bool {
-    IconButton::new(RESET).label(label).tooltip(label).enabled(changed).show(ui).clicked()
+/// An icon button named `label`, with the tooltip `tip`, that resets a section, inert while the section is at its defaults; whether it was pressed
+fn reset_button(ui: &mut Ui, label: &'static str, tip: TooltipSpec, changed: bool) -> bool {
+    IconButton::new(RESET).label(label).tooltip(tip).enabled(changed).show(ui).clicked()
 }
 
 /// Runs `layer.fill.projection` on the fill `base` names with `fields`
@@ -279,7 +280,7 @@ fn edge_rows(ui: &mut Ui, fill: &Fill, base: &Value, kind: ProjectionKind) -> Ve
     let shown = Section::new(tr("Filtering and edges"))
         .strength(HeaderStrength::Band)
         .controls(|ui, _| {
-            if reset_button(ui, tr("Reset Filtering and edges"), edges_changed) {
+            if reset_button(ui, tr("Reset Filtering and edges"), reset_tip::on_band(edges_changed), edges_changed) {
                 reset = true;
             }
         })

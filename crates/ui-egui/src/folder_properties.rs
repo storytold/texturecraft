@@ -17,8 +17,10 @@ use texturecraft_engine::core::{ContentsOffset, LayerId};
 use texturecraft_engine::folder_cmds::{contents_changed, has_contents};
 
 use crate::TextureCraftApp;
+use crate::app_icons::HISTORY;
 use crate::color_selection_editor::merged_edits;
 use crate::i18n::{tr, trf};
+use crate::reset_tip;
 
 /// Halvings and doublings of the Scale track on each side of x1: it spans x1/4 to x4
 const SCALE_DOUBLINGS: f64 = 2.0;
@@ -40,8 +42,8 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
     Section::new(tr("Contents"))
         .id_salt(("folder_properties", folder.0))
         .controls(|ui, _| {
-            // PLAN: assumed catalog icon id "undo"
-            if IconButton::new(IconId::new("undo")).label(tr("Contents: Reset to defaults")).enabled(changed).show(ui).clicks > 0 {
+            let button = IconButton::new(IconId::new(HISTORY)).label(tr("Contents: Reset to defaults")).tooltip(reset_tip::on_title(changed));
+            if button.enabled(changed).show(ui).clicks > 0 {
                 reset.set(true);
             }
         })

@@ -124,6 +124,7 @@ mod tool_material;
 mod tool_page_edits;
 mod tool_settings_saved;
 mod toolbar;
+mod tooltip_support;
 mod user_smart_mask;
 mod view2d_navigation;
 mod view2d_tiles;
