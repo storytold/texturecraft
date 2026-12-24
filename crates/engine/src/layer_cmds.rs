@@ -354,6 +354,7 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
     let range = boolp(p, "range") == Some(true);
     if range || boolp(p, "toggle") == Some(true) {
         s.active_set = ts;
+        s.drop_missing_channel_view();
         let active = crate::layer_selection::extend(s, ts, id, range);
         s.target = StackTarget::Content;
         s.revision = s.revision.wrapping_add(1);
@@ -361,6 +362,7 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     s.active_set = ts;
+    s.drop_missing_channel_view();
     s.select_one(ts, id);
     s.target = match p.get("target") {
         Some(Value::String(t)) if t == "mask" => {

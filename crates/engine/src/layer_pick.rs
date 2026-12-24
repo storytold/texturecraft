@@ -34,9 +34,9 @@ impl Session {
         Some((ts, texel))
     }
 
-    /// The layers laying something down at `texel` of texture set `ts` in the shown channels (every channel outside a single-channel view), top first, each with the channels it changes there
+    /// The layers laying something down at `texel` of texture set `ts` in the shown channels (every channel outside a single-channel view, or when `ts` lacks the viewed unshaded channel), top first, each with the channels it changes there
     pub fn layers_at_texel(&self, ts: usize, texel: (u32, u32)) -> Vec<(LayerId, Vec<Channel>)> {
-        let shown = match self.view {
+        let shown = match self.view_for_set(ts) {
             ViewMode::Channel(channel) => vec![channel],
             _ => self.doc.project.texture_set(ts).map(|set| set.channel_list()).unwrap_or_default(),
         };
@@ -71,6 +71,7 @@ impl Session {
             self.tool.clone_source = None;
         }
         self.active_set = ts;
+        self.drop_missing_channel_view();
         self.select_one(ts, id);
         self.open_folders_holding(id);
         self.target = StackTarget::Content;

@@ -178,6 +178,7 @@ pub(crate) fn select_list(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     s.active_set = ts;
+    s.drop_missing_channel_view();
     s.select_several(ts, active, active, layers);
     s.target = StackTarget::Content;
     s.revision = s.revision.wrapping_add(1);
