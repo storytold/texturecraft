@@ -84,9 +84,10 @@ impl StackDialog for ChannelsDialog {
         let shown = FormDialog::new(tr("Add or remove channels"), Bind::bound(&mut self.ticked))
             .ok_label(tr("Apply"))
             .closable(true)
-            .footer_extra(move |ui| footer(ui, all_sets))
+            // The checks show their state by the tick alone, as the dialog's always did
+            .footer_extra(move |ui| crate::control_look::ticks(ui, |ui| footer(ui, all_sets)))
             .show(ui, |ui, _, ticked| {
-                columns(ui, ticked);
+                crate::control_look::ticks(ui, |ui| columns(ui, ticked));
                 true
             });
         match (shown.accepted, shown.closed) {

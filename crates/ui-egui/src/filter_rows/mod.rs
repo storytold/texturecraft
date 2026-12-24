@@ -235,7 +235,7 @@ pub(crate) fn angle_in(ui: &mut Ui, label: &str, level: u8, degrees: f32, range:
 pub(crate) fn toggle_row(ui: &mut Ui, label: &str, on: bool) -> Option<bool> {
     let mut flipped = None;
     Field::new(label.to_owned()).show(ui, |ui, _| {
-        let shown = Switch::new(Bind::given(on)).show(ui);
+        let shown = Switch::new(Bind::given(on)).size(craft::theme::ControlSize::Sm).sizing(craft::ui::contract::Sizing::Content).show(ui);
         if let Some(value) = shown.events.value().copied().filter(|value| *value != on) {
             flipped = Some(value);
         }

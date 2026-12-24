@@ -4,8 +4,7 @@ use std::cell::Cell;
 use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
-use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::Picture;
 use craft::ui::display::PictureSize;
 use craft::ui::form::{Field, FieldDecimals, SliderField};
@@ -82,8 +81,7 @@ pub(crate) fn stencil_section(app: &mut TextureCraftApp, ui: &mut Ui) {
 pub(crate) fn reset_button(app: &mut TextureCraftApp, ui: &mut Ui) {
     let start = app.session.tool.stencil.as_ref().map(|stencil| StencilState::new(&stencil.image));
     let moved = app.session.tool.stencil.as_ref().zip(start.as_ref()).is_some_and(|(stencil, start)| placement(stencil) != placement(start));
-    let button = IconButton::new(IconId::new("reset")).label(tr("Restore defaults")).enabled(moved).show(ui);
-    if clicked(&button)
+    if crate::control_look::reset_button(ui, tr("Restore defaults"), moved)
         && let Some(start) = start
     {
         app.run("tool.stencil", json!({"center": start.center, "scale": start.scale, "rotation": start.rotation}));

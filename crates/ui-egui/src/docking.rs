@@ -22,6 +22,7 @@ use craft::ui::docking::{DockConfig, DockGrid, DockHeights, DockPanels, GroupAt,
 use craft::ui::layout_components::Stack;
 use craft::ui::patterns::dock::DockArea;
 use craft::ui::primitives::IconSpec;
+use craft::ui::style::SurfaceKind;
 use egui::{Rect, Ui, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -784,9 +785,7 @@ pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, panel: Panel, j
         panel,
         Panel::Assets | Panel::AssetsSecond | Panel::Log | Panel::Layers | Panel::TextureSetList | Panel::Properties | Panel::Export | Panel::Tools
     );
-    if !app.session.project_open && !works_empty {
-        return;
-    }
+    let empty = !app.session.project_open && !works_empty;
 
     // Let panels with full-width content set their own side margins; the shelf's grid measures its own padding
     let Some(edges) = body_inset(panel) else {
@@ -795,9 +794,21 @@ pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, panel: Panel, j
     };
 
     // The dock group scrolls Display and Shader Settings, so their body takes the width and the height of its content
-    let stack = Stack::new().gap(Gap::None).pad(Pad::Regular).pad_edges(edges);
+    let stack = Stack::new().gap(Gap::None).pad(Pad::Regular).pad_edges(edges).surface(SurfaceKind::Panel);
     let stack = if matches!(panel, Panel::Display | Panel::Shader) { stack.fill_width() } else { stack.fill() };
-    stack.show(ui, |ui, _| panel_content(app, ui, panel, jumped));
+    stack.show(ui, |ui, _| {
+        if !empty {
+            panel_content(app, ui, panel, jumped);
+        }
+    });
+}
+
+/// How much further in than a panel's other rows the rows of Display and Shader Settings stand, in points
+const SETTINGS_INSET: f32 = 7.0;
+
+/// The `rows` of Display or Shader Settings in their look, set in from the panel's padding
+fn settings_body(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
+    crate::control_look::plain_panel(ui, |ui| crate::control_look::set_in(ui, SETTINGS_INSET, SETTINGS_INSET, rows));
 }
 
 /// The content of `panel`'s body, inside its inset
@@ -822,8 +833,8 @@ fn panel_content(app: &mut TextureCraftApp, ui: &mut Ui, panel: Panel, jumped: &
         Panel::Tools => crate::toolbar::tool_shelf(app, ui),
 
         // The dock group scrolls these two, under their pinned strip
-        Panel::Display => crate::display_settings::body(app, ui, jumped.display.as_ref()),
-        Panel::Shader => crate::shader_settings::body(app, ui, jumped.shader.as_ref()),
+        Panel::Display => settings_body(ui, |ui| crate::display_settings::body(app, ui, jumped.display.as_ref())),
+        Panel::Shader => settings_body(ui, |ui| crate::shader_settings::body(app, ui, jumped.shader.as_ref())),
         // Each of these panels owns its scroll area
         Panel::History => crate::history_panel::body(app, ui),
         Panel::Log => crate::log_panel::body(app, ui),
@@ -842,13 +853,17 @@ impl DockPanels<Panel> for Panels<'_> {
         }
     }
 
-    /// The pinned strip of Display and Shader Settings, inset as their bodies are
+    /// The pinned strip of Display and Shader Settings, across the whole panel on its own ground
     fn strip(&mut self, panel: &Panel, ui: &mut Ui, cx: &mut BodyCx<'_>) {
         // No project open: the body stays empty, and so does its strip
         if !self.app.session.project_open {
             return;
         }
+
         let Self { app, jumped } = self;
+        // The band's ground is as wide as its content: take the whole panel
+        ui.expand_to_include_x(ui.max_rect().left());
+        ui.expand_to_include_x(ui.max_rect().right());
         Stack::new().gap(Gap::None).pad(Pad::Regular).fill_width().show(ui, |ui, _| match panel {
             Panel::Display => jumped.display = crate::display_settings::strip(app, ui, cx),
             Panel::Shader => jumped.shader = crate::shader_settings::strip(app, ui, cx),

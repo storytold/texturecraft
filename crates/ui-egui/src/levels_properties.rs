@@ -13,7 +13,7 @@ use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::focus::{self, FocusTarget};
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::{Channel, ChannelKind, Layer, LayerId, Levels, LevelsCurve};
@@ -89,7 +89,7 @@ pub(crate) fn levels_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &
     let mut affects = None;
     let mut picked_display = None;
     let mut reset_all = false;
-    Section::fixed(trf("Levels - {target}", &[("target", &target)])).show(ui, |ui, _| {
+    Section::fixed(trf("Levels - {target}", &[("target", &target)])).strength(HeaderStrength::Capitals).show(ui, |ui, _| {
         if is_content {
             let label = tr("Affects").to_string();
             Field::new(label.clone()).show(ui, |ui, _| {
@@ -146,8 +146,7 @@ pub(crate) fn levels_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: &
             if let Some(view) = shown.events.value().copied().filter(|view| *view != display && !invalid_draft) {
                 picked_display = Some(view);
 
-                // The focus follows the pick to its segment, as a keyboard pick leaves it, out of a number field the
-                // pointer left: the strip's segments are its parts, one per entry in order
+                // Focus follows the pick to its segment (the strip's parts, in entry order), as a keyboard pick leaves it
                 if let Some(at) = LevelsDisplay::ALL.iter().position(|shown| *shown == view) {
                     focus::request(ui.ctx(), FocusTarget::Part(shown.response.id, SEGMENT_PART.at(at as u64)));
                 }

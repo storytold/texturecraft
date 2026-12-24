@@ -97,10 +97,12 @@ pub(crate) fn tool_page(app: &mut TextureCraftApp, ui: &mut Ui, jumped: Option<&
 
     let sections = paint_sections(app);
     let app = RefCell::new(app);
-    for section in sections {
+    for (index, section) in sections.into_iter().enumerate() {
         let key = section.title();
         JumpTabs::section(ui, &key, jumped.as_ref(), None, |ui| {
-            let header = Section::new(key).id_salt(key).strength(HeaderStrength::Band);
+            let header = Section::fixed(key).id_salt(key).strength(HeaderStrength::Capitals);
+            // A rule parts a later group from the one above it
+            let header = if index > 0 { header.ruled_header() } else { header };
             let header = match section {
                 PaintSection::Brush => header.controls(|ui, _| with_app(&app, |app| crate::brush_sheet::presets_button(app, ui))),
                 PaintSection::Stencil => header.controls(|ui, _| with_app(&app, |app| crate::stencil_sheet::reset_button(app, ui))),

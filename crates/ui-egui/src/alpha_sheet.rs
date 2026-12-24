@@ -3,9 +3,8 @@
 use std::ops::RangeInclusive;
 
 use craft::behavior::cursor::IconId;
-use craft::ui::buttons::{Button, IconButton};
-use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::PictureSize;
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
@@ -180,10 +179,9 @@ fn parameters_band(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mut reset = false;
     let mut edits = Map::new();
     Section::new(tr("Parameters").to_owned())
-        .strength(HeaderStrength::Band)
+        .strength(HeaderStrength::Sheet)
         .controls(|ui, _| {
-            let button = IconButton::new(IconId::new("reset")).label(tr("Restore defaults").to_owned()).enabled(changed).show(ui);
-            reset = clicked(&button);
+            reset = crate::control_look::reset_button(ui, tr("Restore defaults"), changed);
         })
         .show(ui, |ui, _| parameter_rows(ui, app, &mut edits));
 
@@ -242,8 +240,8 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
         }
     }
 
-    let invert = Checkbox::new(Bind::given(params.invert)).label(tr("Invert").to_owned()).show(ui).events.landed().copied();
-    if let Some(invert) = invert.filter(|invert| *invert != params.invert) {
+    // An on/off switch, as Invert always was
+    if let Some(invert) = crate::filter_rows::toggle_row(ui, tr("Invert"), params.invert) {
         edits.insert("alphaInvert".into(), json!(invert));
     }
 
@@ -263,7 +261,7 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
 
 /// Text drawn in a font, as the brush alpha or a decal (`resource.text`); closed at first, and the installed fonts are read when it first opens
 fn text_band(app: &mut TextureCraftApp, ui: &mut Ui) {
-    Section::new(tr("Text").to_owned()).strength(HeaderStrength::Band).initially_open(false).show(ui, |ui, _| text_rows(app, ui));
+    Section::new(tr("Text").to_owned()).strength(HeaderStrength::Sheet).initially_open(false).show(ui, |ui, _| text_rows(app, ui));
 }
 
 /// The text box, its font and style, and the two buttons that make an alpha or a decal of it

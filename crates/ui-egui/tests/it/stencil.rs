@@ -103,13 +103,13 @@ fn drag_holding(harness: &mut Harness<'_, TextureCraftApp>, keys: &[Key], modifi
     harness.run_steps(3);
 }
 
-/// The Stencil section's reset: the "Restore defaults" button on the Stencil band's header row
+/// The Stencil section's reset: the "Restore defaults" button on the Stencil title's row
 fn stencil_reset<'a>(harness: &'a Harness<'_, TextureCraftApp>) -> egui_kittest::Node<'a> {
-    let band = harness.get_by_role_and_label(Role::Button, "Stencil").rect();
+    let title = harness.get_by_role_and_label(Role::Heading, "Stencil").rect();
     harness
         .query_all_by_role_and_label(Role::Button, "Restore defaults")
-        .find(|node| node.rect().y_range().intersects(band.y_range()))
-        .expect("a reset on the Stencil band")
+        .find(|node| node.rect().y_range().intersects(title.y_range()))
+        .expect("a reset on the Stencil title's row")
 }
 
 #[test]

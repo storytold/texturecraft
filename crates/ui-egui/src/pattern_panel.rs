@@ -13,9 +13,9 @@ use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::layout::RowAlign;
 use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
-use craft::ui::runtime::env::Label;
-use craft::ui::sections::DropAction;
+use craft::ui::runtime::env::{Label, UnitKind};
 use craft::ui::sections::Section;
+use craft::ui::sections::{DropAction, HeaderStrength};
 use craft::ui::value_drag::AngleDial;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -44,11 +44,15 @@ use crate::tile_picture::TilePicture;
 /// A Tile Generator under a slot whose rows already show its scale, contrast, seed and resolution: its own parameters and image inputs
 pub(crate) fn tile_generator_sections(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarget, pattern: &Procedural, tile: &TileGenerator) {
     let id = |name: &str| format!("pattern_{name}_{}", target.salt);
-    Section::new(tr("Parameters")).id_salt(id("parameters")).show(ui, |ui, _| {
+    Section::new(tr("Parameters")).strength(HeaderStrength::Plain).id_salt(id("parameters")).show(ui, |ui, _| {
         tile_parameters(app, ui, target, pattern, tile);
         restore_row(app, ui, target, pattern);
     });
-    Section::new(tr("Image inputs")).initially_open(false).id_salt(id("inputs")).show(ui, |ui, _| image_inputs(app, ui, target, pattern, tile));
+    Section::new(tr("Image inputs"))
+        .strength(HeaderStrength::Plain)
+        .initially_open(false)
+        .id_salt(id("inputs"))
+        .show(ui, |ui, _| image_inputs(app, ui, target, pattern, tile));
 }
 
 /// Restore defaults, at the end edge; disabled while the pattern already holds its kind's defaults
@@ -194,9 +198,11 @@ fn angle(ui: &mut Ui, edits: &mut TileEdits, label: &'static str, key: &str, deg
     let slider = Field::new(label)
         .trailing(|ui, _| dial = AngleDial::new(Bind::given(f64::from(degrees))).label(label).range(0.0..=360.0).show(ui).events)
         .show(ui, |ui, _| {
+            // Whole degrees with the degree sign ("45°")
             SliderField::new(label, Bind::given(f64::from(degrees)), 0.0..=360.0)
                 .layout(SliderFieldLayout::Inline)
                 .step(1.0)
+                .unit_kind(UnitKind::Degrees)
                 .field_decimals(FieldDecimals::Fixed(0))
                 .show(ui)
                 .edit
@@ -253,14 +259,34 @@ fn tile_parameters(app: &mut TextureCraftApp, ui: &mut Ui, target: &PatternTarge
     check(ui, &mut edits, tr("Non-square expansion"), "nonSquareExpansion", tile.non_square_expansion);
 
     let id = |name: &str| format!("tile_{name}_{}", target.salt);
-    Section::new(tr("Pattern")).level(1).initially_open(false).id_salt(id("pattern")).show(ui, |ui, _| shape_section(ui, &mut edits, tile));
-    Section::new(tr("Size")).level(1).initially_open(false).id_salt(id("size")).show(ui, |ui, _| size_section(ui, &mut edits, tile));
-    Section::new(tr("Position")).level(1).initially_open(false).id_salt(id("position")).show(ui, |ui, _| position_section(ui, &mut edits, tile));
-    Section::new(tr("Rotation")).level(1).initially_open(false).id_salt(id("rotation")).show(ui, |ui, _| {
+    Section::new(tr("Pattern"))
+        .strength(HeaderStrength::Plain)
+        .level(1)
+        .initially_open(false)
+        .id_salt(id("pattern"))
+        .show(ui, |ui, _| shape_section(ui, &mut edits, tile));
+    Section::new(tr("Size"))
+        .strength(HeaderStrength::Plain)
+        .level(1)
+        .initially_open(false)
+        .id_salt(id("size"))
+        .show(ui, |ui, _| size_section(ui, &mut edits, tile));
+    Section::new(tr("Position"))
+        .strength(HeaderStrength::Plain)
+        .level(1)
+        .initially_open(false)
+        .id_salt(id("position"))
+        .show(ui, |ui, _| position_section(ui, &mut edits, tile));
+    Section::new(tr("Rotation")).strength(HeaderStrength::Plain).level(1).initially_open(false).id_salt(id("rotation")).show(ui, |ui, _| {
         angle(ui, &mut edits, tr("Rotation"), "rotation", tile.rotation);
         slider(ui, &mut edits, tr("Rotation random"), "rotationRandom", tile.rotation_random, 0.0..=1.0);
     });
-    Section::new(tr("Color")).level(1).initially_open(false).id_salt(id("color")).show(ui, |ui, _| color_section(ui, &mut edits, tile));
+    Section::new(tr("Color"))
+        .strength(HeaderStrength::Plain)
+        .level(1)
+        .initially_open(false)
+        .id_salt(id("color"))
+        .show(ui, |ui, _| color_section(ui, &mut edits, tile));
 
     if let Some(merge) = edits.merge {
         let edited = (invert != pattern.invert).then(|| Procedural { invert, ..pattern.clone() });

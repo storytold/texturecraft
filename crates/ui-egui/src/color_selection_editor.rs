@@ -13,7 +13,7 @@ use craft::ui::form::{Field, SliderField, SliderFieldLayout};
 use craft::ui::list::{ListRow, RowEvent, ThumbSize, TrailingFace, TrailingPart};
 use craft::ui::pickers::Select;
 use craft::ui::primitives::{FacePaint, IconSpec};
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::value_drag::TrackFace;
 use egui::{Color32, Ui};
 use serde_json::json;
@@ -47,7 +47,7 @@ pub(crate) fn color_selection_properties(app: &mut TextureCraftApp, ui: &mut Ui,
     let picking = app.picking_id_color.filter(|pick| pick.effect == effect);
     let mut has_id_map = false;
 
-    Section::fixed(tr("Color selection")).id_salt(("color_selection_properties", id)).show(ui, |ui, _| {
+    Section::fixed(tr("Color selection")).strength(HeaderStrength::Capitals).id_salt(("color_selection_properties", id)).show(ui, |ui, _| {
         has_id_map = id_mask_slot(app, ui, effect, selection);
 
         // A pick waiting on a map that is gone (its image cleared, no baked ID map) ends, as its disabled Pick color shows
@@ -61,7 +61,6 @@ pub(crate) fn color_selection_properties(app: &mut TextureCraftApp, ui: &mut Ui,
         let mut output_edits = Vec::new();
         Field::new(tr("Output value"))
             .trailing(|ui, _| {
-                // PLAN: assumed catalog icon id "invert"
                 if IconButton::new(IconId::new("invert")).label(tr("Invert")).show(ui).clicks > 0 {
                     inverted = true;
                 }
@@ -101,6 +100,7 @@ pub(crate) fn color_selection_properties(app: &mut TextureCraftApp, ui: &mut Ui,
 
     let count = selection.colors.len().to_string();
     Section::new(tr("Colors"))
+        .strength(HeaderStrength::Sheet)
         .id_salt(("color_selection_colors", id))
         .controls(move |ui, _| {
             Text::new(count.clone()).show(ui);

@@ -3,7 +3,7 @@
 use craft::layers::ui::thumbs::{LayerThumb, ThumbContents};
 use craft::ui::contract::{Props as _, Show as _, ShowContainer as _};
 use craft::ui::list::{ListRow, ThumbSize};
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::{Layer, LayerId, Project};
@@ -26,7 +26,7 @@ pub(crate) fn instance_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer:
     let shown = &*app;
 
     let mut clicked = false;
-    Section::new(tr("Instance of")).id_salt(("instance_properties", layer.id.0)).show(ui, |ui, _| {
+    Section::fixed(tr("Instance of")).strength(HeaderStrength::Capitals).id_salt(("instance_properties", layer.id.0)).show(ui, |ui, _| {
         let row = ListRow::new(name.clone()).detail(set.clone()).enabled(!missing).thumb(ThumbSize::Medium, |cx, rect| {
             if !missing {
                 crate::layers_panel::thumbs::paint(shown, cx, rect, &key);

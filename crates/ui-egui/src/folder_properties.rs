@@ -10,7 +10,7 @@ use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::{Label, UnitKind};
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::value_drag::{AngleDial, SliderFill, SliderScale};
 use serde_json::json;
 use texturecraft_engine::core::{ContentsOffset, LayerId};
@@ -37,10 +37,10 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
     let (low, high) = ContentsOffset::SCALE_RANGE;
     let (turn_start, turn_end) = ContentsOffset::ROTATION_RANGE;
 
-    Section::new(tr("Contents"))
+    Section::fixed(tr("Contents"))
+        .strength(HeaderStrength::Capitals)
         .id_salt(("folder_properties", folder.0))
         .controls(|ui, _| {
-            // PLAN: assumed catalog icon id "undo"
             if IconButton::new(IconId::new("undo")).label(tr("Contents: Reset to defaults")).enabled(changed).show(ui).clicks > 0 {
                 reset.set(true);
             }
@@ -57,7 +57,7 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
                 app.run("folder.contents.set", json!({"layer": folder.0, "scale": scale, "merge": merge}));
             }
 
-            // PLAN: `filter_rows::angle_row` spans one turn from 0 and so cannot hold a negative rotation: this row is its shape over `ROTATION_RANGE`
+            // `filter_rows::angle_row` cannot go below 0, so this row is its shape over `ROTATION_RANGE`
             let range = f64::from(turn_start)..=f64::from(turn_end);
             let rotation = tr("Rotation");
             let dial_name = trf("{name} dial", &[("name", &rotation)]);
@@ -69,8 +69,7 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
                     turned = merged_edits(ui.ctx(), &dial.events);
                 })
                 .show(ui, |ui, _| {
-                    // The enclosing field shows the label and names the slider by it. The rotation adds to each fill's
-                    // own, so it reads as a signed whole-degree turn ("+30°") from a mark at zero
+                    // The field names the slider; the rotation adds to each fill's own, so it reads as a signed turn ("+30°")
                     let out = SliderField::new(Label::Empty, Bind::given(f64::from(offset.rotation)), range.clone())
                         .layout(SliderFieldLayout::Inline)
                         .fill(SliderFill::From(0.0))
@@ -84,7 +83,6 @@ pub(crate) fn folder_properties(app: &mut TextureCraftApp, ui: &mut egui::Ui, fo
                 app.run("folder.contents.set", json!({"layer": folder.0, "rotation": rotation, "merge": merge}));
             }
 
-            // PLAN: assumed catalog icon id "dice_five" (ct.C16 `Icon::random`)
             if Button::new(tr("Randomize seeds")).icon(IconSpec::svg(IconId::new("dice_five"))).show(ui).clicks > 0 {
                 app.run("folder.randomizeSeeds", json!({"layer": folder.0}));
             }

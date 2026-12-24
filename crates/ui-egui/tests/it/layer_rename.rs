@@ -133,8 +133,10 @@ fn a_click_elsewhere_renames() {
     start(&mut h, layer, "Clicked away");
     assert!(editor_open(&h, "Clicked away"), "the double click opened the editor");
     let edit = h.get_by(|n| is_editor(n, "Clicked away")).rect();
-    // Below the editor's row, in the layer stack
-    let away = egui::pos2(edit.center().x, edit.bottom() + 120.0);
+    // The row under the editor's, in the layer stack
+    let stored = name(&h, layer);
+    let row = super::query_layer_row(&h, &stored).expect("the renamed layer's row").rect();
+    let away = egui::pos2(edit.center().x, row.bottom() + row.height() / 2.0);
     h.drag_at(away);
     h.drop_at(away);
     h.run_steps(3);

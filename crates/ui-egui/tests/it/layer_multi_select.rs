@@ -25,8 +25,33 @@ fn harness() -> (Harness<'static, TextureCraftApp>, [LayerId; 4]) {
 /// Frames for a scroll to bring a row into view (it animates)
 const SCROLL_FRAMES: usize = 25;
 
-/// Scrolls the row `name` into view: six rows overflow the Layers panel
+/// Wheel notches that cross the whole list of a test, either way
+const SCROLL_NOTCHES: usize = 12;
+
+/// Wheels the row `name` into view, down and then up: six rows overflow the panel, and the list holds only those in view
 fn show_row(harness: &mut Harness<'_, TextureCraftApp>, name: &str) {
+    for delta in [-super::WHEEL_NOTCH, super::WHEEL_NOTCH] {
+        for _ in 0..SCROLL_NOTCHES {
+            if super::query_layer_row(harness, name).is_some() {
+                break;
+            }
+            let over = harness
+                .get_all_by_role(egui::accesskit::Role::TreeItem)
+                .find(|row| row.accesskit_node().label().is_some_and(|label| label.starts_with("Row ")))
+                .expect("a row of the test in view")
+                .rect()
+                .center();
+            harness.hover_at(over);
+            harness.event(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, delta),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            });
+            harness.run_steps(SCROLL_FRAMES);
+        }
+    }
     super::layer_row(harness, name).scroll_to_me();
     harness.run_steps(SCROLL_FRAMES);
 }

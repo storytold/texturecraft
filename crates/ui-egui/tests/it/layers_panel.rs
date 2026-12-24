@@ -61,6 +61,23 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, at: egui::Pos2) {
     h.run_steps(3);
 }
 
+/// A row's picture is large enough to tell a material by, and stands free of the row's edges
+#[test]
+fn a_rows_picture_is_more_than_two_lines_tall_and_clear_of_its_edges() {
+    // The picture's free share above and below it, the label lines it spans with any fonts, and a label's size
+    const LEAST_AIR: f32 = 0.1;
+    const LEAST_LINES: f32 = 2.5;
+    const LABEL_SIZE: f32 = 12.0;
+    let (h, _) = harness();
+    let row = super::query_layer_row(&h, "Masked fill").expect("the layer's row").rect();
+    let picture = h.get_by_label(&content_thumbnail_name("Masked fill")).rect();
+    let line = h.ctx.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(LABEL_SIZE)));
+
+    assert!(picture.height() >= LEAST_LINES * line, "{picture:?} is {LEAST_LINES} lines of {line} tall");
+    let air = LEAST_AIR * picture.height();
+    assert!(picture.top() - row.top() > air && row.bottom() - picture.bottom() > air, "{picture:?} stands free in {row:?}");
+}
+
 /// An instance without a mask of its own shows its source's mask thumbnail with the effect badge, so
 /// that thumbnail opens the source mask's effects and each of those rows can be selected from the instance.
 #[test]
@@ -998,7 +1015,8 @@ fn a_layer_name_cut_short_shows_in_full_on_hover() {
     assert!(shows_in_full_on_hover(&mut h, at, LONG_NAME), "the tooltip carries the full name");
 }
 
-const LONG_EFFECT_NAME: &str = "Edge wear from curvature with dirt accumulation";
+// As long as `LONG_NAME`, for the same reason
+const LONG_EFFECT_NAME: &str = "Edge wear from curvature with dirt accumulation, scratched corners, chipped paint and faded rust along every seam";
 
 #[test]
 fn an_effect_name_cut_short_shows_in_full_on_hover() {

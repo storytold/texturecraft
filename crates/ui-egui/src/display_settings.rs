@@ -11,8 +11,8 @@ use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::UnitKind;
-use craft::ui::sections::{JumpSection, JumpTabs, Section};
-use craft::ui::text::TextField;
+use craft::ui::sections::{HeaderStrength, JumpSection, JumpTabs, Section};
+use craft::ui::text::{TextField, UnitPlacement};
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::ViewMode;
@@ -21,6 +21,7 @@ use texturecraft_engine::core::ToneMapping;
 use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
 
 use crate::TextureCraftApp;
+use crate::control_look::{folding_group, section_rule, settings_group, under_heading};
 use crate::i18n::tr;
 use crate::project_form::NOT_AVAILABLE;
 
@@ -73,10 +74,21 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui, jumped: Option<&Part>
     }
 }
 
+/// Room between the last row of a section and the rule over the next one's caption, in points
+const SECTION_GAP: f32 = 11.0;
+/// Room between that rule and the caption's row, in points
+const CAPTION_GAP: f32 = 2.0;
+
 /// One section of the page under its caption and as a jump target of the tab strip; the framework sizes it while it is out of view
 fn page_section(ui: &mut Ui, key: Part, title: &'static str, jumped: Option<&Part>, mut rows: impl FnMut(&mut Ui)) {
     let _ = JumpTabs::section(ui, &key, jumped, None, |ui| {
-        let _ = Section::fixed(tr(title)).quiet_header().show(ui, |ui, _| rows(ui));
+        // The tab strip ends over the first section
+        if key != Part::Environment {
+            ui.add_space(SECTION_GAP);
+            section_rule(ui);
+            ui.add_space(CAPTION_GAP);
+        }
+        let _ = Section::fixed(tr(title)).strength(HeaderStrength::CapitalsRow).show(ui, |ui, _| under_heading(ui, &mut rows));
     });
 }
 
@@ -106,8 +118,10 @@ fn slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f6
 /// A percent row over a fraction (0..1) shown as 0..100: the edited fraction
 fn percent(ui: &mut Ui, label: &'static str, fraction: f32, enabled: bool) -> Option<f32> {
     let mut value = f64::from(fraction) * 100.0;
+    // The bare number ("35"), as the panel's percent rows always read
     let out = SliderField::new(tr(label), Bind::bound(&mut value), 0.0..=100.0)
         .unit_kind(UnitKind::Percent)
+        .unit_placement(UnitPlacement::After)
         .typed_decimals(0)
         .field_decimals(FieldDecimals::Fixed(0))
         .enabled(enabled)
@@ -135,7 +149,7 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
     let enabled = !matches!(app.session.view, ViewMode::MeshMap(_));
     let mut import_hdr = false;
     let _ = Stack::new().enabled(enabled).show(ui, |ui, _| {
-        let _ = Section::fixed(tr("Environment")).show(ui, |ui, _| {
+        settings_group(ui, Section::fixed(tr("Environment")), |ui| {
             let mut picked = display.clone();
             import_hdr = crate::environment_picker::show(app, ui, &mut picked);
             if picked.environment != display.environment {
@@ -166,7 +180,7 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
         });
 
         // The check box inside is named "Cast shadows" too, so the group takes a name of its own
-        let _ = Section::fixed(tr("Cast shadows")).description(tr("Cast shadows settings")).show(ui, |ui, _| {
+        settings_group(ui, Section::fixed(tr("Cast shadows")).description(tr("Cast shadows settings")), |ui| {
             if let Some(on) = checkbox(ui, "Cast shadows", display.shadows, true, Some("Key light (shadow-casting light, direct only)")) {
                 set(app, json!({"shadows": on}));
             }
@@ -219,7 +233,7 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
     cameras(app, ui);
 
-    let _ = Section::fixed(tr("Depth of field")).show(ui, |ui, _| {
+    settings_group(ui, Section::fixed(tr("Depth of field")), |ui| {
         if let Some(on) = checkbox(ui, "Depth of field (viewport and Rendering mode)", display.dof.enabled, true, None) {
             set(app, json!({"dof": {"enabled": on}}));
         }
@@ -290,29 +304,27 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
     let defaults = DisplaySettings::default();
     let changed = fields(&display) != fields(&defaults);
     let mut reset = false;
-    let _ = Section::new(tr("Post effects"))
-        .initially_open(false)
-        .controls(|ui, _| {
-            reset = IconButton::new(IconId::new("reset")).label(tr("Post effects: Reset to defaults")).enabled(changed).show(ui).clicked();
-        })
-        .show(ui, |ui, _| {
-            if let Some(on) = checkbox(ui, "Post effects (viewport and Rendering mode)", display.post_effects, true, None) {
-                set(app, json!({"postEffects": on}));
-            }
-            let on = display.post_effects;
-            if let Some(glow) = slider(ui, "Glow", display.bloom, 0.0..=1.0, 2, on, Some("Bright areas bleed light into their surroundings")) {
-                set(app, json!({"bloom": glow}));
-            }
-            if let Some(vignette) = slider(ui, "Vignette", display.vignette, 0.0..=1.0, 2, on, Some("Darkens the corners of the view")) {
-                set(app, json!({"vignette": vignette}));
-            }
-            if let Some(sharpen) = slider(ui, "Sharpen", display.sharpen, 0.0..=1.0, 2, on, Some("Brings out fine detail")) {
-                set(app, json!({"sharpen": sharpen}));
-            }
-            if let Some(grain) = slider(ui, "Film grain", display.grain, 0.0..=1.0, 2, on, Some("Adds fine noise over the view")) {
-                set(app, json!({"grain": grain}));
-            }
-        });
+    let section = Section::new(tr("Post effects")).initially_open(false).controls(|ui, _| {
+        reset = crate::control_look::reset_button(ui, tr("Post effects: Reset to defaults"), changed);
+    });
+    folding_group(ui, section, |ui| {
+        if let Some(on) = checkbox(ui, "Post effects (viewport and Rendering mode)", display.post_effects, true, None) {
+            set(app, json!({"postEffects": on}));
+        }
+        let on = display.post_effects;
+        if let Some(glow) = slider(ui, "Glow", display.bloom, 0.0..=1.0, 2, on, Some("Bright areas bleed light into their surroundings")) {
+            set(app, json!({"bloom": glow}));
+        }
+        if let Some(vignette) = slider(ui, "Vignette", display.vignette, 0.0..=1.0, 2, on, Some("Darkens the corners of the view")) {
+            set(app, json!({"vignette": vignette}));
+        }
+        if let Some(sharpen) = slider(ui, "Sharpen", display.sharpen, 0.0..=1.0, 2, on, Some("Brings out fine detail")) {
+            set(app, json!({"sharpen": sharpen}));
+        }
+        if let Some(grain) = slider(ui, "Film grain", display.grain, 0.0..=1.0, 2, on, Some("Adds fine noise over the view")) {
+            set(app, json!({"grain": grain}));
+        }
+    });
     if reset {
         let (post_effects, bloom, vignette, sharpen, grain) = fields(&defaults);
         set(app, json!({"postEffects": post_effects, "bloom": bloom, "vignette": vignette, "sharpen": sharpen, "grain": grain}));
@@ -335,7 +347,7 @@ fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
 
 /// The mesh wireframe and the single-channel views
 fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
-    let _ = Section::fixed(tr("Mesh wireframe")).show(ui, |ui, _| {
+    settings_group(ui, Section::fixed(tr("Mesh wireframe")), |ui| {
         // One switch for the mesh edges in the 3D view and the UV edges in the 2D view
         if let Some(on) = checkbox(ui, "Show mesh wireframe", app.ui.mesh_wireframe, true, None) {
             app.ui.mesh_wireframe = on;

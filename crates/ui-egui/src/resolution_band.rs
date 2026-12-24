@@ -6,7 +6,7 @@ use craft::ui::display::{Shade, Text};
 use craft::ui::pickers::Select;
 use craft::ui::primitives::{ContentPainterCx, Glyph, IconSpec, StrokeWidth};
 use craft::ui::runtime::env::Label;
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::style::{UiTokens, rgba_color};
 use egui::{Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, Ui, vec2};
 use texturecraft_engine::core::{CookResolution, MAX_RESOLUTION};
@@ -36,8 +36,9 @@ pub(crate) fn resolution_band(ui: &mut Ui, current: CookResolution, texture_set:
     let modes =
         [Entry::new(true, tr("Relative")).icon(IconSpec::glyph(&RELATIVE_PICTURE)), Entry::new(false, tr("Fixed")).icon(IconSpec::glyph(&FIXED_PICTURE))];
 
-    // PLAN: the sheet names `Section::fixed`, which is always open; the band folds, so it is a collapsible section that starts closed
+    // A folding section that starts closed, not an always-open fixed one
     let shown = Section::new(tr("Resolution"))
+        .strength(HeaderStrength::Sheet)
         .initially_open(false)
         .controls(move |ui, _| {
             Text::new(summary.clone()).shade(Shade::Muted).show(ui);

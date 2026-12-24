@@ -33,3 +33,22 @@ fn display_picks_the_tone_mapping_from_a_dropdown() {
     assert_eq!(tone_mapping.accesskit_node().value().as_deref(), Some("ACES filmic"), "the tone mapping is a dropdown showing ACES filmic");
     assert!(harness.query_by_label("Ambient occlusion intensity").is_none(), "the AO intensity is in Shader Settings");
 }
+
+/// A group's rows stand in from its heading
+#[test]
+fn rows_of_a_group_are_set_in() {
+    let session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(WINDOW_SIZE)
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(STARTUP_FRAMES);
+    let ctx = harness.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &ctx, "ui.view.display");
+    harness.run_steps(STARTUP_FRAMES);
+
+    let heading = harness.get_by_role_and_label(Role::Heading, "Environment").rect();
+    let row = harness.get_by_role_and_label(Role::CheckBox, "Override environment map color space").rect();
+    assert!(row.left() > heading.left(), "the row {row:?} starts further in than its heading {heading:?}");
+}

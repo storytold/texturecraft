@@ -6,7 +6,7 @@ use craft::ui::choice::{Checkbox, Segmented};
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, SideLabel};
 use craft::ui::display::{Shade, Text};
 use craft::ui::form::{Field, SliderField};
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::brush_ranges::PERCENT;
@@ -19,15 +19,14 @@ use crate::layers_panel::targets_content;
 use crate::material_sheet::{channel_value, gray_ramp};
 use crate::tool_channel_pills;
 
-/// The polygon fill section's body: Selection mode, Fill mode, Hit-test, Visible polygons only and Blending, then
-/// the material, the mask gray or the note `polygon_fill_paints_mask` gives. Every change runs a command.
+/// The polygon fill section: its mode rows and Blending, then the material, the mask gray or the mask note; every change runs a command
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
-    Section::fixed(tr("Polygon fill")).show(ui, |ui, _| settings(app, ui));
+    Section::fixed(tr("Polygon fill")).strength(HeaderStrength::Capitals).show(ui, |ui, _| settings(app, ui));
 }
 
-/// The settings under the section's head.
+/// The settings under the section's head
 fn settings(app: &mut TextureCraftApp, ui: &mut Ui) {
-    // A click fills under it and a drag fills what its rectangle selects: one way to select, shown and not editable.
+    // A click fills under it and a drag fills what its rectangle selects: one way to select, shown and not editable
     let selection = [Entry::new((), tr("Rectangle fill")).icon(IconId::new("rect_dashed"))];
     Field::new(tr("Selection mode"))
         .side(SideLabel::new().info(tr("A click fills what is under it; a dragged rectangle fills what it selects as it grows")))
@@ -72,6 +71,7 @@ fn settings(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let opacity = f64::from(app.session.tool.brush.opacity * PERCENT);
     let blending = Section::new(tr("Blending"))
+        .strength(HeaderStrength::Plain)
         .initially_open(false)
         .show(ui, |ui, _| SliderField::new(tr("Opacity"), Bind::given(opacity), 0.0..=f64::from(PERCENT)).step(1.0).show(ui).value().copied());
     if let Some(percent) = blending.inner.flatten() {
@@ -80,7 +80,7 @@ fn settings(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     match polygon_fill_paints_mask(app) {
         Ok(false) => {
-            Section::fixed(tr("Material")).show(ui, |ui, _| {
+            Section::fixed(tr("Material")).strength(HeaderStrength::Capitals).show(ui, |ui, _| {
                 for channel in tool_channel_pills::show(app, ui, tr("Channels"), None) {
                     channel_value(app, ui, channel);
                 }
@@ -88,8 +88,7 @@ fn settings(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
         Ok(true) => {
             let gray = app.session.tool.mask_value;
-            // PLAN: assumed gray_ramp -> Option<(f32, bool)>, the bool being the gesture's merge flag (pt.T13, decision 12)
-            let ramp = Section::fixed(tr("Grayscale")).show(ui, |ui, _| gray_ramp(ui, tr("Value"), gray, 0.0..=1.0));
+            let ramp = Section::fixed(tr("Grayscale")).strength(HeaderStrength::Capitals).show(ui, |ui, _| gray_ramp(ui, tr("Value"), gray, 0.0..=1.0));
             if let Some((gray, merge)) = ramp.inner.flatten() {
                 app.run("tool.material", json!({"maskValue": gray, "merge": merge}));
             }

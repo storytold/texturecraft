@@ -11,10 +11,11 @@
 //! window's panels where the Show or Hide Panels command keeps its Tab binding. The window's Escape is taken with
 //! [`take_window_cancel`].
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use craft::host::target::ShellInfo;
 use craft::host::{AppIconSource, AppInfo, Host};
+use craft::theme::{AppSizes, TextSizeSteps};
 use craft::ui::runtime::commands::CommandInput;
 use craft::ui::runtime::env::{RootEnv, Scale};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
@@ -131,8 +132,7 @@ impl TextureCraftApp {
         embed::before_input(ctx, |output| self.frame_input(ctx, output, scale));
     }
 
-    /// The root values and commands of this frame. The commands `output` fired join `fired`, which `menus::run_fired`
-    /// runs this frame; the shortcut overrides follow the stored shortcuts.
+    /// The root values and commands of this frame; `output`'s fired commands join `fired`, and shortcuts follow the stored ones
     pub(crate) fn frame_input(&mut self, ctx: &egui::Context, output: FrameOutput, scale: f32) -> FrameInput {
         self.fired.extend(output.fired);
 
@@ -143,12 +143,18 @@ impl TextureCraftApp {
         let (theme, mode) = self.ui.prefs.brightness.theme();
         let mut root = RootEnv::new().theme(theme).mode(mode).scale(Scale::new(scale)).accents(Some(self.ui.prefs.accent.seeds()));
 
+        root.sizes = app_sizes();
         // Enter commits a typed number and returns subsequent keys to the shortcuts
         root.values.set(NumberKeys::Bar);
 
         // As the shortcuts always did, a held key runs its command again on each repeat
         root.shortcuts_repeat = true;
-
+        // A slider's track fills in the accent up to its thumb, as TextureCraft's sliders always did
+        root.values.set(craft::ui::style::TrackFill::Accent);
+        // Its knob is a hollow ring on a fine track
+        root.values.set(craft::ui::value_drag::KnobLook::Ring);
+        // A passing notice is a small card that leaves by itself, with no close button
+        root.values.set(craft::ui::notices::PassingToast::Compact);
         // Show or Hide Panels on another key leaves Tab to focus traversal and the shortcuts
         let tab = craft::keymap::Chord::parse("Tab").ok();
         root.tab_toggles_chrome = tab.is_some() && self.bindings.map().shown_chord(&craft::keymap::CommandRef::new("window.toggle_panels")) == tab;
@@ -214,6 +220,19 @@ pub(crate) fn take_window_cancel(ctx: &egui::Context) -> bool {
     taken
 }
 
+/// The app's own sizes: labels as large as body text, rounder controls, and settings popups' text a point above a panel's
+fn app_sizes() -> Arc<AppSizes> {
+    static SIZES: LazyLock<Arc<AppSizes>> = LazyLock::new(|| {
+        // The app's own sizes in points: 12 pt labels, 11 pt captions and 5 pt corners on buttons and controls
+        let json = br#"{"all": {"typography.caption.size": 11, "typography.label.size": 12, "radius.button": 5, "radius.control": 5}}"#;
+        let mut sizes = AppSizes::parse_or_default(json);
+        // Tiny, Small, Medium and Large over the 12 pt labels: Small is the panels' text, Medium the settings popups'
+        sizes.text_steps = TextSizeSteps { factors: [10.0 / 12.0, 1.0, 13.0 / 12.0, 16.0 / 12.0] };
+        Arc::new(sizes)
+    });
+    Arc::clone(&SIZES)
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
@@ -222,6 +241,12 @@ mod tests {
 
     fn fired(command: EditCommands) -> Fired {
         Fired::new(command.into(), FireSource::Key, FirePhase::Press, 0.0)
+    }
+
+    /// One unknown entry makes the parser drop every size and only log it
+    #[test]
+    fn the_apps_sizes_are_accepted() {
+        assert!(!app_sizes().all.is_empty(), "the sizes are read");
     }
 
     /// The runtime fires Copy and Paste from a floating panel as `edit.copy` and `edit.paste`; `frame_input` hands each

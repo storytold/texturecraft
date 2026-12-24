@@ -7,7 +7,7 @@ use craft::ui::display::{Picture, Shade, Text};
 use craft::ui::form::Field;
 
 use craft::ui::patterns::presets::PickerField;
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::tile_grid::TileZoom;
 use egui::{Ui, pos2};
 use serde_json::json;
@@ -43,7 +43,7 @@ const GENERATOR_PICKER_ZOOM: TileZoom = TileZoom::bounded(1.5, 5.0, 0.25, 1.5);
 
 /// The settings of generator effect `id` on `layer`
 pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: LayerId, id: u64, generator: &Generator) {
-    Section::fixed(tr("Generator")).show(ui, |ui, _| {
+    Section::fixed(tr("Generator")).strength(HeaderStrength::Capitals).show(ui, |ui, _| {
         slot_card(app, ui, id, generator);
         bake_note::bake_notes(app, ui, generator);
     });
@@ -51,6 +51,7 @@ pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
     let changed = differs_from_defaults(generator);
     let mut reset = false;
     Section::new(tr("Parameters"))
+        .strength(HeaderStrength::Sheet)
         .controls(|ui, _| {
             if IconButton::new(IconId::new("undo")).label(tr("Restore defaults")).enabled(changed).show(ui).clicks > 0 {
                 reset = true;
@@ -70,6 +71,7 @@ pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
     if !slots.is_empty() {
         let count = slots.len().to_string();
         Section::new(tr("Image inputs"))
+            .strength(HeaderStrength::Sheet)
             .initially_open(false)
             .controls(move |ui, _| {
                 Text::new(count.clone()).shade(Shade::Muted).show(ui);
@@ -90,7 +92,7 @@ pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
         app.run("effect.set", crate::generator_params::merged(json!({"effect": id}), size));
     }
 
-    Section::new(tr("Attributes")).initially_open(false).show(ui, |ui, _| attributes(ui, generator.kind));
+    Section::new(tr("Attributes")).strength(HeaderStrength::Sheet).initially_open(false).show(ui, |ui, _| attributes(ui, generator.kind));
 }
 
 /// The card naming the generator: its orb and name; a click opens the generator picker

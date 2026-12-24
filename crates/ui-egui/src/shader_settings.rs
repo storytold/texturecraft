@@ -20,6 +20,7 @@ use texturecraft_engine::core::project::{DisplaySettings, MAX_INDEX_OF_REFRACTIO
 
 use crate::TextureCraftApp;
 use crate::color_bar::color_bar;
+use crate::control_look::{edged_ticks, folding_group};
 use crate::i18n::tr;
 use crate::project_form::NOT_AVAILABLE;
 
@@ -154,12 +155,12 @@ fn header(app: &mut TextureCraftApp, ui: &mut Ui) {
 fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
     let display = app.session.doc.project.display.clone();
 
-    let _ = Section::new(tr("Base Surface")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Base Surface")), |ui| {
         shader_model(app, ui, &display);
         let look = SliderLook { label: tr("AO Intensity"), range: 0.0..=1.0, decimals: 2, hint: None };
         display_slider(app, ui, "aoIntensity", display.ao_intensity, look);
     });
-    let _ = Section::new(tr("Specular")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Specular")), |ui| {
         checkbox_off(ui, tr("Enable anisotropy"), false);
         let look = SliderLook {
             label: tr("Index of refraction"),
@@ -171,7 +172,7 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
 
         // The value stays shown while Specular Glossiness, which reads the Specular color channel, disables it
         let mut on = display.ior_specular;
-        let shown = Checkbox::new(Bind::bound(&mut on))
+        let ior_box = Checkbox::new(Bind::bound(&mut on))
             .label(tr("Use IOR for specular reflection"))
             .tooltip(
                 TooltipSpec::new(tr(
@@ -179,16 +180,16 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
                 ))
                 .disabled_text(tr("Specular Glossiness uses the Specular color channel for reflectance.")),
             )
-            .enabled(!display.spec_gloss)
-            .show(ui);
+            .enabled(!display.spec_gloss);
+        let shown = edged_ticks(ui, |ui| ior_box.show(ui));
         if let Some(&on) = shown.events.committed() {
             app.run("display.set", json!({"iorSpecular": on}));
         }
 
         checkbox_off(ui, tr("Enable specular color"), false);
     });
-    let _ = Section::new(tr("Transmission")).show(ui, |ui, _| checkbox_off(ui, tr("Enable transmission"), false));
-    let _ = Section::new(tr("Subsurface")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Transmission")), |ui| checkbox_off(ui, tr("Enable transmission"), false));
+    folding_group(ui, Section::new(tr("Subsurface")), |ui| {
         checkbox_off(ui, tr("Enable"), true);
         let look = SliderLook {
             label: tr("Subsurface radius"),
@@ -252,14 +253,14 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
         tr("Offsets the textures by the height channel, at the height to normal strength"),
     );
 
-    let _ = Section::new(tr("Displacement")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Displacement")), |ui| {
         // The height channel is the only source TextureCraft displaces by
         let entries = [Entry::new(0u8, tr("Height"))];
         let _ = Field::new(tr("Source Channel")).show(ui, |ui, _| Select::new(tr("Source Channel"), Bind::given(0u8), &entries).show(ui));
         select_off(ui, tr("Scale unit"), tr("Normalized"));
         slider_off(ui, tr("Scale amount"), 0.0, -1.0..=1.0, 0);
     });
-    let _ = Section::new(tr("Tessellation")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Tessellation")), |ui| {
         select_off(ui, tr("Subdivision Mode"), tr("Uniform"));
         slider_off(ui, tr("Subdivision Count"), SUBDIVISION_COUNT_SHOWN, 1.0..=6.0, 0);
     });

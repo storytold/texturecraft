@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::form::{FieldDecimals, SliderField};
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::core::LayerId;
@@ -27,7 +27,7 @@ const DECIMALS: usize = 2;
 pub(super) fn section(app: &mut TextureCraftApp, ui: &mut Ui, layer: LayerId) {
     let height_mask = app.session.project().content_layer(layer).map(|source| source.height_mask).unwrap_or_default();
 
-    let _ = Section::new(tr("Mask with height")).show(ui, |ui, _| {
+    let _ = Section::new(tr("Mask with height")).strength(HeaderStrength::Plain).show(ui, |ui, _| {
         let mut on = height_mask.enabled;
         let toggled = Checkbox::new(Bind::bound(&mut on))
             .label(tr("Combine with the layer's height"))

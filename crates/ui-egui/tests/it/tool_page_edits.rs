@@ -10,13 +10,14 @@ use crate::alpha_parameters::app_with_brush;
 
 const SETTLE_FRAMES: usize = 3;
 
-/// The reset on the band whose header is named `header`
+/// The reset beside the title `header`: a band's title is the button that folds it, a group's title a heading
 fn reset_on<'tree>(harness: &'tree Harness<'_, TextureCraftApp>, header: &str) -> egui_kittest::Node<'tree> {
-    let band = harness.get_by_role_and_label(egui::Role::Button, header).rect();
+    let title =
+        harness.query_by_role_and_label(egui::Role::Button, header).unwrap_or_else(|| harness.get_by_role_and_label(egui::Role::Heading, header)).rect();
     harness
         .query_all_by_role_and_label(egui::Role::Button, "Restore defaults")
-        .find(|node| node.rect().y_range().intersects(band.y_range()))
-        .unwrap_or_else(|| panic!("no reset on the {header} band"))
+        .find(|node| node.rect().y_range().intersects(title.y_range()))
+        .unwrap_or_else(|| panic!("no reset on the {header} title's row"))
 }
 
 fn show_reset(harness: &mut Harness<'_, TextureCraftApp>, header: &str) {
