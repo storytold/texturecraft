@@ -96,3 +96,4 @@ mod undo_mask_then_stroke;
 mod usd_asset;
 mod user_smart_mask;
 mod uv_strokes;
+mod view_quality;
