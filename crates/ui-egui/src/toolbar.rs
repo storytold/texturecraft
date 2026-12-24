@@ -222,6 +222,10 @@ pub(crate) fn tool_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
             if let Some(size) = percent_field(ui, tr("Size"), brush.size / MAX_BRUSH_SIZE * PERCENT, SIZE_PERCENT) {
                 app.run("tool.brush", json!({"size": size}));
             }
+            let pressure = ToggleButton::new(tr("Use pen pressure for size"), Bind::given(brush.size_pressure)).icon(IconId::new("pen")).icon_only().show(ui);
+            if let Some(&next) = pressure.value() {
+                app.run("tool.brush", json!({"sizePressure": next}));
+            }
             if let Some(flow) = percent_field(ui, tr("Flow"), brush.flow * PERCENT, FRACTION_PERCENT) {
                 app.run("tool.brush", json!({"flow": flow}));
             }
@@ -238,7 +242,16 @@ pub(crate) fn tool_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
             if lazy.edit.value().is_some() {
                 app.run("tool.brush", json!({"lazy": toggled_lazy_distance(brush.lazy)}));
             }
-            if lazy_on && let Some(distance) = bar_field(ui, tr("Distance"), brush.lazy, LAZY_DISTANCE_PX, "px") {
+            let value = if lazy_on { brush.lazy } else { toggled_lazy_distance(0.0) };
+            let range = f64::from(*LAZY_DISTANCE_PX.start())..=f64::from(*LAZY_DISTANCE_PX.end());
+            let distance = SliderField::new(tr("Distance"), Bind::given(f64::from(value)), range)
+                .layout(SliderFieldLayout::Inline)
+                .short(true)
+                .unit("px")
+                .step(1.0)
+                .enabled(lazy_on)
+                .show(ui);
+            if lazy_on && let Some(&distance) = distance.value() {
                 app.run("tool.brush", json!({"lazy": distance}));
             }
 

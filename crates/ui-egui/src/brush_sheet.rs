@@ -27,7 +27,7 @@ use texturecraft_engine::brush_ranges::{
     ANGLE, ANGLE_FADE, FRACTION_PERCENT, MAX_BRUSH_SIZE, PERCENT, POSITION_JITTER_PERCENT, SIZE_PERCENT, SPACING_PERCENT, STAMP_DEPTH,
 };
 use texturecraft_engine::paint::presets::PRESETS;
-use texturecraft_engine::paint::{Alignment, BrushSettings, StampBlending};
+use texturecraft_engine::paint::{Alignment, BrushSettings, PressureCurve, StampBlending};
 
 use crate::TextureCraftApp;
 use crate::brush_pictures::{BrushPicture, alignment_picture, dial_ring};
@@ -160,15 +160,21 @@ fn percent_slider(ui: &mut Ui, queue: &Queue, label: &'static str, key: &'static
 
 /// One Band section: `reset` goes out as a `tool.brush` command when its "Restore defaults" button, enabled only while `changed`, is pressed
 fn band(ui: &mut Ui, queue: &Queue, title: &'static str, open: bool, changed: bool, reset: Value, mut body: impl FnMut(&mut Ui)) {
+    let reset_clicked = Cell::new(false);
     Section::new(t(title))
         .strength(HeaderStrength::Band)
         .initially_open(open)
         .controls(|ui, _| {
             if IconButton::new(IconId::new("reset")).label(t("Restore defaults")).enabled(changed).show(ui).clicked() {
-                queue.push(reset.clone());
+                reset_clicked.set(true);
             }
         })
         .show(ui, |ui, _| body(ui));
+
+    // Apply the reset after any typed number committed by losing focus on the same click
+    if reset_clicked.get() {
+        queue.push(reset);
+    }
 }
 
 /// The Brush section's bands; every edit is one `tool.brush` command
@@ -180,7 +186,7 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     let thumbs = &app.thumbs;
 
     // Each band's reset puts back only the fields it shows
-    let size_fields = |settings: &BrushSettings| (settings.size, settings.size_pressure, settings.min_size, settings.spacing);
+    let size_fields = |settings: &BrushSettings| (settings.size, settings.size_pressure, settings.pressure_curve, settings.min_size, settings.spacing);
     band(
         ui,
         &queue,
@@ -188,7 +194,7 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
         true,
         size_fields(&brush) != size_fields(&defaults),
         json!({
-            "size": percent(defaults.size / MAX_BRUSH_SIZE), "sizePressure": defaults.size_pressure,
+            "size": percent(defaults.size / MAX_BRUSH_SIZE), "sizePressure": defaults.size_pressure, "pressureCurve": defaults.pressure_curve,
             "minSize": percent(defaults.min_size), "spacing": percent(defaults.spacing),
         }),
         |ui| {
@@ -224,6 +230,18 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
                     send: &min_size,
                 },
             );
+            let curves = [PressureCurve::Linear, PressureCurve::SoftStart, PressureCurve::SoftEnds];
+            let entries = [Entry::new(0_u8, t("Linear")), Entry::new(1, t("Soft start")), Entry::new(2, t("Soft ends"))];
+            let current = curves.iter().position(|curve| *curve == brush.pressure_curve).map_or(0, |at| at as u8);
+            let picked = Field::new(t("Pressure curve"))
+                .enabled(brush.size_pressure)
+                .show(ui, |ui, _| Select::new(t("Pressure curve"), Bind::given(current), &entries).show(ui).value().copied())
+                .inner
+                .flatten();
+            if let Some(curve) = picked.and_then(|at| curves.get(usize::from(at))) {
+                queue.push(json!({"pressureCurve": curve}));
+            }
+
             percent_slider(ui, &queue, "Spacing", "spacing", brush.spacing, SPACING_PERCENT);
         },
     );

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use texturecraft_core::Channel;
 use texturecraft_geom::glam::Vec2;
-use texturecraft_paint::{Alignment, BrushAlpha, MAX_RADIAL_COPIES, StampBlending, alphas};
+use texturecraft_paint::{Alignment, BrushAlpha, MAX_RADIAL_COPIES, PressureCurve, StampBlending, alphas};
 
 use crate::brush_ranges::{MAX_BRUSH_SIZE, PERCENT};
 use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_of, color_param, f32p, strp, vec3};
@@ -24,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("tool.clone", "Clone", ["Tools"], None, "{}", always, |s, _| set_tool(s, Tool::Clone)),
         cmd!("tool.clone.relative", "Clone with relative source", ["Tools"], Some("6"), "{}", always, |s, _| select_clone(s, true)),
         cmd!("tool.clone.absolute", "Clone with fixed source", ["Tools"], Some("Ctrl+6"), "{}", always, |s, _| select_clone(s, false)),
-        cmd!("tool.colorPicker", "Material picker", ["Tools"], Some("P"), "{}", always, |s, _| set_tool(s, Tool::ColorPicker)),
+        cmd!("tool.colorPicker", "Material picker", ["Tools"], Some("P"), "{} → {tool, pickerActivation}", always, |s, _| set_tool(s, Tool::ColorPicker)),
         cmd!(
             "tool.geometryMask",
             "Geometry mask",
@@ -40,7 +40,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Brush settings",
             [],
             None,
-            "{size?: 0..100, flow?: 0..100, opacity?: 0..100, stampBlending?: normal|lighten|add, spacing?: 1..1000, hardness?: 0..100, angle?, followPath?, alignment?: tangent|camera, lazy?, jitterSize?, jitterAngle?, jitterFlow?, jitterPosition?, alpha?: procedural name | {image: resource name} | {library: id (alpha.list)}, alphaSizeX?: 5..100 and alphaSizeY?: 5..100 (percent of the stamp the alpha fills), alphaRotation?: -360..360 degrees inside the stamp, alphaRoundness?: 0..100 (Round alpha only: 100 circle, 0 square), alphaContrast?: 1..8, alphaInvert?, alphaLibraryParams?: {control: number or null to reset} (see alpha.list), backfaceCulling?, angleFade?: [from, to] degrees 0..90 (culled faces fade out between them), screenSpace? (the size follows the view), stampDepth?: 0.05..4, symmetryOn? (the toolbar toggle; off keeps the settings), symmetryX?, symmetryY?, symmetryZ?, symmetryRadial?: 0..32 copies around symmetryAxis?: x|y|z (default y), symmetryOffset?: [x, y, z] (world units from the mesh center, where the mirror planes and radial axis cross), symmetryAngleSpan?: 0..360 degrees the radial copies spread over, minSize?, sizePressure? (default true: pen pressure shrinks the size towards minSize), smudgeStrength?: 0..100, cloneSource?: composite|layer (what the Clone tool copies), cloneAligned? (default true: the first stroke fixes the offset to the source for the following strokes; false: every stroke starts sampling at the source point)}",
+            "{size?: 0..100, flow?: 0..100, opacity?: 0..100, stampBlending?: normal|lighten|add, spacing?: 1..1000, hardness?: 0..100, angle?, followPath?, alignment?: tangent|camera, lazy?, jitterSize?, jitterAngle?, jitterFlow?, jitterPosition?, alpha?: procedural name | {image: resource name} | {library: id (alpha.list)}, alphaSizeX?: 5..100 and alphaSizeY?: 5..100 (percent of the stamp the alpha fills), alphaRotation?: -360..360 degrees inside the stamp, alphaRoundness?: 0..100 (Round alpha only: 100 circle, 0 square), alphaContrast?: 1..8, alphaInvert?, alphaLibraryParams?: {control: number or null to reset} (see alpha.list), backfaceCulling?, angleFade?: [from, to] degrees 0..90 (culled faces fade out between them), screenSpace? (the size follows the view), stampDepth?: 0.05..4, symmetryOn? (the toolbar toggle; off keeps the settings), symmetryX?, symmetryY?, symmetryZ?, symmetryRadial?: 0..32 copies around symmetryAxis?: x|y|z (default y), symmetryOffset?: [x, y, z] (world units from the mesh center, where the mirror planes and radial axis cross), symmetryAngleSpan?: 0..360 degrees the radial copies spread over, minSize?, pressureCurve?: linear|softStart|softEnds, sizePressure? (default true: pen pressure shrinks the size towards minSize), smudgeStrength?: 0..100, cloneSource?: composite|layer (what the Clone tool copies), cloneAligned? (default true: the first stroke fixes the offset to the source for the following strokes; false: every stroke starts sampling at the source point)}",
             always,
             brush
         ),
@@ -100,14 +100,22 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             fill_selection
         ),
-        cmd!("tool.stroke", "Paint stroke", [], None, "{points: [[x,y],...] viewport pixels, viewport?: [w,h]} — paints with the current tool", always, stroke),
+        cmd!(
+            "tool.stroke",
+            "Paint stroke",
+            [],
+            None,
+            "{points: [[x,y],...] viewport pixels, viewport?: [w,h]} — paints with the current tool except the material picker",
+            can_script_stroke,
+            stroke
+        ),
         cmd!(
             "tool.strokeUv",
             "Paint stroke in the 2D view",
             [],
             None,
             "{points: [[u,v],...] texture coordinates 0..1} — paints in UV space like the 2D view",
-            always,
+            can_script_stroke,
             stroke_uv
         ),
         cmd!(
@@ -115,7 +123,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Tool click",
             [],
             None,
-            "{x, y, viewport?: [w,h]} — polygon fill / material picker / single dab; polygon fill also takes a box {x0, y0, x1, y1, viewport?}, a 2D view point {uv: [u,v]} or a 2D view box {uv0: [u,v], uv1: [u,v]}",
+            "{x, y, viewport?: [w,h], expectedTool?: tool id, expectedPickerActivation?: string} — polygon fill / material picker / single dab. All forms check the supplied guards before dispatch. Unguarded picks keep the picker active. With either guard a hit restores the previous tool. Reuse the pickerActivation returned by tool.colorPicker for retries. Polygon fill also takes a box {x0, y0, x1, y1, viewport?}, a 2D view point {uv: [u,v]} or a 2D view box {uv0: [u,v], uv1: [u,v]}",
             always,
             click
         ),
@@ -128,9 +136,22 @@ pub(crate) fn set_tool(session: &mut Session, tool: Tool) -> Result<Value> {
 
     // A box fill under way keeps what it filled as one undo step
     session.end_polygon_fill_box();
+    let mut selected = json!({ "tool": tool.id() });
+    if tool == Tool::ColorPicker {
+        static NEXT_PICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let activation = NEXT_PICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string();
+        selected["pickerActivation"] = json!(activation);
+        session.tool.picker_activation = Some(activation);
+        if session.tool.tool != Tool::ColorPicker {
+            session.tool.picker_return = Some(session.tool.tool);
+        }
+    } else {
+        session.tool.picker_return = None;
+        session.tool.picker_activation = None;
+    }
     session.tool.tool = tool;
     session.revision = session.revision.wrapping_add(1);
-    Ok(json!({ "tool": tool.id() }))
+    Ok(selected)
 }
 
 fn select_clone(session: &mut Session, aligned: bool) -> Result<Value> {
@@ -172,6 +193,9 @@ fn brush(session: &mut Session, params: &Value) -> Result<Value> {
     }
     if let Some(value) = boolp(params, "sizePressure") {
         settings.size_pressure = value;
+    }
+    if let Some(value) = params.get("pressureCurve") {
+        settings.pressure_curve = PressureCurve::deserialize(value).map_err(|_| bad("tool.brush", "`pressureCurve` must be linear, softStart or softEnds"))?;
     }
 
     if let Some(value) = percent("flow") {
@@ -360,7 +384,8 @@ fn set_library_alpha_parameters(settings: &mut texturecraft_paint::BrushSettings
 pub(crate) fn brush_json(session: &Session) -> Value {
     let settings = &session.tool.brush;
     json!({
-        "size": settings.size / MAX_BRUSH_SIZE * PERCENT, "minSize": settings.min_size * PERCENT, "sizePressure": settings.size_pressure, "flow": settings.flow * PERCENT, "opacity": settings.opacity * PERCENT,
+        "size": settings.size / MAX_BRUSH_SIZE * PERCENT, "minSize": settings.min_size * PERCENT, "sizePressure": settings.size_pressure,
+        "pressureCurve": settings.pressure_curve, "flow": settings.flow * PERCENT, "opacity": settings.opacity * PERCENT,
         "spacing": settings.spacing * PERCENT, "hardness": settings.hardness * PERCENT, "angle": settings.angle, "followPath": settings.follow_path,
         "stampBlending": settings.stamp_blending,
         "alignment": format!("{:?}", settings.alignment).to_lowercase(), "lazy": settings.lazy,
@@ -611,6 +636,14 @@ pub(crate) fn points_param(command: &str, params: &Value, key: &str) -> Result<O
     Ok(Some(points))
 }
 
+// Sampling consumes the picker, so a retried stroke could paint with the restored tool
+fn can_script_stroke(s: &Session) -> std::result::Result<(), String> {
+    if s.tool.tool == Tool::ColorPicker {
+        return Err("use tool.click with expectedTool and expectedPickerActivation to sample material".into());
+    }
+    Ok(())
+}
+
 fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
     let points = points_param("tool.stroke", p, "points")?.ok_or_else(|| bad("tool.stroke", "`points` must be an array of [x, y]"))?;
     let vp = viewport_of(s, p);
@@ -620,6 +653,23 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn click(session: &mut Session, params: &Value) -> Result<Value> {
+    let expected_tool = params.get("expectedTool");
+    let expected_activation = params.get("expectedPickerActivation");
+    if let Some(expected) = expected_tool {
+        let tool = expected.as_str().and_then(Tool::parse).ok_or_else(|| bad("tool.click", "`expectedTool` must name a tool"))?;
+        if tool != session.tool.tool {
+            return Err(bad("tool.click", format!("expected {}, but {} is active", tool.id(), session.tool.tool.id())));
+        }
+    }
+
+    // A delayed click must not finish a later pick, even if the same tool is active again
+    if let Some(expected) = expected_activation {
+        let activation = expected.as_str().ok_or_else(|| bad("tool.click", "`expectedPickerActivation` must be a string"))?;
+        if session.tool.tool != Tool::ColorPicker || session.tool.picker_activation.as_deref() != Some(activation) {
+            return Err(bad("tool.click", "the requested material picker activation is no longer active"));
+        }
+    }
+
     if session.tool.tool == Tool::PolygonFill
         && let Some(triangles) = polygon_fill_click(session, params)?
     {
@@ -634,7 +684,12 @@ fn click(session: &mut Session, params: &Value) -> Result<Value> {
     let out = match session.tool.tool {
         Tool::PolygonFill => json!({ "triangles": session.polygon_fill(point, viewport)? }),
         Tool::ColorPicker => {
-            let picked = session.color_pick(point, viewport)?;
+            // Legacy clients repeat unguarded picks and would otherwise paint on retry
+            let picked = if expected_tool.is_some() || expected_activation.is_some() {
+                session.color_pick(point, viewport)?
+            } else {
+                session.sample_material_into_brush(point, viewport)?
+            };
             json!(picked.iter().map(|(channel, value)| (channel.id().to_string(), json!(value))).collect::<serde_json::Map<_, _>>())
         }
         Tool::GeometryMask => crate::instance_cmds::toggle_part_at(session, point, viewport)?,

@@ -326,7 +326,8 @@ fn a_failed_background_save_keeps_the_project_and_its_path() {
 
     invoke(&mut h, "file.saveAs");
     answer(&mut h, save(&missing_parent));
-    wait_for(&mut h, |h| h.query_by_label_contains("Could not save project").is_some());
+    // The accessible announcement and the visible error can arrive in the same frame.
+    wait_for(&mut h, |h| h.query_all_by_label_contains("Could not save project").next().is_some());
 
     assert!(h.state().session.modified);
     assert_eq!(h.state().session.path.as_deref(), file.to_str());

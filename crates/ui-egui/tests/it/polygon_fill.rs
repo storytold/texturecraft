@@ -79,6 +79,37 @@ fn a_box_drag_in_the_3d_view_is_one_fill_over_more_than_a_click() {
 }
 
 #[test]
+fn a_material_pick_drag_cannot_fill_and_the_next_press_can() {
+    for outside in [false, true] {
+        let mut harness = polygon_fill_app();
+        let before = history(&harness);
+        let tiles = painted_tiles(&harness);
+        texturecraft_engine::execute(&mut harness.state_mut().session, "tool.colorPicker", &serde_json::Value::Null).unwrap();
+        harness.run_steps(2);
+        let view = harness.state().viewport_rect;
+        let center = view.center();
+        let end = if outside { view.right_bottom() + vec2(8.0, 8.0) } else { center + vec2(80.0, 80.0) };
+
+        drag(&mut harness, center, end);
+
+        assert_eq!(harness.state().session.tool.tool, Tool::PolygonFill);
+        assert_eq!(history(&harness), before, "the picker drag cannot create a fill");
+        assert_eq!(painted_tiles(&harness), tiles);
+
+        // A fresh press on the very next frame belongs to the restored tool
+        harness.input_mut().events.extend([
+            Event::PointerMoved(center),
+            Event::PointerButton { pos: center, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+        ]);
+        harness.run_steps(1);
+        harness.event(Event::PointerButton { pos: center, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        harness.run_steps(1);
+        assert_eq!(history(&harness).len(), before.len() + 1);
+        assert_eq!(history(&harness).last().map(String::as_str), Some("Polygon fill"));
+    }
+}
+
+#[test]
 fn a_box_drag_in_the_2d_view_is_one_fill() {
     let mut harness = polygon_fill_app();
     let view_3d = harness.state().viewport_rect;

@@ -104,11 +104,16 @@ fn a_stroke_on_the_active_set_shows_no_hint_and_paints() {
 #[test]
 fn the_color_picker_shows_no_hint_on_another_set() {
     let mut harness = sample_app();
-    harness.state_mut().session.tool.tool = Tool::ColorPicker;
+    let ball = point_over(&harness, 0);
+    drag(&mut harness, ball, vec2(24.0, 0.0));
+    let anchor = harness.state().last_paint_point.unwrap().position_for(&harness.state().session);
+    texturecraft_engine::execute(&mut harness.state_mut().session, "tool.colorPicker", &serde_json::Value::Null).unwrap();
     harness.run_steps(2);
 
     let base = point_over(&harness, 1);
     drag(&mut harness, base, vec2(24.0, 0.0));
 
     assert_eq!(hint_count(&harness), 0, "the color picker reads any set, so it needs no hint");
+    assert_eq!(harness.state().last_paint_point.unwrap().position_for(&harness.state().session), anchor);
+    assert_eq!(harness.state().session.tool.tool, Tool::Paint);
 }

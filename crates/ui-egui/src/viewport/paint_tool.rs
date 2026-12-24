@@ -480,7 +480,8 @@ fn begin_stroke(app: &mut TextureCraftApp, target: ViewTarget, view: Option<&Can
     match target {
         ViewTarget::Scene => {
             let viewport = app.session.viewport;
-            let line_from = if continued { line_anchor_screen(app, rect) } else { None };
+            let material_pick = app.session.tool.tool == Tool::ColorPicker;
+            let line_from = if !material_pick && continued { line_anchor_screen(app, rect) } else { None };
             let end = match line_from {
                 Some(from) if snap => snapped_end(rect.min + egui::vec2(from.x, from.y), pointer.pos),
                 _ => pointer.pos,
@@ -488,6 +489,11 @@ fn begin_stroke(app: &mut TextureCraftApp, target: ViewTarget, view: Option<&Can
             let start = line_from.unwrap_or(local(rect, end));
             if let Err(error) = app.session.begin_brush_stroke(start, viewport, pressure, holds.ignore_stencil) {
                 app.toast(error.to_string(), true);
+                return ToolAction::Done;
+            }
+
+            // The picker restored the previous tool. This press must not start a drag with it
+            if material_pick {
                 return ToolAction::Done;
             }
 

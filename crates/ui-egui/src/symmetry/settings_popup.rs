@@ -1,7 +1,8 @@
 //! The symmetry settings popover: independent mirror and radial copies, their position and display
 
+use craft::behavior::IconId;
 use craft::color_ui::ui::ColorPopoverKind;
-use craft::ui::buttons::{Button, ToggleButton};
+use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize};
@@ -126,33 +127,45 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         ToggleButton::new(tr("Pick point"), Bind::bound(&mut app.picking_symmetry_plane)).enabled(movable.contains(&true)).show(ui);
     });
 
-    Section::new(tr("Display")).show(ui, |ui, _| {
-        let color = app.ui.symmetry.color;
-        if let Some(edit) = crate::color_bar::color_bar(app, ui, tr("Symmetry color display"), None, color, ColorPopoverKind::Hanging) {
-            app.ui.symmetry.color = edit.color;
-        }
-        if edited.x || edited.y || edited.z {
-            check(ui, tr("Show plane"), &mut app.ui.symmetry.show_plane, true);
-        }
-        if radial {
-            check(ui, tr("Show axis"), &mut app.ui.symmetry.show_axis, true);
-        }
-        check(ui, tr("Show intersection"), &mut app.ui.symmetry.show_intersection, true);
-        check(ui, tr("Show cursor"), &mut app.ui.symmetry.show_cursor, true);
-        let show_cursor = app.ui.symmetry.show_cursor;
-        Stack::new().indent(1).show(ui, |ui, _| {
-            check(ui, tr("Hide while painting"), &mut app.ui.symmetry.hide_while_painting, show_cursor);
-        });
-        check(ui, tr("Show axis position manipulator"), &mut app.ui.symmetry.show_manipulator, true);
+    let changed = app.ui.symmetry != Default::default();
+    let reset = std::cell::Cell::new(false);
+    Section::new(tr("Display"))
+        .controls(|ui, _| {
+            if IconButton::new(IconId::new("reset")).label(tr("Display: Reset to defaults")).enabled(changed).show(ui).clicked() {
+                reset.set(true);
+            }
+        })
+        .show(ui, |ui, _| {
+            let color = app.ui.symmetry.color;
+            if let Some(edit) = crate::color_bar::color_bar(app, ui, tr("Symmetry color display"), None, color, ColorPopoverKind::Hanging) {
+                app.ui.symmetry.color = edit.color;
+            }
+            if edited.x || edited.y || edited.z {
+                check(ui, tr("Show plane"), &mut app.ui.symmetry.show_plane, true);
+            }
+            if radial {
+                check(ui, tr("Show axis"), &mut app.ui.symmetry.show_axis, true);
+            }
+            check(ui, tr("Show intersection"), &mut app.ui.symmetry.show_intersection, true);
+            check(ui, tr("Show cursor"), &mut app.ui.symmetry.show_cursor, true);
+            let show_cursor = app.ui.symmetry.show_cursor;
+            Stack::new().indent(1).show(ui, |ui, _| {
+                check(ui, tr("Hide while painting"), &mut app.ui.symmetry.hide_while_painting, show_cursor);
+            });
+            check(ui, tr("Show axis position manipulator"), &mut app.ui.symmetry.show_manipulator, true);
 
-        let size = SliderField::new(tr("Manipulator size"), Bind::given(f64::from(app.ui.symmetry.manipulator_size)), MANIPULATOR_SIZES)
-            .field_decimals(FieldDecimals::Fixed(SIZE_DECIMALS))
-            .enabled(app.ui.symmetry.show_manipulator)
-            .show(ui);
-        if let Some(&size) = size.value() {
-            app.ui.symmetry.manipulator_size = size as f32;
-        }
-    });
+            let size = SliderField::new(tr("Manipulator size"), Bind::given(f64::from(app.ui.symmetry.manipulator_size)), MANIPULATOR_SIZES)
+                .field_decimals(FieldDecimals::Fixed(SIZE_DECIMALS))
+                .enabled(app.ui.symmetry.show_manipulator)
+                .show(ui);
+            if let Some(&size) = size.value() {
+                app.ui.symmetry.manipulator_size = size as f32;
+            }
+        });
+
+    if reset.get() {
+        app.ui.symmetry = Default::default();
+    }
 
     // `apply` sends the whole symmetry and does nothing when it matches the session's
     if edits {

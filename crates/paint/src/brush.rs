@@ -289,6 +289,9 @@ pub struct BrushSettings {
     /// Pen pressure shrinks the size towards `min_size`; on for projects saved before it could be turned off
     #[serde(default = "pressure_on")]
     pub size_pressure: bool,
+    /// Settings saved before curves used linear pressure
+    #[serde(default)]
+    pub pressure_curve: crate::PressureCurve,
     /// Per-stamp alpha 0..1.
     pub flow: f32,
     /// Caps a whole stroke 0..1.
@@ -340,6 +343,7 @@ impl Default for BrushSettings {
             size: 0.02,
             min_size: 0.05,
             size_pressure: true,
+            pressure_curve: crate::PressureCurve::default(),
             flow: 1.0,
             opacity: 1.0,
             stamp_blending: StampBlending::default(),
@@ -383,7 +387,7 @@ impl BrushSettings {
 
     /// The fraction of the size a stamp gets at pen `pressure` 0..1: full when size pressure is off
     pub fn pressure_size(&self, pressure: f32) -> f32 {
-        let pressure = pressure.clamp(0.0, 1.0);
+        let pressure = self.pressure_curve.sample(pressure);
         if self.size_pressure && pressure < 1.0 { self.min_size + (1.0 - self.min_size) * pressure } else { 1.0 }
     }
 
