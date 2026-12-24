@@ -227,10 +227,23 @@ pub(crate) fn source_line(app: &TextureCraftApp, source: &Source) -> String {
 /// One source's card (a channel's, a mask fill's grayscale or a filter's image input): its slot (the card opens the source picker, takes a texture dropped from the shelf), then the source's own settings; `in_card`: only its slot and Scale and Contrast, inside the card open now
 pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Source, base: &Value, slot_of: SourceSlot, reader: LayerId, in_card: bool) {
     let set = |extra: Value| with(base, with(&slot_of.fields(), extra));
-    let line = source_line(app, source);
+    let (line, restore_direction) = match source {
+        Source::Uniform(value) if slot_of.kind() == ChannelKind::NormalMap => {
+            let changed = *value != slot_of.default_value();
+            let line = if !changed && matches!(slot_of, SourceSlot::Channel(Channel::Normal | Channel::CoatNormal)) {
+                tr("Flat").to_owned()
+            } else {
+                let [r, g, b] = value;
+                format!("{r}, {g}, {b}")
+            };
+            (line, changed)
+        }
+        _ => (source_line(app, source), false),
+    };
     let uniform = matches!(source, Source::Uniform(_));
     let reset = match source {
         Source::Procedural { pattern, .. } => Some(differs_from_defaults(pattern)),
+        Source::Uniform(_) if restore_direction => Some(true),
         _ => None,
     };
     let current = source_choice(&app.session, source);
@@ -244,7 +257,13 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
         Some(effect) => project_effect_anchors_below(&app.session.doc.project, reader, effect),
         None => anchors_below(&app.session.doc.project, reader),
     };
-    let tabs = source_tabs(&app.session, &anchors, shown_color(uniform_value), true);
+    let mut tabs = source_tabs(&app.session, &anchors, shown_color(uniform_value), true);
+    if uniform
+        && slot_of.kind() == ChannelKind::NormalMap
+        && let Some(item) = tabs.iter_mut().flat_map(|tab| &mut tab.groups).flat_map(|group| &mut group.items).find(|item| item.id == SourceChoice::Uniform)
+    {
+        item.label.clone_from(&line);
+    }
 
     // PLAN: `DropAction::new` needs an accept test that is `Send + Sync + 'static`; as.A14 gives `slot_takes` a plain `impl Fn(&ShelfDrag) -> bool`, so its return type takes those bounds
     let thumbs = &app.thumbs;
@@ -270,10 +289,10 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
     if let SourceSlot::Channel(channel) = slot_of {
         copy_settings_menu(app, ui, &picker.edit.response, base, channel);
     }
-    if let Some(choice) = picker.picked.as_ref().filter(|choice| replaces_source(source, &current, choice)) {
+    if let Some(choice) = picker.picked.as_ref().filter(|choice| restore_direction || replaces_source(source, &current, choice)) {
         pick_source(app, ui, slot_of, choice.clone(), &set);
     }
-    if picker.cleared {
+    if picker.cleared || (restore_direction && picker.reset) {
         app.run("layer.fill.set", set(json!({"value": slot_of.default_value()})));
     }
     if picker.reset
@@ -437,6 +456,10 @@ fn tile(id: SourceChoice, label: &str, caption: Option<&'static str>, picture: T
 
 /// A uniform source: the colour bar (a click opens the picker) or the gray slider with its Invert button
 fn uniform_rows(app: &mut TextureCraftApp, ui: &mut Ui, slot_of: SourceSlot, value: [f32; 3], set: &impl Fn(Value) -> Value) {
+    if slot_of.kind() == ChannelKind::NormalMap {
+        return;
+    }
+
     let label = slot_of.name();
     if slot_of.kind() == ChannelKind::Color {
         if let Some(changed) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
