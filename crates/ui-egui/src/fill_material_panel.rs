@@ -56,7 +56,7 @@ use crate::resource_panel::output_size_label;
 use crate::resource_picker;
 use crate::resource_picker_item::ResourcePickerItem;
 use crate::seed_field::seed_field;
-use crate::shelf::{Asset, ShelfDrag};
+use crate::shelf::Asset;
 use crate::shelf_drop::{AssetZone, slot_takes};
 use crate::source_choice::SourceChoice;
 use crate::source_slot::SourceSlot;
@@ -78,9 +78,6 @@ const PATTERN_CONTRAST: RangeInclusive<f32> = 0.0..=2.0;
 
 /// Pattern balance a procedural's slider runs over: below the middle darker, above lighter
 const PATTERN_BALANCE: RangeInclusive<f32> = -1.0..=1.0;
-
-/// The size a pattern's Resolution reads the texture set at when none is open: a new project's default
-const FALLBACK_TEXTURE_SET_SIZE: u32 = 2048;
 
 /// The catalog icon of the source picker's Resources tab
 const RESOURCES_ICON: IconId = IconId::new("layout_grid");
@@ -201,6 +198,14 @@ pub(crate) fn texture_set_size(app: &TextureCraftApp, fallback: u32) -> u32 {
     app.session.doc.project.texture_set(app.session.ts()).map_or(fallback, |texture_set| texture_set.resolution)
 }
 
+/// The Resolution band's reading of a generator's saved output resolution.
+pub(crate) fn band_size(resolution: OutputResolution, texture_set: u32) -> CookResolution {
+    match resolution.mode {
+        ResolutionMode::Custom => CookResolution::Fixed(resolution.output_size(texture_set, texture_set)),
+        _ => CookResolution::Relative(resolution.factor),
+    }
+}
+
 /// A linear colour as the sRGB colour the screen shows
 pub(crate) fn shown_color(linear: [f32; 3]) -> Color32 {
     let [r, g, b] = linear.map(|channel_value| (linear_to_srgb(channel_value.clamp(0.0, 1.0)) * 255.0).round() as u8);
@@ -248,7 +253,11 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
 
     // PLAN: `DropAction::new` needs an accept test that is `Send + Sync + 'static`; as.A14 gives `slot_takes` a plain `impl Fn(&ShelfDrag) -> bool`, so its return type takes those bounds
     let thumbs = &app.thumbs;
-    let shown = DropAction::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
+    let zone = match slot_of {
+        SourceSlot::Channel(_) | SourceSlot::Grayscale => AssetZone::FillSlot,
+        SourceSlot::Input(_) => AssetZone::ImageSlot,
+    };
+    let shown = DropAction::new(slot_takes(zone)).show(ui, |ui, _| {
         resource_picker::show(ui, slot_of.name(), Bind::given(Some(current.clone())), &tabs, thumbs, |picker| {
             let picker = picker.field(PickerField::Card).detail(line.clone()).reveal_current(current != SourceChoice::Uniform);
             let picker = if uniform { picker } else { picker.clear_part(tr("Clear")) };
@@ -258,12 +267,19 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
             }
         })
     });
-    let dropped = shown.output.dropped.as_ref().and_then(|drag: &ShelfDrag| match &drag.asset {
-        Asset::Texture(name) => Some(name.clone()),
-        _ => None,
-    });
-    if let Some(name) = dropped {
-        app.run("layer.fill.set", set(json!({"image": name})));
+    if let Some(drag) = shown.output.dropped.as_ref() {
+        match &drag.asset {
+            Asset::Texture(name) => {
+                app.run("layer.fill.set", set(json!({"image": name})));
+            }
+            Asset::Procedural(kind) => {
+                let choice = SourceChoice::Procedural(*kind);
+                if replaces_source(source, &current, &choice) {
+                    pick_source(app, ui, slot_of, choice, &set);
+                }
+            }
+            _ => {}
+        }
     }
     let Some(picker) = shown.inner else { return };
 
@@ -533,17 +549,17 @@ fn procedural_rows(
     });
     edits.extend(attributes.inner.unwrap_or_default());
 
-    // The size the pattern is made at, as a cooked texture would be (the texture set's own by default)
-    let texture_set = texture_set_size(app, FALLBACK_TEXTURE_SET_SIZE);
-    let picked = resolution_row(ui, band_size(pattern.resolution, texture_set), texture_set);
+    // The pattern keeps the selected basis and the engine resolves it against each UV tile.
+    let picked = resolution_row(ui, pattern.resolution);
     if let Ok(texture_set) = app.session.doc.project.texture_set(app.session.ts()) {
         TextField::new(tr("Output size"), Bind::given(output_size_label(&pattern.resolution, texture_set))).read_only(true).show(ui);
     }
     if let Some(picked) = picked {
-        let size = match picked {
-            CookResolution::Relative(factor) => json!({"resolution": "auto", "resolutionFactor": factor}),
-            CookResolution::Fixed(size) => json!({"resolution": "custom", "customResolution": size, "resolutionFactor": 0}),
-        };
+        let size = json!({
+            "resolution": format!("{:?}", picked.mode),
+            "customResolution": picked.custom,
+            "resolutionFactor": picked.factor,
+        });
         app.run("layer.fill.set", set(with(&json!({"procedural": kind}), size)));
         return;
     }
@@ -554,14 +570,6 @@ fn procedural_rows(
         let base = set(json!({"low": low, "high": high}));
         let target = PatternTarget { command: "layer.fill.set", salt: base.to_string(), base };
         tile_generator_sections(app, ui, &target, pattern, tile);
-    }
-}
-
-/// The Resolution band's reading of a pattern's saved output resolution: a size of its own is Fixed, any other follows the texture set
-pub(crate) fn band_size(resolution: OutputResolution, texture_set: u32) -> CookResolution {
-    match resolution.mode {
-        ResolutionMode::Custom => CookResolution::Fixed(resolution.output_size(texture_set, texture_set)),
-        _ => CookResolution::Relative(resolution.factor),
     }
 }
 

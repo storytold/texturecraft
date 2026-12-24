@@ -127,6 +127,12 @@ impl AppThumbKey {
         }
     }
 
+    /// The same shelf picture requested ahead of its tile while its hover tip is shown.
+    #[cfg(test)]
+    pub(crate) fn hovered(&self) -> Self {
+        AppThumbKey { id: format!("hover:{}", self.id).into(), priority: Priority(self.priority.0 + HOVER_PRIORITY_BOOST), ..self.clone() }
+    }
+
     /// The preview of generator `effect` as set (`preview` a [`ShelfPreview::GeneratorSet`] or
     /// [`ShelfPreview::Curvature`]): one key per shown preview, so the last finished picture stands in while the next
     /// renders.
@@ -783,6 +789,16 @@ mod tests {
     use texturecraft_engine::geom::primitives;
 
     use super::*;
+
+    #[test]
+    fn a_hovered_shelf_thumbnail_uses_a_distinct_high_priority_key() {
+        let tile = AppThumbKey::new("asset:checker".to_owned(), AppPicture::Custom(PathBuf::new()));
+        let hovered = tile.hovered();
+
+        assert_eq!(hovered.id.as_ref(), "hover:asset:checker");
+        assert!(tile != hovered, "the hover request cannot replace the tile's cached picture");
+        assert_eq!(hovered.priority.0, tile.priority.0 + HOVER_PRIORITY_BOOST);
+    }
 
     static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
 

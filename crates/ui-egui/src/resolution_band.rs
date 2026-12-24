@@ -9,7 +9,7 @@ use craft::ui::runtime::env::Label;
 use craft::ui::sections::Section;
 use craft::ui::style::{UiTokens, rgba_color};
 use egui::{Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, Ui, vec2};
-use texturecraft_engine::core::{CookResolution, MAX_RESOLUTION};
+use texturecraft_engine::core::{CookResolution, MAX_RESOLUTION, OutputResolution, ResolutionMode};
 
 use crate::i18n::tr;
 
@@ -83,21 +83,41 @@ fn switched_mode(to_relative: bool, size: u32, texture_set: u32) -> CookResoluti
     if fits(texture_set, factor) { CookResolution::Relative(factor) } else { CookResolution::TEXTURE_SET }
 }
 
-/// The Resolution row of a procedural slot's card: one list with the texture set's factors under Relative and fixed sizes under Fixed; returns the resolution picked
-pub(crate) fn resolution_row(ui: &mut Ui, current: CookResolution, texture_set: u32) -> Option<CookResolution> {
-    let mut entries = vec![Entry::heading(tr("Relative"))];
-    entries.extend(fitting_factors(texture_set).map(|factor| Entry::new(CookResolution::Relative(factor), relative_name(factor, texture_set))));
-    entries.push(Entry::heading(tr("Fixed")));
-    entries.extend(fixed_sizes().map(|size| Entry::new(CookResolution::Fixed(size), fixed_name(size))));
-    Select::new(tr("Resolution"), Bind::given(current), &entries)
-        .picture(move |resolution: &CookResolution, cx: &ContentPainterCx<'_>, rect: Rect| {
-            let related = matches!(resolution, CookResolution::Relative(_));
-            ratio_picture(cx, rect, factor_of(resolution.size(texture_set), texture_set), related);
-        })
-        .show(ui)
-        .events
-        .committed()
-        .copied()
+/// The Resolution controls of a procedural source: preserve its independent output basis for each UV tile or set.
+pub(crate) fn resolution_row(ui: &mut Ui, current: OutputResolution) -> Option<OutputResolution> {
+    let modes: Vec<Entry<ResolutionMode>> = ResolutionMode::ALL.into_iter().map(|mode| Entry::new(mode, tr(mode.label()))).collect();
+    let mode = Select::new(tr("Resolution"), Bind::given(current.mode), &modes).show(ui).events.committed().copied();
+    let mut picked = current;
+    if let Some(mode) = mode {
+        picked.mode = mode;
+    }
+
+    if picked.mode == ResolutionMode::Custom {
+        let sizes: Vec<Entry<u32>> = OutputResolution::CUSTOM_SIZES.into_iter().map(|size| Entry::new(size, fixed_name(size))).collect();
+        if let Some(size) = Select::new(tr("Size"), Bind::given(picked.custom), &sizes).show(ui).events.committed().copied() {
+            picked.custom = size;
+        }
+    }
+    // A Custom base is still scaled by its retained factor, so expose that independent value in every mode.
+    let factors: Vec<Entry<i8>> = OutputResolution::FACTORS.map(|factor| Entry::new(factor, output_factor_name(picked.mode, factor))).collect();
+    let factor_label = if picked.mode == ResolutionMode::Custom { tr("Factor") } else { tr("Scale") };
+    if let Some(factor) = Select::new(factor_label, Bind::given(picked.factor), &factors).show(ui).events.committed().copied() {
+        picked.factor = factor;
+    }
+
+    (picked != current).then_some(picked)
+}
+
+/// A procedural resolution factor's name relative to the selected context.
+fn output_factor_name(mode: ResolutionMode, factor: i8) -> String {
+    if factor == 0 {
+        return match mode {
+            ResolutionMode::Auto | ResolutionMode::UvTile => tr("UV tile").to_owned(),
+            ResolutionMode::TextureSet => tr("Texture set").to_owned(),
+            ResolutionMode::Custom => tr("Custom").to_owned(),
+        };
+    }
+    factor_name(factor)
 }
 
 /// A relative entry's name: its factor and the size it makes of the texture set's

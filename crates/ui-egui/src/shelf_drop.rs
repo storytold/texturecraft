@@ -21,6 +21,8 @@ pub(crate) enum AssetZone {
     Brush,
     /// Every image slot: textures, in any mode.
     ImageSlot,
+    /// Fill channels and grayscale fills: textures or procedural patterns.
+    FillSlot,
     /// The 2D view: alphas and materials.
     View2d,
     /// The 3D view: alphas, materials (on the texture set they drop on) and textures (decals on that set).
@@ -39,12 +41,15 @@ pub(crate) fn takes(zone: AssetZone, asset: &Asset) -> bool {
     if zone == AssetZone::ImageSlot {
         return matches!(asset, Asset::Texture(_));
     }
+    if zone == AssetZone::FillSlot {
+        return matches!(asset, Asset::Texture(_) | Asset::Procedural(_));
+    }
 
     match asset {
         Asset::Alpha(_) => true,
         Asset::Material(_) | Asset::Library(_) => zone != AssetZone::Brush,
         Asset::Texture(_) => zone == AssetZone::View3d,
-        Asset::SmartMask(_) | Asset::SavedMask(_) | Asset::Filter(_) => false,
+        Asset::Procedural(_) | Asset::SmartMask(_) | Asset::SavedMask(_) | Asset::Filter(_) => false,
     }
 }
 
@@ -156,6 +161,22 @@ pub(crate) fn onto_layer(asset: &Asset, layer: LayerId, position: LayerPosition)
         Asset::Filter(filter) => {
             vec![("layer.select", json!({"layer": layer.0})), ("effect.add.filter", json!({"layer": layer.0, "filter": filter, "target": "content"}))]
         }
-        Asset::Alpha(_) | Asset::Texture(_) => Vec::new(),
+        Asset::Alpha(_) | Asset::Texture(_) | Asset::Procedural(_) => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AssetZone, takes};
+    use crate::shelf::Asset;
+    use texturecraft_engine::core::ProceduralKind;
+
+    #[test]
+    fn procedural_drag_is_accepted_only_by_fill_slots() {
+        let pattern = Asset::Procedural(ProceduralKind::Checker);
+        assert!(takes(AssetZone::FillSlot, &pattern));
+        for zone in [AssetZone::ImageSlot, AssetZone::Brush, AssetZone::View2d, AssetZone::View3d] {
+            assert!(!takes(zone, &pattern), "procedural assets cannot be dropped on {zone:?}");
+        }
     }
 }
