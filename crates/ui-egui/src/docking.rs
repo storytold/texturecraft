@@ -419,6 +419,16 @@ impl<'de> Deserialize<'de> for Dock {
 }
 
 impl Dock {
+    /// A resized column or flyout keeps its width. The default only fits Display on its own in the icon rail.
+    fn display_flyout_uses_default(&self) -> bool {
+        let layout = self.workspace.layout();
+        let Some(PanelPlace::Dock { path, column, group, .. }) = layout.place(&Panel::Display) else { return false };
+        let Some(Node::Dock { columns, .. }) = layout.root.as_ref().and_then(|root| node_at(root, &path)) else { return false };
+        let column = &columns[column];
+        let group = &column.groups[group];
+        column.iconic && column.width.is_none() && group.flyout_width.is_none() && group.panels == [Panel::Display]
+    }
+
     /// The dock for a saved layout; the default, marked as a replacement, when it is not a valid workspace
     pub fn from_value(value: Value) -> Dock {
         let unreadable = Dock { replaced_unreadable: true, ..Dock::default() };
@@ -565,10 +575,17 @@ pub(crate) fn dock_inspect(app: &TextureCraftApp) -> Value {
 #[derive(Default)]
 pub(crate) struct LiveDock {
     shown: Option<Arc<Workspace>>,
+    display_flyout: Option<DisplayFlyoutLayout>,
     specs: Tracked<DockSpecs>,
     /// The panels that stay while Window ▸ Toolbars ▸ Docks or Tools is off (`HidePanels::Except`); written only when
     /// it differs, since the dock keys its pruned layout by the revision
     kept: Tracked<BTreeSet<PanelKey>>,
+}
+
+struct DisplayFlyoutLayout {
+    source: Arc<Workspace>,
+    width: f32,
+    shown: Arc<Workspace>,
 }
 
 impl LiveDock {
@@ -580,6 +597,24 @@ impl LiveDock {
 
         let shown = Arc::new(workspace.clone());
         self.shown = Some(Arc::clone(&shown));
+        shown
+    }
+
+    /// Present the default width without storing it as a user resize.
+    fn shown_with_display_width(&mut self, source: &Arc<Workspace>, width: f32) -> Arc<Workspace> {
+        if let Some(layout) = &self.display_flyout
+            && Arc::ptr_eq(source, &layout.source)
+            && width == layout.width
+        {
+            return Arc::clone(&layout.shown);
+        }
+
+        let mut workspace = (**source).clone();
+        if workspace.apply(Action::resize_flyout_width(Panel::Display, Some(width)), false, permissions).is_err() {
+            return Arc::clone(source);
+        }
+        let shown = Arc::new(workspace);
+        self.display_flyout = Some(DisplayFlyoutLayout { source: Arc::clone(source), width, shown: Arc::clone(&shown) });
         shown
     }
 }
@@ -664,7 +699,12 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
 
     let context = ui.ctx().clone();
     refresh_specs(app);
-    let shown = app.docks.shown(&app.ui.dock.workspace);
+    let source = app.docks.shown(&app.ui.dock.workspace);
+    let shown = if app.ui.flyout == Some(Panel::Display) && app.ui.dock.display_flyout_uses_default() {
+        app.docks.shown_with_display_width(&source, crate::display_settings::preferred_flyout_width(ui))
+    } else {
+        Arc::clone(&source)
+    };
 
     // The set reads only the layout, the two switches and the chrome state, so a second pass of the frame computes the
     // same set
@@ -714,7 +754,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
     }
 
     // A layout changed by a panel takes priority over gestures from the old layout
-    if app.ui.dock.workspace != *shown {
+    if app.ui.dock.workspace != *source {
         craft::ui::runtime::drag::cancel(&context, craft::behavior::CancelReason::HostChanged);
         return;
     }
@@ -919,6 +959,22 @@ mod tests {
         }
         assert_eq!(dock_edge(layout, &Panel::Tools), Some(DockEdge::Start), "the shelf sits in the start column");
         assert!(!layout.opens_in_flyout(&Panel::Tools), "the shelf's column is not iconic");
+    }
+
+    #[test]
+    fn display_caption_fit_is_transient_and_keeps_a_user_resize() {
+        let mut dock = Dock::default();
+        let mut live = LiveDock::default();
+        assert!(dock.display_flyout_uses_default());
+        let source = live.shown(dock.workspace());
+        let fitted = live.shown_with_display_width(&source, 380.0);
+        assert_ne!(fitted, source);
+        assert_eq!(dock.workspace(), &*source);
+
+        dock.apply(Action::resize_flyout_width(Panel::Display, Some(330.0)));
+        let restored = Dock::from_value(serde_json::to_value(dock.workspace()).unwrap());
+        assert!(!restored.display_flyout_uses_default());
+        assert_eq!(restored.workspace(), dock.workspace());
     }
 
     #[test]
