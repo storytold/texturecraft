@@ -93,6 +93,61 @@ fn each_projection_shows_its_own_rows() {
 }
 
 #[test]
+fn the_triplanar_move_pad_paints_its_cube_at_preview_size() {
+    let (mut harness, _) = app_with_fill("triplanar");
+    harness.get_by_role_and_label(Role::Button, "Move on model").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let pad = harness.get_by_role_and_label(Role::Button, "Move on model").rect();
+    let slider = harness.get_by_role_and_label(Role::Slider, "Hardness").rect();
+    assert!(slider.is_positive() && pad.height() > slider.height() * 1.5, "{pad:?} should give the preview more room than {slider:?}");
+    assert!((pad.height() - pad.width()).abs() <= 2.0, "the move pad is a square: {pad:?}");
+
+    let mut shapes: Vec<_> = harness.output().shapes.iter().map(|shape| &shape.shape).collect();
+    let mut cells = 0;
+    while let Some(shape) = shapes.pop() {
+        match shape {
+            egui::Shape::Vec(children) => shapes.extend(children),
+            egui::Shape::Mesh(mesh) if mesh.calc_bounds().is_positive() && pad.expand(1.0).contains_rect(mesh.calc_bounds()) => cells += 1,
+            _ => {}
+        }
+    }
+    assert!(cells >= 12, "the cube's three checker faces are painted inside the move pad, got {cells} meshes");
+}
+
+#[test]
+fn triplanar_placement_paints_captions_above_their_tracks() {
+    let (mut harness, _) = app_with_fill("triplanar");
+    harness.get_by_role_and_label(Role::Button, "Move on model").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let pad = harness.get_by_role_and_label(Role::Button, "Move on model").rect();
+
+    // Find actual text paint beside the preview, not labels attached only to accessibility nodes.
+    let caption = |name: &str| {
+        let mut shapes: Vec<_> = harness.output().shapes.iter().map(|shape| (shape.clip_rect, &shape.shape)).collect();
+        while let Some((clip, shape)) = shapes.pop() {
+            match shape {
+                egui::Shape::Vec(children) => shapes.extend(children.iter().map(|shape| (clip, shape))),
+                egui::Shape::Text(text) if text.galley.text() == name => {
+                    let bounds = text.visual_bounding_rect();
+                    if bounds.left() >= pad.right() && clip.contains_rect(bounds) {
+                        return bounds;
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("missing visible {name} caption beside {pad:?}");
+    };
+
+    let tiling = harness.get_by_role_and_label(Role::Slider, "Tiling").rect();
+    let hardness = harness.get_by_role_and_label(Role::Slider, "Hardness").rect();
+    assert!(caption("Tiling").bottom() <= tiling.top());
+    assert!(caption("Hardness").bottom() <= hardness.top());
+    assert!(tiling.width() > tiling.height(), "Tiling needs room to drag: {tiling:?}");
+    assert!(hardness.width() > hardness.height(), "Hardness needs room to drag: {hardness:?}");
+}
+
+#[test]
 fn changing_one_physical_size_preserves_the_other_axes_tiling() {
     let (mut harness, layer) = app_with_fill("planar");
     let tiling = [1.23456, 2.34567];

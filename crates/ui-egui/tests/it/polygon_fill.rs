@@ -1,7 +1,9 @@
 //! Polygon fill in the views: a click fills one target and a box drag fills what the box selects, each as one undo step
 
+use egui::Role;
 use egui::{Event, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use texturecraft_engine::Tool;
 use texturecraft_engine::core::Channel;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -54,6 +56,14 @@ fn painted_tiles(harness: &Harness<'_, TextureCraftApp>) -> usize {
 /// The undo steps recorded so far
 fn history(harness: &Harness<'_, TextureCraftApp>) -> Vec<String> {
     harness.state().session.history_labels()
+}
+
+#[test]
+fn the_material_section_names_the_base_color_well() {
+    let harness = polygon_fill_app();
+
+    assert!(harness.query_by_role_and_label(Role::Label, "Base color").is_some(), "the Polygon Fill swatch has a visible channel label");
+    assert!(harness.query_by_role_and_label(Role::ColorWell, "Base color").is_some(), "the named label still identifies its color well");
 }
 
 #[test]
