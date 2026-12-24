@@ -9,6 +9,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!("swatch.list", "Swatches", [], None, "{}", always, |session, _| Ok(list(session))),
         cmd!("swatch.add", "Add swatch", [], None, "{color: [r, g, b] (linear 0..1) | \"#rrggbb\"}", always, add),
+        cmd!("swatch.clear", "Clear project swatches", [], None, "{}", always, clear),
         cmd!("swatch.remove", "Remove swatch", [], None, "{index}", has_swatches, remove),
     ]
 }
@@ -40,5 +41,18 @@ fn remove(session: &mut Session, params: &Value) -> Result<Value> {
     session.edit("Remove swatch", |session| {
         let color = session.doc.project.swatches.remove(index);
         Ok(json!({ "removed": color }))
+    })
+}
+
+/// Clears the project's swatches in one undoable edit.
+fn clear(session: &mut Session, _: &Value) -> Result<Value> {
+    if session.doc.project.swatches.is_empty() {
+        return Ok(json!({ "removed": 0 }));
+    }
+
+    session.edit("Clear project swatches", |session| {
+        let removed = session.doc.project.swatches.len();
+        session.doc.project.swatches.clear();
+        Ok(json!({ "removed": removed }))
     })
 }
