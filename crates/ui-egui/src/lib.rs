@@ -100,6 +100,7 @@ mod jobs;
 pub mod keymap;
 pub mod layer_pick_list;
 mod layer_toolbar;
+mod picture_attributes;
 // PLAN: ly.A3 names `layers_panel::thumbs` (layers-w3) in place of `layer_panel.rs`; the sheet's module list omits the line.
 mod layers_panel;
 mod layout_dialog;

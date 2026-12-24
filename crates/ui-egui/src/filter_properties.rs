@@ -103,7 +103,7 @@ fn attributes(app: &TextureCraftApp, ui: &mut Ui, def: Option<&FilterDef>) {
 }
 
 /// A read-only row named `label` showing `text`, which it also reports as its value
-fn attribute(ui: &mut Ui, label: &'static str, text: String) {
+pub(crate) fn attribute(ui: &mut Ui, label: &'static str, text: String) {
     Field::new(label).value(text.clone()).show(ui, |ui, _| {
         Text::new(text.clone()).show(ui);
     });

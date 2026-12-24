@@ -299,14 +299,26 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
     match source {
         Source::Uniform(value) => uniform_rows(app, ui, slot_of, *value, &set),
         Source::Procedural { pattern, low, high, .. } => procedural_rows(app, ui, slot_of, pattern, [*low, *high], &set),
-        Source::Image { normal_format, .. } | Source::ImageTiles { normal_format, .. } if slot_of.kind() == ChannelKind::NormalMap => {
+        Source::Image { normal_format, .. } | Source::ImageTiles { normal_format, .. } => {
             let directx = *normal_format == NormalFormat::DirectX;
             let formats = [Entry::new(false, tr("OpenGL")), Entry::new(true, tr("DirectX"))];
-            let picked = Section::new(tr("Attributes"))
-                .initially_open(false)
-                .show(ui, |ui, _| Segmented::new(tr("Normal format"), Bind::given(directx), &formats).show(ui).events.committed().copied())
-                .inner
-                .flatten();
+            let picked = ui
+                .push_id(("picture_attributes", fill_key(base), slot_of.fields().to_string()), |ui| {
+                    Section::new(tr("Attributes"))
+                        .initially_open(false)
+                        .show(ui, |ui, _| {
+                            let tile_selection = ui.make_persistent_id("picture_metadata_tile");
+                            crate::picture_attributes::show(app, ui, source, tile_selection);
+                            if slot_of.kind() == ChannelKind::NormalMap {
+                                Segmented::new(tr("Normal format"), Bind::given(directx), &formats).show(ui).events.committed().copied()
+                            } else {
+                                None
+                            }
+                        })
+                        .inner
+                        .flatten()
+                })
+                .inner;
             if let Some(directx) = picked {
                 app.run("layer.fill.set", set(json!({"normalFormat": if directx { "directX" } else { "openGl" }})));
             }
@@ -314,7 +326,7 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
         Source::Anchor { anchor, channel, .. } if slot_of == SourceSlot::Grayscale && !crate::dock::anchor_in_mask(app, *anchor) => {
             anchor_channel_row(app, ui, base, reader, *channel);
         }
-        Source::Image { .. } | Source::ImageTiles { .. } | Source::Anchor { .. } => {}
+        Source::Anchor { .. } => {}
     }
 }
 

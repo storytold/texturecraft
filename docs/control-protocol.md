@@ -1023,6 +1023,11 @@ save none) are the Swatches row under the colour picker. `swatch.list` lists the
 `swatch.remove {index}` removes one; `project.inspect` shows them as `swatches`. Applying a swatch is an
 ordinary colour edit (`layer.fill.set {color}`).
 
+A new content fill without explicit channel values starts with Base Color when the
+layer has it enabled, or the first enabled layer channel otherwise. Explicit
+color, roughness, metallic, height and opacity values select their respective
+channels. A mask fill continues to use its single grayscale source.
+
 ## A fill's whole material
 
 A fill layer or content fill effect can hold one built-in plain material whole (the Material side of
