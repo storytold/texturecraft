@@ -28,6 +28,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# Keep the dlib package content-addressed using the owner-verified sibling pin.
+$trustedSigningClientVersion = '1.0.95'
+$trustedSigningClientSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de070c2de86f28a59b2795d904d8a920f'
+
 function Write-Warn([string] $Message) {
   if ($env:GITHUB_ACTIONS) { Write-Output "::warning::$Message" } else { Write-Warning $Message }
 }
@@ -102,7 +106,12 @@ try {
     # The dlib authenticates with DefaultAzureCredential, which reads AZURE_TENANT_ID,
     # AZURE_CLIENT_ID and AZURE_CLIENT_SECRET from the environment.
     $pkg = Join-Path $tmp 'trusted-signing.zip'
-    Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Trusted.Signing.Client' -OutFile $pkg
+    $packageUri = "https://api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/$trustedSigningClientVersion/microsoft.trusted.signing.client.$trustedSigningClientVersion.nupkg"
+    Invoke-WebRequest -Uri $packageUri -OutFile $pkg
+    $actualPackageSha256 = (Get-FileHash -LiteralPath $pkg -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualPackageSha256 -cne $trustedSigningClientSha256) {
+      throw "Microsoft.Trusted.Signing.Client $trustedSigningClientVersion SHA-256 mismatch"
+    }
     Expand-Archive -Path $pkg -DestinationPath (Join-Path $tmp 'client') -Force
     $dlib = Get-ChildItem -Path (Join-Path $tmp 'client') -Recurse -Filter Azure.CodeSigning.Dlib.dll |
       Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
