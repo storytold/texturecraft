@@ -161,9 +161,9 @@ pub(crate) fn apply(app: &mut TextureCraftApp, choice: ViewChoice) {
 /// memory: every close writes false.
 fn image_picker(app: &TextureCraftApp, ui: &mut Ui, at: Pos2, open: &mut bool) -> Option<String> {
     let mut rows = Vec::new();
-    for name in app.session.doc.resources.keys() {
-        if let Some(image) = app.session.images.get(name) {
-            rows.push(PictureRow { key: name.clone(), label: name.clone(), picture: AppThumbKey::shelf(ShelfPreview::Image(name.clone(), image.clone())) });
+    for name in app.session.image_resource_names() {
+        if let Some(image) = app.session.images.get(&name) {
+            rows.push(PictureRow { key: name.clone(), label: name.clone(), picture: AppThumbKey::shelf(ShelfPreview::Image(name, image.clone())) });
         }
     }
     let source = PictureRows { thumbs: &app.thumbs, rows }.source();

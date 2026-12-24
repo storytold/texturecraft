@@ -121,6 +121,9 @@ fn the_bitmap_picker_closes_when_the_selection_moves_and_masks_no_other_layer() 
     harness.run_steps(SETTLE_FRAMES);
     pick(&mut harness, "Add mask", "Bitmap");
     let alpha = alphas::find("round_soft").unwrap();
+    // The grid builds only the tiles in view: the search, which has the focus as the picker opens, brings the tile up
+    harness.event(egui::Event::Text(alpha.label.to_string()));
+    harness.run_steps(SETTLE_FRAMES);
     let tile = harness.get_by_label(&alpha.label).rect();
 
     harness.state_mut().run("layer.select", json!({"layer": other.0}));

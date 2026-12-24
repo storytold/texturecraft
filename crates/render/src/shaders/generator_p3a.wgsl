@@ -97,7 +97,10 @@ fn p3a_grayscale(effect: Operation, texel: LayerTexel, input: vec3<f32>) -> f32 
     let at = turned * effect.high.z + 0.5;
     var rgb = vec3(0.0);
     if effect.procedural.y != 0u {
-        let image = srgb[effect.procedural.y - 1u];
+        var image = srgb[effect.procedural.y - 1u];
+        if image != P3A_MISSING_IMAGE && (image & DECAL_ALPHA_LIST) != 0u {
+            image = uv_tile_image(image & ~DECAL_ALPHA_LIST, texel.uv);
+        }
         if image != P3A_MISSING_IMAGE {
             rgb = material_image_at(image, at).rgb;
         }

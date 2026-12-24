@@ -245,6 +245,7 @@ impl Session {
             baked: BTreeMap::new(),
             resources: BTreeMap::new(),
             painted_regions: Default::default(),
+            preserved_atlases: BTreeMap::new(),
         };
 
         let label = src.project.texture_sets.first().map(|t| t.name.clone()).unwrap_or_default();
@@ -253,26 +254,23 @@ impl Session {
             let size = s.doc.project.texture_set(ts)?.size();
 
             // An image whose name the project already uses for other bytes comes in under a new name
+            let before = s.doc.clone();
             let mut renames = BTreeMap::new();
             for (name, bytes) in &resources {
-                let mut taken = name.clone();
-                let mut number = 2;
-                while s.doc.resources.get(&taken).is_some_and(|have| have != bytes) {
-                    let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), String::new()), |(stem, ext)| (stem, format!(".{ext}")));
-                    taken = format!("{stem}_{number}{ext}");
-                    number += 1;
-                }
+                let taken = crate::resource_cmds::unique_resource_name(name.clone(), |candidate| {
+                    s.doc.resources.get(candidate).is_some_and(|have| have != bytes) || s.baked_images.contains_key(candidate)
+                });
                 s.doc.resources.entry(taken.clone()).or_insert_with(|| bytes.clone());
                 if taken != *name {
                     renames.insert(name.clone(), taken);
                 }
             }
+            s.retarget_baked_map_references(&before);
             let mut new = copy_mask(&src, &mask, &mut s.doc, size)?;
-            for source in new.effects.iter_mut().flat_map(|effect| sources_mut(&mut effect.kind)) {
-                if let Source::Image { name, .. } = source
-                    && let Some(renamed) = renames.get(name.as_str())
-                {
-                    *name = renamed.clone();
+            if !renames.is_empty() {
+                let remap = |name: &str| renames.get(name).map(String::as_str);
+                for effect in &mut new.effects {
+                    crate::resource_cmds::rename_effect_images(effect, &remap);
                 }
             }
             let old = s.doc.project.layer_mut(layer)?.mask.replace(new);

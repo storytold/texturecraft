@@ -211,3 +211,125 @@ fn an_external_anchor_cannot_be_saved_or_rebound_in_another_project() {
     assert_eq!(s.doc.project, before);
     assert_eq!(s.history_labels(), history);
 }
+
+#[test]
+fn colliding_smart_mask_resource_renames_path_and_tiled_references() {
+    use std::collections::BTreeMap;
+    use texturecraft_engine::core::{BakedMap, ColorSelection, NormalFormat};
+
+    let mut source = session(128);
+    let png = texturecraft_engine::formats::mcmat::mesh_map_png(4, 1, &[0.25; 16]).unwrap();
+    let colliding = source.import_resource_bytes("Set_id", png).unwrap();
+    assert_eq!(colliding, "Set_id");
+
+    let source_layer = layer(&mut source);
+    execute(&mut source, "mask.add.black", &json!({"layer": source_layer.0})).unwrap();
+    execute(&mut source, "tool.brush", &json!({"size": 6, "alpha": {"image": colliding}})).unwrap();
+    execute(&mut source, "tool.material", &json!({"maskImage": colliding, "maskValue": 0.5})).unwrap();
+    execute(&mut source, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true})).unwrap();
+
+    let fill_id = LayerId(execute(&mut source, "effect.add.fill", &json!({"layer": source_layer.0, "target": "mask"})).unwrap()["effect"].as_u64().unwrap());
+    let color_sel_id = source.doc.project.alloc_id();
+    let mask = source.doc.project.layer_mut(source_layer).unwrap().mask.as_mut().unwrap();
+    for effect in &mut mask.effects {
+        if effect.id == fill_id {
+            effect.kind = EffectKind::Fill {
+                source: Source::ImageTiles { tiles: BTreeMap::from([(1001, colliding.clone())]), normal_format: NormalFormat::OpenGl },
+                projection: Default::default(),
+                sampling: Default::default(),
+            };
+        }
+    }
+    mask.effects.push(Effect::new(
+        color_sel_id,
+        EffectKind::ColorSelection(ColorSelection { id_map: Some(colliding.clone()), ..ColorSelection::new(Vec::new(), 0.1) }),
+    ));
+
+    let bytes = source.smart_mask_bytes(source_layer, "PathAndTiles").unwrap();
+
+    // Target project already exposes a baked `Set_id` map, so the incoming resource must rename without clobbering it
+    let mut target = session(128);
+    execute(&mut target, "textureSet.rename", &json!({"ts": 0, "name": "Set"})).unwrap();
+    execute(&mut target, "bake.run", &json!({"resolution": 32, "maps": ["id"], "dilation": 0})).unwrap();
+    assert_eq!(target.baked_map_resource_name(0, BakedMap::Id), Some("Set_id"));
+
+    let target_layer = layer(&mut target);
+    target.apply_smart_mask_bytes(target_layer, &bytes).unwrap();
+
+    assert_eq!(target.baked_map_resource_name(0, BakedMap::Id), Some("Set_id"), "existing baked map keeps its name");
+    assert!(target.doc.resources.contains_key("2_Set_id"), "incoming colliding resource gets renamed");
+
+    let applied_mask = target.doc.project.layer(target_layer).unwrap().mask.as_ref().unwrap();
+    let path_shapes = applied_mask
+        .effects
+        .iter()
+        .find_map(|effect| match &effect.kind {
+            EffectKind::Path(shapes) => Some(shapes),
+            _ => None,
+        })
+        .expect("path effect present");
+    assert_eq!(path_shapes[0].paint.pointer("/mask_image").and_then(Value::as_str), Some("2_Set_id"));
+    assert_eq!(path_shapes[0].paint.pointer("/brush/alpha_image").and_then(Value::as_str), Some("2_Set_id"));
+
+    let tile_image = applied_mask.effects.iter().find_map(|effect| match &effect.kind {
+        EffectKind::Fill { source: Source::ImageTiles { tiles, .. }, .. } => tiles.get(&1001).map(String::as_str),
+        _ => None,
+    });
+    assert_eq!(tile_image, Some("2_Set_id"));
+
+    let id_map = applied_mask.effects.iter().find_map(|effect| match &effect.kind {
+        EffectKind::ColorSelection(selection) => selection.id_map.as_deref(),
+        _ => None,
+    });
+    assert_eq!(id_map, Some("2_Set_id"));
+}
+
+#[test]
+fn colliding_smart_mask_keeps_120_char_resource_name_within_archive_limit() {
+    use texturecraft_engine::core::BakedMap;
+
+    let set_name = "a".repeat(texturecraft_engine::formats::MAX_RESOURCE_NAME_LEN - 3);
+    let long_name = format!("{set_name}_id");
+    assert_eq!(long_name.len(), texturecraft_engine::formats::MAX_RESOURCE_NAME_LEN);
+
+    let mut source = session(128);
+    let png = texturecraft_engine::formats::mcmat::mesh_map_png(4, 1, &[0.4; 16]).unwrap();
+    let imported = source.import_resource_bytes(&long_name, png).unwrap();
+    assert_eq!(imported, long_name);
+
+    let source_layer = layer(&mut source);
+    execute(&mut source, "mask.add.black", &json!({"layer": source_layer.0})).unwrap();
+    let fill_id = LayerId(execute(&mut source, "effect.add.fill", &json!({"layer": source_layer.0, "target": "mask"})).unwrap()["effect"].as_u64().unwrap());
+    let mask = source.doc.project.layer_mut(source_layer).unwrap().mask.as_mut().unwrap();
+    for effect in &mut mask.effects {
+        if effect.id == fill_id {
+            effect.kind = EffectKind::Fill { source: Source::image(long_name.clone()), projection: Default::default(), sampling: Default::default() };
+        }
+    }
+    let mask_bytes = source.smart_mask_bytes(source_layer, "LongName").unwrap();
+
+    let mut target = session(128);
+    execute(&mut target, "textureSet.rename", &json!({"ts": 0, "name": set_name})).unwrap();
+    execute(&mut target, "bake.run", &json!({"resolution": 16, "maps": ["id"], "dilation": 0})).unwrap();
+    assert_eq!(target.baked_map_resource_name(0, BakedMap::Id), Some(long_name.as_str()));
+
+    let target_layer = layer(&mut target);
+    target.apply_smart_mask_bytes(target_layer, &mask_bytes).unwrap();
+
+    let applied_mask = target.doc.project.layer(target_layer).unwrap().mask.as_ref().unwrap();
+    let remapped = applied_mask
+        .effects
+        .iter()
+        .find_map(|effect| match &effect.kind {
+            EffectKind::Fill { source: Source::Image { name, .. }, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .expect("fill effect reads the remapped image");
+    assert_ne!(remapped, long_name);
+    assert!(remapped.len() <= texturecraft_engine::formats::MAX_RESOURCE_NAME_LEN, "remapped key fits archive limit: {}", remapped.len());
+    assert!(target.doc.resources.contains_key(&remapped));
+
+    let reopened = Session::from_project_bytes(&target.to_project_bytes().unwrap()).unwrap();
+    assert!(reopened.doc.resources.contains_key(&remapped), "saved archive keeps exact remapped key");
+    assert!(reopened.images.contains_key(&remapped), "reopened project decodes the remapped image");
+}

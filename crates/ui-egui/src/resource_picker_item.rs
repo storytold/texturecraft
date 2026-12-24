@@ -14,19 +14,34 @@ pub(crate) struct ResourcePickerItem<K> {
 }
 
 impl<K> ResourcePickerItem<K> {
-    /// A picker's Textures tiles: Import... first, then the project's images sorted by name, library alphas left out; `image` gives an image's id. A thumbnail is made only once its tile is drawn, so opening the picker does not resample every image
+    /// A picker's Textures tiles: Import... first, then imported project images, then baked mesh maps, each sorted by name, library alphas left out; `image` gives an image's id. A thumbnail is made only once its tile is drawn, so opening the picker does not resample every image
     pub fn textures(session: &Session, import: K, image: impl Fn(&str) -> K) -> Vec<Self> {
-        let mut named: Vec<_> = session.images.iter().filter(|(name, _)| session.library_alpha(name).is_none()).collect();
+        let mut tiles = Self::imported_textures(session, import, &image);
+        tiles.extend(Self::baked_maps(session, &image));
+        tiles
+    }
+
+    /// Import... first, then the project's imported images sorted by name (library alphas and baked mesh maps left out)
+    pub fn imported_textures(session: &Session, import: K, image: impl Fn(&str) -> K) -> Vec<Self> {
+        let mut tiles = vec![Self { id: import, label: tr("Import...").to_owned(), caption: None, picture: TilePicture::Import }];
+        tiles.extend(Self::project_images(session, false, image));
+        tiles
+    }
+
+    /// The project's baked mesh maps sorted by name
+    pub fn baked_maps(session: &Session, image: impl Fn(&str) -> K) -> Vec<Self> {
+        Self::project_images(session, true, image)
+    }
+
+    fn project_images(session: &Session, baked: bool, image: impl Fn(&str) -> K) -> Vec<Self> {
+        let mut named: Vec<_> =
+            session.images.iter().filter(|(name, _)| session.library_alpha(name).is_none() && session.is_baked_map_resource(name) == baked).collect();
         named.sort_by_key(|(name, _)| *name);
 
-        let mut tiles = vec![Self { id: import, label: tr("Import...").to_owned(), caption: None, picture: TilePicture::Import }];
-        tiles.extend(named.into_iter().map(|(name, resource)| Self {
-            id: image(name),
-            label: name.clone(),
-            caption: None,
-            picture: TilePicture::Image(name.clone(), resource.clone()),
-        }));
-        tiles
+        named
+            .into_iter()
+            .map(|(name, resource)| Self { id: image(name), label: name.clone(), caption: None, picture: TilePicture::Image(name.clone(), resource.clone()) })
+            .collect()
     }
 
     /// The names a search finds the item by beside its label: a generator's former labels
