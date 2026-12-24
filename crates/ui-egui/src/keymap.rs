@@ -981,7 +981,10 @@ mod tests {
     fn mac_control_round_trips_separately_from_command() {
         let physical = format_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::K));
         let command = format_shortcut(&KeyboardShortcut::new(Modifiers::MAC_CMD | Modifiers::COMMAND, Key::K));
-        assert_ne!(display_for(&physical, Platform::Mac), display_for(&command, Platform::Mac));
+        assert_eq!(display_for(&physical, Platform::Mac), "⌃K");
+        assert_eq!(display_for(&command, Platform::Mac), "⌘K");
+        assert_eq!(display_for("Ctrl+Shift+S", Platform::Mac), "⇧⌘S");
+        assert_eq!(display_for("Ctrl+Shift+S", Platform::Windows), "Ctrl+Shift+S");
         let keymap = Keymap::from([("file.save".into(), physical), ("file.open".into(), command)]);
         assert_eq!(runs_on(&keymap, Platform::Mac, Chord::new(Mods::CTRL, K::K)).as_deref(), Some("file.save"));
         assert_eq!(runs_on(&keymap, Platform::Mac, Chord::new(Mods::CMD, K::K)).as_deref(), Some("file.open"));
