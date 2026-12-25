@@ -923,7 +923,12 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                     }
 
                     ui.trim_recent();
+                    let picked = patch.get("prefs").and_then(|prefs| prefs.get("brightness")).is_some().then_some(ui.prefs.brightness);
                     app.ui = ui;
+                    // A brightness the request names is the user's pick, even the level the page set
+                    if let Some(level) = picked {
+                        app.pick_brightness(level);
+                    }
                     app.reschedule_autosave_if_changed(previous_autosave_minutes);
                     app.ui.prefs.apply_resource_limits();
                     ok(Value::Null)

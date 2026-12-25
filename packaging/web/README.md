@@ -103,6 +103,13 @@ Local test: `python3 -m http.server 8765` inside the folder, then open http://lo
   `allow-same-origin` there's no storage. Without `allow-downloads`, Save and Export (browser
   downloads) are blocked.
 - Don't send `X-Frame-Options: DENY` or a `frame-ancestors` CSP that excludes the embedding page.
+- **Light or dark:** add `?brightness=` to the iframe `src` to start in one of the app's interface
+  brightness levels: `light`, `mediumLight`, `mediumDark` or `dark`
+  (`src="https://example.com/texturecraft/?brightness=light"`). It applies to that run only and isn't
+  saved, so the level saved in the browser stays as it was. The web build has no Brightness control of its
+  own; a `ui.set` request with `prefs.brightness` through `window.texturecraft` picks a level that is
+  saved. Another value is ignored, with a warning in the browser console. The page can't change the level
+  while the app is open yet (#1447).
 
 ## Renderer selection and fallback flags
 

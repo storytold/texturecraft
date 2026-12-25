@@ -77,6 +77,12 @@ async fn run(canvas: web_sys::HtmlCanvasElement) -> Result<(), String> {
             Box::new(|cc| {
                 texturecraft_ui_egui::framework::install_headless(&cc.egui_ctx);
                 let mut app = TextureCraftApp::new(cc, session);
+                // The embedding page's brightness, for this run (packaging/web/README.md)
+                match texturecraft_ui_egui::theme::Brightness::from_query(&query()) {
+                    Some(Ok(level)) => app.use_page_brightness(level),
+                    Some(Err(value)) => log::warn!("?brightness={value} names no level (dark, mediumDark, mediumLight or light); keeping the saved one"),
+                    None => {}
+                }
                 if let Some(rs) = &cc.wgpu_render_state {
                     let backend = rs.adapter.get_info().backend;
                     log::info!("TextureCraft: wgpu backend {backend:?}");

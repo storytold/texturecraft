@@ -535,6 +535,9 @@ pub struct TextureCraftApp {
     pub fonts: fonts::InstalledFonts,
     /// A notice across the top of the window until dismissed.
     pub banner: Option<Banner>,
+    /// The embedding page's brightness level shown this run, and the user's own level, which the saved settings keep
+    /// until the user picks a level ([`Self::use_page_brightness`])
+    page_brightness: Option<(theme::Brightness, theme::Brightness)>,
     /// The tool shelf's slots and the tool each slot showed last.
     pub(crate) shelf_rail: toolbar::ShelfRail,
     /// Who draws the window's title bar (decided at startup, before the window opens).
@@ -781,6 +784,7 @@ impl TextureCraftApp {
             render_state: cc.wgpu_render_state.clone(),
             fonts: installed_fonts,
             banner: None,
+            page_brightness: None,
             // PLAN: assumed `ShelfRail: Default` (chrome-w9)
             shelf_rail: Default::default(),
             title_bar: titlebar::TitleBar::default(),
@@ -1728,7 +1732,19 @@ impl eframe::App for TextureCraftApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.ui.tool_settings = texturecraft_engine::ToolSettings::of(&self.session.tool);
-        self.ui_store.save(&self.ui, storage);
+        // The page's level is this run's: the saved settings keep the user's own until they pick one. Another level on
+        // screen is a pick (one made since the last frame too), so it is theirs and saved.
+        match self.page_brightness {
+            Some((shown, saved)) if self.ui.prefs.brightness == shown => {
+                self.ui.prefs.brightness = saved;
+                self.ui_store.save(&self.ui, storage);
+                self.ui.prefs.brightness = shown;
+            }
+            _ => {
+                self.page_brightness = None;
+                self.ui_store.save(&self.ui, storage);
+            }
+        }
         self.report_ui_storage_warning();
         export_templates::save_library(self, storage);
     }
