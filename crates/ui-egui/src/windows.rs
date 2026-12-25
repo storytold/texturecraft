@@ -546,6 +546,10 @@ pub fn file_action(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) -> 
             crate::pbr_import::pick(app);
             true
         }
+        "file.makeSmartMaterials" => {
+            crate::material_library_job::pick(app);
+            true
+        }
         "file.exportMesh" => {
             let name = format!("{}.obj", texturecraft_engine::formats::export::sanitize_file_stem(&app.session.doc.project.name));
             let request = PickRequest::save("export-mesh")

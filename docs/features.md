@@ -139,6 +139,13 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   appears under *My smart materials*, pixels and images included. *Create smart mask* in the same
   menu saves just the layer's mask (all its effects, painted pixels and images); it appears under
   *My smart masks* and applies to any layer like a built-in smart mask.
+- **Smart materials from a texture library:** *File › Make Smart Materials From Textures...* takes one
+  choice, a folder. Every PBR texture set below it becomes a smart material under *My smart materials*,
+  named after its folder and files. The largest complete size up to 2K is used. Editable wear goes above the textures by what the name says the material is
+  (wood, metal, stone, fabric and so on): dirt in crevices and worn edges are shown, and wear that
+  changes the look, such as rust, moss or soot, is added hidden. A material already in the library is
+  kept, one that can't be made is named in the Log, and the open project does not change. Files inside a
+  `.zip` are not read. The browser has no library folder, so the command is desktop only.
 - **MaterialCraft materials:** *File › Import material*, a drop on the window, or MaterialCraft's
   *File › Send to TextureCraft* (it lands under *My smart materials*) adds a `.mcmat` portable
   material, or a `.mcraft` package, as a fill layer. Its exposed graph inputs (numbers, vectors,

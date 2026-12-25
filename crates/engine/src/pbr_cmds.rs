@@ -422,6 +422,8 @@ fn pick_group(cmd: &str, files: &FileList) -> Result<String> {
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::read_regular;
+#[cfg(not(target_arch = "wasm32"))]
 fn import(s: &mut Session, p: &Value) -> Result<Value> {
     // Reading and decoding the maps leave the cores kept for the UI free
     texturecraft_formats::file_work::run_file_work(|| import_folder(s, p))

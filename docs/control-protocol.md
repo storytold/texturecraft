@@ -828,6 +828,18 @@ commands and host paths).
 | `file.importPbrFolder` | `{path \| files, name?, normalFormat?: auto\|openGl\|directX, projection?: uv\|triplanar\|planar..., scale?, choose?: {map: file}}` → `{layer, name, maps, candidates, normalFormat, channels, resources, ignored, warnings}` |
 | `file.scanPbrFolder` | `{path \| files, name?, normalFormat?, choose?, projection?, scale?}` → `{name, maps, candidates, normalFormat, ignored, channelsAvailable}` |
 
+Two more `file.*` commands work on a whole library, a folder with any number of texture sets below it.
+Neither reads or changes the open project:
+
+| Command | Params |
+|---|---|
+| `file.scanTextureLibrary` | `{path, maxSize?: pixels (default 2048)}` → `{materials: [{name, kind, size, maps, bytes}], skipped: [{name, reason}]}` |
+| `file.makeSmartMaterials` | `{path, out, maxSize?, replace?: bool (default false)}` → `{made, kept, skipped, failed}`: one `.tcmat` per material in folder `out`; `kept` ones were there already |
+
+The files of one folder are one material, named after the folder, or after the files where the folder holds
+several base colors or a more general name. Folders that only name a size (`2K`) are joined. Of each
+material's sizes up to `maxSize`, the one with the most maps is used, then the largest.
+
 Maps are found by file name, case-insensitively, from the last known word in the name; resolution
 (`2k`, `4096`), bit depth and other tokens are skipped:
 
