@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Weak};
 
-use egui::{Color32, ColorImage, Context, Id, Painter, PointerButton, Rect, Response, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use egui::{Color32, ColorImage, Context, Event, Id, Painter, PointerButton, Rect, Response, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::paint::BrushSettings;
 
@@ -23,8 +23,20 @@ struct PreviewPointer {
 impl PreviewPointer {
     fn read(ui: &Ui, response: &Response) -> Self {
         let id = response.id.with("preview_pointer");
-        let (focused, pressed, down) = ui.input(|input| (input.focused, input.pointer.primary_pressed(), input.pointer.primary_down()));
-        if !focused || !response.enabled() {
+        let (focused, interrupted, pressed, down) = ui.input(|input| {
+            // A frame can end focused after a loss. Start only from a new press after focus returned
+            let events = &input.raw.events;
+            let loss = events.iter().rposition(|event| matches!(event, Event::WindowFocused(false)));
+            let pressed = match loss {
+                None => input.pointer.primary_pressed(),
+                Some(index) => events[index + 1..]
+                    .iter()
+                    .skip_while(|event| !matches!(event, Event::WindowFocused(true)))
+                    .any(|event| matches!(event, Event::PointerButton { button: PointerButton::Primary, pressed: true, .. })),
+            };
+            (input.focused, loss.is_some(), pressed, input.pointer.primary_down())
+        });
+        if !focused || !response.enabled() || (interrupted && !pressed) {
             ui.data_mut(|data| data.remove::<(u64, bool)>(id));
             return Self::default();
         }
@@ -35,7 +47,7 @@ impl PreviewPointer {
         let frame = ui.ctx().cumulative_frame_nr();
         ui.data_mut(|data| {
             // A hidden preview misses input. Egui can still report its old capture when it returns
-            let previous = data.get_temp::<(u64, bool)>(id).filter(|(last, _)| frame.saturating_sub(*last) <= 1);
+            let previous = data.get_temp::<(u64, bool)>(id).filter(|(last, _)| !interrupted && frame.saturating_sub(*last) <= 1);
             let captured = previous.is_some_and(|(_, held)| held);
             let pending = previous.is_some_and(|(_, held)| !held);
             let started = (pressed || pending) && (held_here || (!down && clicked));

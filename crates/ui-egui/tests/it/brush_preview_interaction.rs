@@ -131,6 +131,24 @@ fn window_focus(harness: &mut Harness<'_, TextureCraftApp>, focused: bool) {
 
 #[test]
 fn interrupted_preview_gestures_require_a_fresh_press() {
+    check_interrupted_gestures(|h| {
+        window_focus(h, false);
+        window_focus(h, true);
+    });
+}
+
+#[test]
+fn losing_and_regaining_focus_in_one_frame_still_ends_both_gestures() {
+    check_interrupted_gestures(|h| {
+        // The harness steps queued events separately, so put both in the same raw input
+        let input = h.input_mut();
+        input.focused = true;
+        input.events.extend([Event::WindowFocused(false), Event::WindowFocused(true)]);
+        h.step();
+    });
+}
+
+fn check_interrupted_gestures(interrupt: impl Fn(&mut Harness<'_, TextureCraftApp>)) {
     let mut h = harness();
     let stroke = h.get_by_role_and_label(Role::Image, "Test stroke").rect();
     let light = h.get_by_role_and_label(Role::Button, "Preview light").rect();
@@ -141,8 +159,7 @@ fn interrupted_preview_gestures_require_a_fresh_press() {
     let drawn = stroke_texture(&h, stroke);
 
     // Alt+Tab can leave egui's primary button down. Return and move before it sees a release
-    window_focus(&mut h, false);
-    window_focus(&mut h, true);
+    interrupt(&mut h);
     h.hover_at(stroke.center() + vec2(-24.0, 14.0));
     h.step();
     assert_eq!(stroke_texture(&h, stroke), drawn, "the interrupted stroke does not resume");
@@ -156,12 +173,12 @@ fn interrupted_preview_gestures_require_a_fresh_press() {
     h.step();
     let turned = sphere(&h, light);
 
-    window_focus(&mut h, false);
-    window_focus(&mut h, true);
+    interrupt(&mut h);
     h.hover_at(light.center() + vec2(-20.0, -10.0));
     h.step();
     assert_eq!(sphere(&h, light), turned, "the interrupted light drag does not resume");
     button(&mut h, light.center() + vec2(-20.0, -10.0), PointerButton::Primary, false);
+    assert_eq!(sphere(&h, light), turned, "a late release does not turn the light");
     drag(&mut h, &[light.center(), light.center() + vec2(-20.0, -10.0)]);
     assert_ne!(sphere(&h, light), turned, "the next press can turn the light");
 }
