@@ -2,7 +2,7 @@
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use egui_kittest::kittest::Queryable as _;
 use texturecraft_engine::Session;
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::geom::primitives;
