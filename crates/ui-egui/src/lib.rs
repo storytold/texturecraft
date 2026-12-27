@@ -588,9 +588,11 @@ pub struct TextureCraftApp {
     /// The update check and prompt (desktop only).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) updates_rt: updates_ui::Runtime,
-    /// Project whose unsaved-changes dialog can still answer.
     #[cfg(target_os = "macos")]
     save_sheet: Option<craft::dialogs::Dialogs<windows::SheetAsk>>,
+    #[cfg(target_os = "macos")]
+    save_sheet_window: Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>,
+    /// Project whose unsaved-changes dialog can still answer.
     prompt_project_id: u64,
     /// A project whose accepted Quit will return as a close event on the next frame.
     confirmed_quit_project: Option<u64>,
@@ -822,6 +824,8 @@ impl TextureCraftApp {
                 let ctx = cc.egui_ctx.clone();
                 craft::dialogs::Dialogs::new(craft::dialogs::Wake::new(move || ctx.request_repaint()))
             }),
+            #[cfg(target_os = "macos")]
+            save_sheet_window: None,
             prompt_project_id: project_id,
             confirmed_quit_project: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1988,9 +1992,7 @@ impl eframe::App for TextureCraftApp {
         }
         windows::unsaved(self, ui);
         #[cfg(target_os = "macos")]
-        if let Some(sheet) = self.save_sheet.as_mut() {
-            sheet.show_pending(Some(&*frame));
-        }
+        windows::show_save_sheet(self, frame);
         #[cfg(not(target_arch = "wasm32"))]
         self.framework_files.pump(Some(&*frame));
 
