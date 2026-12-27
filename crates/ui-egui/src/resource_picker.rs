@@ -3,7 +3,6 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, IconId, ItemSource, SelectionChange, Value};
 use craft::i18n::matcher::Matcher;
@@ -73,9 +72,9 @@ impl<K> Default for ResourcePickerMemory<K> {
 /// The inputs of the picker's source: the open tab's rows and the picture of each item
 struct PickerRows<'t, K> {
     rows: Vec<PresetRow<RowKey<K>>>,
-    pictures: Arc<Vec<(RowKey<K>, TilePicture)>>,
+    pictures: &'t [(RowKey<K>, TilePicture)],
     /// Each picture's place in `pictures`, so a tile finds its picture without a scan
-    index: HashMap<RowKey<K>, usize>,
+    index: &'t HashMap<RowKey<K>, usize>,
     thumbs: &'t Thumbs,
 }
 
@@ -97,9 +96,15 @@ fn never<K>(_: &PickerRows<'_, K>, _: &RowKey<K>) -> bool {
     false
 }
 
+/// The tile and its enlarged preview use the same row lookup
+fn picture_for<'a, K: Eq + Hash>(pictures: &'a [(RowKey<K>, TilePicture)], index: &HashMap<RowKey<K>, usize>, key: &RowKey<K>) -> Option<&'a TilePicture> {
+    let at = *index.get(key)?;
+    pictures.get(at).map(|(_, picture)| picture)
+}
+
 /// Paints the picture of the tile `info` names
 fn paint_thumb<K: Eq + Hash>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, rect: Rect, info: ThumbInfo<'_, RowKey<K>>) {
-    let Some(picture) = inputs.index.get(info.key).and_then(|at| inputs.pictures.get(*at)).map(|(_, picture)| picture) else { return };
+    let Some(picture) = picture_for(inputs.pictures, inputs.index, info.key) else { return };
     match picture {
         TilePicture::Shape(alpha, hardness) => {
             cx.with_draw(|draw| draw.swatch_well(rect, CornerRadius::ZERO, WellFill::Color(Srgba::from(egui::Color32::BLACK))));
@@ -119,8 +124,7 @@ fn paint_thumb<K: Eq + Hash>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, 
 }
 
 /// Shows a tile's picture at the popover size while its row is hovered.
-fn paint_tip<K: Eq + Hash>(ui: &mut Ui, pictures: &[(RowKey<K>, TilePicture)], thumbs: &Thumbs, key: &RowKey<K>) {
-    let Some(picture) = pictures.iter().find(|(picture_key, _)| picture_key == key).map(|(_, picture)| picture) else { return };
+fn paint_tip(ui: &mut Ui, picture: &TilePicture, thumbs: &Thumbs) {
     Stack::new().width(LeastWidth::Popover).show(ui, |ui, _| match picture {
         TilePicture::Swatch(color) => {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(180.0, 120.0), Sense::hover());
@@ -238,10 +242,9 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
     // The face shows the current item's picture from the rows, which are the open tab's: while the popover is on
     // another tab than the current item's, the face shows the empty well under it
     let (rows, pictures) = tabs.get(open_tab).map(tab_rows).unwrap_or_default();
-    let pictures = Arc::new(pictures);
     let index = pictures.iter().enumerate().map(|(at, (key, _))| (key.clone(), at)).collect();
     let source = PresetSource::new(
-        PickerRows { rows, pictures: Arc::clone(&pictures), index, thumbs },
+        PickerRows { rows, pictures: &pictures, index: &index, thumbs },
         PresetFns::new(build_rows::<K>).can_rename(never::<K>).can_delete(never::<K>).can_move(never::<K>).thumb(paint_thumb::<K>),
     );
 
@@ -283,8 +286,12 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
         .caption_place(CaptionPlace::BelowWrapped)
         .toolbar(true)
         .search(true);
-    let tip_pictures = Arc::clone(&pictures);
-    let out = configure(picker.tip(move |ui, key| paint_tip(ui, &tip_pictures, thumbs, key))).show(ui).map_keys(|key| match key {
+    let picker = picker.tip(|ui, key| {
+        if let Some(picture) = picture_for(&pictures, &index, key) {
+            paint_tip(ui, picture, thumbs);
+        }
+    });
+    let out = configure(picker).show(ui).map_keys(|key| match key {
         RowKey::Item(id) => Some(id),
         RowKey::Group(_) => None,
     });
@@ -298,4 +305,82 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
     }
     with_session(&ctx, id, |kept: &mut ResourcePickerMemory<K>| *kept = memory);
     out
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use craft::ui::contract::{Role, tooltip};
+    use craft::ui::testing::{Fixture, pointer};
+    use egui::{Key, Modifiers, Shape, vec2};
+    use texturecraft_engine::paint::BrushAlpha;
+
+    use super::*;
+    use crate::picker_group::PickerGroup;
+    use crate::resource_picker_item::ResourcePickerItem;
+
+    fn hover(fixture: &mut Fixture, label: &str) -> Vec<Shape> {
+        let tile = fixture.by_label(label).expect("the picker shows the tile");
+        fixture.frame(vec![pointer::moved(tile.center())]).advance(tooltip::DELAY).settle();
+        fixture.frame_shapes()
+    }
+
+    #[test]
+    fn the_open_picker_previews_each_hovered_picture_and_accepts_a_keyboard_pick() {
+        let coral = Color32::from_rgb(235, 87, 63);
+        let items = vec![
+            ResourcePickerItem { id: 1_u32, label: "Coral".into(), caption: None, picture: TilePicture::Swatch(coral) },
+            ResourcePickerItem { id: 2, label: "Round".into(), caption: None, picture: TilePicture::Shape(BrushAlpha::Round, 1.0) },
+        ];
+        let tabs = [PickerTab { icon: IconId::new("contrast"), name: "Pictures", groups: vec![PickerGroup { header: None, items }] }];
+        let picked = Rc::new(Cell::new(None));
+        let seen = Rc::clone(&picked);
+        let mut thumbs = None;
+        let mut fixture = Fixture::new(move |ui| {
+            let thumbs = thumbs.get_or_insert_with(|| Thumbs::new(ui.ctx(), Arc::default()));
+            let out = show(ui, "Picture", Bind::given(None), &tabs, thumbs, |picker| picker);
+            if let Some(id) = out.picked {
+                seen.set(Some(id));
+            }
+        });
+        fixture.room(vec2(1000.0, 740.0)).settle();
+        let field = fixture.by_role(Role::COMBO_BOX).first().copied().expect("the picker field");
+        fixture.click(&field).settle();
+
+        let enlarged = vec2(180.0, 120.0);
+        let swatch = |shape: &Shape| matches!(shape, Shape::Rect(rect) if rect.rect.size() == enlarged && rect.fill == coral);
+        let first = hover(&mut fixture, "Coral");
+        assert!(first.iter().any(swatch), "the enlarged swatch is painted");
+
+        let second = hover(&mut fixture, "Round");
+        assert!(!second.iter().any(swatch), "the previous picture is gone");
+        let preview = second
+            .iter()
+            .find_map(|shape| match shape {
+                Shape::Rect(rect) if rect.rect.size() == enlarged && rect.fill == Color32::BLACK => Some(rect.rect),
+                _ => None,
+            })
+            .expect("the brush preview has its own enlarged background");
+        let ink = second
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Rect(rect) if rect.fill == Color32::WHITE && preview.contains(rect.rect.center()) => Some(rect.rect),
+                _ => None,
+            })
+            .fold(Rect::NOTHING, |bounds, cell| bounds.union(cell));
+        assert!((ink.width() - preview.height()).abs() < 1.0 && (ink.height() - preview.height()).abs() < 1.0);
+        assert!((ink.center() - preview.center()).length() < 1.0, "the brush is centered in the wide preview");
+        assert_eq!(picked.get(), None, "hover alone keeps the value");
+
+        // The search field keeps keyboard focus while the pointer moves between tiles
+        fixture.type_text("Coral").settle();
+        assert!(fixture.by_label("Round").is_none(), "the keyboard filter leaves just Coral");
+        fixture.key(Key::ArrowDown, Modifiers::NONE).idle(2);
+        fixture.key(Key::Enter, Modifiers::NONE).settle();
+
+        assert_eq!(picked.get(), Some(1));
+        assert!(fixture.by_role(Role::DIALOG).is_empty(), "Enter closes the picker");
+    }
 }
