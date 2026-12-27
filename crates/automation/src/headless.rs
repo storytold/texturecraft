@@ -9,7 +9,7 @@ use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, commands, file_cmds, inspect};
 use texturecraft_render::ViewKind;
 
-use texturecraft_render::trace::{DEFAULT_BOUNCES, MAX_BOUNCES, MAX_TRACE_SAMPLES};
+use texturecraft_render::trace::{DEFAULT_BOUNCES, MAX_BOUNCES, MAX_TRACE_SAMPLES, TraceSettings};
 
 use crate::budgets::{check_png, encode_png};
 use crate::desktop_prefs::find_saved_library_file;
@@ -53,6 +53,8 @@ pub struct Rendered {
     pub png: Vec<u8>,
     pub by: String,
 }
+
+type TraceResult = Result<(u32, u32, Vec<u8>), String>;
 
 /// The smallest render side, in pixels
 const MIN_RENDER_SIDE: u32 = 16;
@@ -507,11 +509,8 @@ impl Headless {
                 return Err(bad(format!("path tracing renders the 3D view with 1 to {MAX_TRACE_SAMPLES} samples")));
             }
 
-            let settings = texturecraft_render::trace::TraceSettings { bounces: options.bounces.unwrap_or(DEFAULT_BOUNCES).clamp(1, MAX_BOUNCES) };
-            let background = self.background;
-            let mut traced = None;
-            let mut by = "CPU path tracer".to_string();
-            if !options.cpu
+            let settings = TraceSettings { bounces: options.bounces.unwrap_or(DEFAULT_BOUNCES).clamp(1, MAX_BOUNCES) };
+            let gpu_result = if !options.cpu
                 && let Ok(gpu) = self.gpu.get_or_insert_with(Gpu::new)
             {
                 // Last-resort guard, as for viewport renders below
@@ -520,31 +519,20 @@ impl Headless {
                 let traced_on_gpu = if size.iter().any(|&side| side > max_side) {
                     Ok(Err(format!("{} pixels a side is more than this GPU's {max_side}", size[0].max(size[1]))))
                 } else {
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gpu.path_trace(session, size, camera, samples, &settings, background)))
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gpu.path_trace(session, size, camera, samples, &settings, self.background)))
                 };
                 match traced_on_gpu {
-                    Ok(Ok(px)) => {
-                        by = format!("{} (GPU path tracer)", gpu.adapter());
-                        traced = Some(px);
-                    }
-                    Ok(Err(error)) if material_texture_allocation_oom(&error) => by = format!("CPU path tracer (GPU material allocation failed: {error})"),
-                    Ok(Err(error)) if texturecraft_render::gpu_memory::is_device_error(&error) => return Err(AutomationError::Other(error)),
-                    Ok(Err(e)) => by = format!("CPU path tracer ({e})"),
+                    Ok(result) => Some(result),
                     Err(_) => {
                         self.gpu = None;
                         return Err(AutomationError::Other("the GPU path tracer failed".into()));
                     }
                 }
-            }
-            let (w, h, rgba) = match traced {
-                Some(px) => px,
-                None => crate::render::path_trace(&mut self.session, size, camera, samples, &settings, background).map_err(AutomationError::Other)?,
+            } else {
+                None
             };
-            let png = encode_png(w, h, rgba)?;
-            if !self.trusted() {
-                check_png(png.len())?;
-            }
-            return Ok(Rendered { width: w, height: h, png, by });
+
+            return self.finish_trace(size, camera, samples, &settings, gpu_result);
         }
 
         let gpu = match self.gpu.get_or_insert_with(Gpu::new) {
@@ -579,6 +567,34 @@ impl Headless {
         Ok(Rendered { width: w, height: h, png, by: self.adapter().unwrap_or("GPU").to_string() })
     }
 
+    /// Resolve a GPU attempt or an explicitly CPU-only render through the same PNG and size checks
+    fn finish_trace(
+        &mut self,
+        size: [u32; 2],
+        camera: texturecraft_engine::geom::OrbitCamera,
+        samples: u32,
+        settings: &TraceSettings,
+        gpu_result: Option<TraceResult>,
+    ) -> Result<Rendered, AutomationError> {
+        let (traced, by) = match gpu_result {
+            Some(Ok(pixels)) => (Some(pixels), format!("{} (GPU path tracer)", self.adapter().unwrap_or("GPU"))),
+            Some(Err(error)) if material_texture_allocation_oom(&error) => (None, format!("CPU path tracer (GPU material allocation failed: {error})")),
+            Some(Err(error)) if texturecraft_render::gpu_memory::is_device_error(&error) => return Err(AutomationError::Other(error)),
+            Some(Err(error)) => (None, format!("CPU path tracer ({error})")),
+            None => (None, "CPU path tracer".to_string()),
+        };
+        let (width, height, rgba) = match traced {
+            Some(pixels) => pixels,
+            None => crate::render::path_trace(&mut self.session, size, camera, samples, settings, self.background).map_err(AutomationError::Other)?,
+        };
+        let png = encode_png(width, height, rgba)?;
+        if !self.trusted() {
+            check_png(png.len())?;
+        }
+
+        Ok(Rendered { width, height, png, by })
+    }
+
     /// The GPU adapter used for renders, if one was created.
     pub fn adapter(&self) -> Option<&str> {
         self.gpu.as_ref().and_then(|g| g.as_ref().ok()).map(Gpu::adapter)
@@ -606,9 +622,35 @@ mod tests {
 
     #[test]
     fn only_material_texture_allocation_oom_uses_the_cpu_path_tracer() {
-        assert!(material_texture_allocation_oom("Not enough GPU memory for GPU path tracing: material textures. Close other GPU programs."));
-        assert!(!material_texture_allocation_oom("Not enough GPU memory for GPU path tracing: accumulation buffers. Close other GPU programs."));
-        assert!(!material_texture_allocation_oom("The GPU reported an error in GPU path tracing: material textures: invalid descriptor"));
+        let session = Session::new_project("Test", primitives::plane(2.0, 1), "plane", None, 128).unwrap();
+        let mut client = Headless {
+            session,
+            fs: Filesystem::Denied,
+            gpu: None,
+            background: texturecraft_render::DEFAULT_BACKGROUND,
+            library_folders: Default::default(),
+        };
+        let camera = client.session.camera;
+        let settings = TraceSettings::default();
+        let options = RenderOptions { width: Some(32), height: Some(16), samples: Some(1), cpu: true, ..Default::default() };
+        let oom = "Not enough GPU memory for GPU path tracing: material textures. Close other GPU programs or lower the texture resolution. (test)";
+
+        let fallback = client.finish_trace([32, 16], camera, 1, &settings, Some(Err(oom.into()))).unwrap();
+        let cpu = client.render_png(&options).unwrap();
+
+        assert_eq!((fallback.width, fallback.height), (32, 16));
+        assert_eq!(fallback.by, format!("CPU path tracer (GPU material allocation failed: {oom})"));
+        assert!(fallback.png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(fallback.png, cpu.png);
+        assert!(client.gpu.is_none());
+
+        for error in [
+            "Not enough GPU memory for GPU path tracing: accumulation buffers. Close other GPU programs.",
+            "The GPU reported an error in GPU path tracing: material textures: invalid descriptor",
+        ] {
+            let result = client.finish_trace([32, 16], camera, 1, &settings, Some(Err(error.into())));
+            assert!(matches!(result, Err(AutomationError::Other(message)) if message == error));
+        }
     }
 
     /// A link in the mesh's folder to another folder of the same workspace is not followed:
