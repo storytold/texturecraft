@@ -321,14 +321,14 @@ mod tests {
     use crate::picker_group::PickerGroup;
     use crate::resource_picker_item::ResourcePickerItem;
 
-    fn hover(fixture: &mut Fixture, label: &str) -> Vec<Shape> {
-        let tile = fixture.by_label(label).expect("the picker shows the tile");
+    fn hover(fixture: &mut Fixture, label: &str) -> Result<Vec<Shape>, String> {
+        let tile = fixture.by_label(label).ok_or_else(|| format!("the picker should show {label}"))?;
         fixture.frame(vec![pointer::moved(tile.center())]).advance(tooltip::DELAY).settle();
-        fixture.frame_shapes()
+        Ok(fixture.frame_shapes())
     }
 
     #[test]
-    fn the_open_picker_previews_each_hovered_picture_and_accepts_a_keyboard_pick() {
+    fn the_open_picker_previews_each_hovered_picture_and_accepts_a_keyboard_pick() -> Result<(), String> {
         let coral = Color32::from_rgb(235, 87, 63);
         let items = vec![
             ResourcePickerItem { id: 1_u32, label: "Coral".into(), caption: None, picture: TilePicture::Swatch(coral) },
@@ -346,15 +346,15 @@ mod tests {
             }
         });
         fixture.room(vec2(1000.0, 740.0)).settle();
-        let field = fixture.by_role(Role::COMBO_BOX).first().copied().expect("the picker field");
+        let field = fixture.by_role(Role::COMBO_BOX).first().copied().ok_or("the picker field")?;
         fixture.click(&field).settle();
 
         let enlarged = vec2(180.0, 120.0);
         let swatch = |shape: &Shape| matches!(shape, Shape::Rect(rect) if rect.rect.size() == enlarged && rect.fill == coral);
-        let first = hover(&mut fixture, "Coral");
+        let first = hover(&mut fixture, "Coral")?;
         assert!(first.iter().any(swatch), "the enlarged swatch is painted");
 
-        let second = hover(&mut fixture, "Round");
+        let second = hover(&mut fixture, "Round")?;
         assert!(!second.iter().any(swatch), "the previous picture is gone");
         let preview = second
             .iter()
@@ -362,7 +362,7 @@ mod tests {
                 Shape::Rect(rect) if rect.rect.size() == enlarged && rect.fill == Color32::BLACK => Some(rect.rect),
                 _ => None,
             })
-            .expect("the brush preview has its own enlarged background");
+            .ok_or("the brush preview has its own enlarged background")?;
         let ink = second
             .iter()
             .filter_map(|shape| match shape {
@@ -382,5 +382,6 @@ mod tests {
 
         assert_eq!(picked.get(), Some(1));
         assert!(fixture.by_role(Role::DIALOG).is_empty(), "Enter closes the picker");
+        Ok(())
     }
 }
