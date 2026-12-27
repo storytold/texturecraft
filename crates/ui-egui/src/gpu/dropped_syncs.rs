@@ -60,7 +60,8 @@ impl DroppedSyncs {
     ///
     /// The window is woken once while updates wait, and not while a later view callback is still to be drawn: egui
     /// drops a discarded pass's callback before it draws the next pass, so waking there would run a frame, discard a
-    /// pass and wake again for as long as the window is open. Draining the queue or overflowing it resets the wake.
+    /// pass and wake again for as long as the window is open. Draining the queue or overflowing it resets the wake, and
+    /// an overflow always wakes the window, for that next sync.
     pub(super) fn keep(&self, sync: SceneSync, lost: &AtomicBool) {
         let (wake, released) = {
             let mut kept = self.kept();
@@ -68,14 +69,15 @@ impl DroppedSyncs {
                 kept.waiting = None;
             }
 
-            let wake = !kept.woken && kept.waiting.is_none();
             if kept.syncs.len() < MAX_DROPPED {
+                let wake = !kept.woken && kept.waiting.is_none();
                 kept.syncs.push(sync);
                 kept.woken |= wake;
                 (wake, None)
             } else {
+                // No view still to be drawn carries the released updates: only the next frame's sync sends them again
                 kept.woken = false;
-                (wake, Some((std::mem::take(&mut kept.syncs), sync)))
+                (true, Some((std::mem::take(&mut kept.syncs), sync)))
             }
         };
 
@@ -194,6 +196,28 @@ mod tests {
 
         assert!(lost.load(Ordering::Acquire));
         assert!(ctx.has_requested_repaint(), "no view is left, and the next sync has to send everything");
+    }
+
+    /// The view still to be drawn carries only its own update, not the released ones: they need one more frame, whose
+    /// sync sends everything again
+    #[test]
+    fn an_overflow_wakes_the_window_while_a_later_view_is_still_to_be_drawn() {
+        let ctx = egui::Context::default();
+        let dropped = DroppedSyncs::waking(ctx.clone());
+        let lost = AtomicBool::new(false);
+        // Frames of a window that draws no view
+        for _ in 0..MAX_DROPPED {
+            dropped.keep(dropped.hand_over(SceneSync::default()), &lost);
+        }
+        settle(&ctx);
+
+        let discarded = dropped.hand_over(SceneSync::default());
+        let drawn = dropped.hand_over(SceneSync::default());
+        dropped.keep(discarded, &lost);
+
+        assert!(lost.load(Ordering::Acquire));
+        assert!(ctx.has_requested_repaint(), "the drawn view cannot apply what the overflow released");
+        assert_eq!(dropped.take(Some(drawn)).len(), 1);
     }
 
     #[test]
