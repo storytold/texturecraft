@@ -1065,7 +1065,7 @@ fn moving_a_layer_with_its_geometry_mask_open_never_edits_the_replacement_row() 
 
 #[test]
 fn geometry_mask_badge_and_row_menu_manage_parts() {
-    let (mut h, source, destination) = geometry_mask_layers();
+    let (mut h, _, destination) = geometry_mask_layers();
     let menu = |h: &mut Harness<'_, TextureCraftApp>, row: &str| {
         let at = super::layer_row(h, row).rect().center();
         right_click(h, at);
