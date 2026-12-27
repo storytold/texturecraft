@@ -56,28 +56,6 @@ fn with_effect(session: &mut Session, target: &str, command: &str, params: Value
     session.target = StackTarget::Effect(LayerId(effect));
 }
 
-/// The screens with lists in Properties, each named for the failure messages
-fn screens() -> impl Iterator<Item = (&'static str, Harness<'static, TextureCraftApp>)> {
-    type ScreenSetup = (&'static str, fn(&mut Session));
-    let setups: [ScreenSetup; 11] = [
-        ("paint tool", |_| {}),
-        ("fill layer", |session| {
-            execute(session, "layer.add.fill", &json!({})).unwrap();
-        }),
-        ("mask fill", |session| with_effect(session, "mask", "effect.add.fill", json!({}))),
-        ("mask paint", |session| with_effect(session, "mask", "effect.add.paint", json!({}))),
-        ("colour selection", |session| with_effect(session, "mask", "effect.add.colorSelection", json!({}))),
-        ("compare mask", |session| with_effect(session, "mask", "effect.add.compare", json!({}))),
-        ("levels", |session| with_effect(session, "content", "effect.add.levels", json!({}))),
-        ("generator", |session| with_effect(session, "mask", "effect.add.generator", json!({"generator": "curvature"}))),
-        ("blur filter", |session| with_effect(session, "content", "effect.add.filter", json!({"filter": "blur"}))),
-        ("gradient filter", |session| with_effect(session, "content", "effect.add.filter", json!({"filter": "gradient"}))),
-        ("warp filter", |session| with_effect(session, "mask", "effect.add.filter", json!({"filter": "warp"}))),
-    ];
-
-    // Build each screen only when the preceding one has been checked
-    setups.into_iter().map(|(name, setup)| (name, screen(setup)))
-}
 /// The lists in the Properties panel, top to bottom, each as its rect and what it shows
 fn lists(harness: &Harness<'_, TextureCraftApp>) -> Vec<(Rect, String)> {
     let properties_tab = harness
@@ -239,40 +217,97 @@ fn reopen(harness: &mut Harness<'_, TextureCraftApp>, field: Rect) {
     assert!(is_open(harness, field), "a click on its field opens the list");
 }
 
-#[test]
-fn every_list_opens_leaves_the_view_its_camera_and_closes_on_escape_a_click_and_a_stroke_outside() {
+/// Check every list on one screen so a slow or failing screen can be rerun on its own
+fn check_lists(screen_name: &str, setup: fn(&mut Session)) {
+    let mut harness = screen(setup);
+    let count = lists(&harness).len();
+    assert!(count > 0, "{screen_name}: lists show");
+
     let mut problems = Vec::new();
-    for (screen, mut harness) in screens() {
-        let count = lists(&harness).len();
-        assert!(count > 0, "{screen}: lists show");
+    for index in 0..count {
+        // Looked up again each time: a closed list or a stroke may move the rows below
+        let fields = lists(&harness);
+        let Some((button, shown)) = fields.get(index) else {
+            problems.push(format!("{screen_name}: list {index} of {count} is gone"));
+            continue;
+        };
 
-        for index in 0..count {
-            // Looked up again each time: a closed list or a stroke may move the rows below
-            let Some((button, shown)) = lists(&harness).get(index).cloned() else {
-                problems.push(format!("{screen}: list {index} of {count} is gone"));
-                continue;
-            };
+        // A list low in a long panel sits below its visible part until scrolled to
+        let same_before = fields[..index].iter().filter(|(_, other)| other == shown).count();
+        if let Some(node) = harness.query_all_by_role(Role::ComboBox).find(|node| node.rect() == *button) {
+            node.scroll_to_me();
+        }
+        harness.run_steps(SCROLL_FRAMES);
+        let Some((button, _)) = lists(&harness).into_iter().filter(|(_, other)| other == shown).nth(same_before) else {
+            problems.push(format!("{screen_name}: {shown} is gone after scrolling to it"));
+            continue;
+        };
 
-            // A list low in a long panel sits below its visible part until scrolled to
-            let same_before = lists(&harness).iter().take(index).filter(|(_, other)| *other == shown).count();
-            if let Some(node) = harness.query_all_by_role(Role::ComboBox).find(|node| node.rect() == button) {
-                node.scroll_to_me();
-            }
-            harness.run_steps(SCROLL_FRAMES);
-            let Some((button, _)) = lists(&harness).into_iter().filter(|(_, other)| *other == shown).nth(same_before) else {
-                problems.push(format!("{screen}: {shown} is gone after scrolling to it"));
-                continue;
-            };
-
-            problems.extend(check_list(&mut harness, button, &format!("{screen}: {shown}")));
-            for _ in 0..ESCAPES_TO_CLEAR {
-                harness.key_press(egui::Key::Escape);
-                harness.run_steps(SETTLE_FRAMES);
-            }
+        problems.extend(check_list(&mut harness, button, &format!("{screen_name}: {shown}")));
+        for _ in 0..ESCAPES_TO_CLEAR {
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(SETTLE_FRAMES);
         }
     }
 
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn paint_tool_lists() {
+    check_lists("paint tool", |_| {});
+}
+
+#[test]
+fn fill_layer_lists() {
+    check_lists("fill layer", |session| {
+        execute(session, "layer.add.fill", &json!({})).unwrap();
+    });
+}
+
+#[test]
+fn mask_fill_lists() {
+    check_lists("mask fill", |session| with_effect(session, "mask", "effect.add.fill", json!({})));
+}
+
+#[test]
+fn mask_paint_lists() {
+    check_lists("mask paint", |session| with_effect(session, "mask", "effect.add.paint", json!({})));
+}
+
+#[test]
+fn colour_selection_lists() {
+    check_lists("colour selection", |session| with_effect(session, "mask", "effect.add.colorSelection", json!({})));
+}
+
+#[test]
+fn compare_mask_lists() {
+    check_lists("compare mask", |session| with_effect(session, "mask", "effect.add.compare", json!({})));
+}
+
+#[test]
+fn levels_lists() {
+    check_lists("levels", |session| with_effect(session, "content", "effect.add.levels", json!({})));
+}
+
+#[test]
+fn generator_lists() {
+    check_lists("generator", |session| with_effect(session, "mask", "effect.add.generator", json!({"generator": "curvature"})));
+}
+
+#[test]
+fn blur_filter_lists() {
+    check_lists("blur filter", |session| with_effect(session, "content", "effect.add.filter", json!({"filter": "blur"})));
+}
+
+#[test]
+fn gradient_filter_lists() {
+    check_lists("gradient filter", |session| with_effect(session, "content", "effect.add.filter", json!({"filter": "gradient"})));
+}
+
+#[test]
+fn warp_filter_lists() {
+    check_lists("warp filter", |session| with_effect(session, "mask", "effect.add.filter", json!({"filter": "warp"})));
 }
 
 #[test]
