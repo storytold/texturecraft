@@ -1007,8 +1007,8 @@ fn an_effect_name_cut_short_shows_in_full_on_hover() {
     let at = cut_short(&h, LONG_EFFECT_NAME).center();
     assert!(shows_in_full_on_hover(&mut h, at, LONG_EFFECT_NAME), "the tooltip carries the full effect name");
 }
-#[test]
-fn geometry_mask_badge_and_row_menu_manage_parts() {
+
+fn geometry_mask_layers() -> (Harness<'static, TextureCraftApp>, LayerId, LayerId) {
     let obj = "o Lid\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 0.5 0\nvt 0 0.5\nf 1/1 2/2 3/3\n\
                o Body\nv 1 1 0\nv 2 1 0\nv 1 2 0\nvt 0.5 0.5\nvt 1 0.5\nvt 0.5 1\nf 4/4 5/5 6/6\n";
     let mut session = texturecraft_engine::Session::from_mesh_bytes("parts.obj", obj.as_bytes(), 256, "parts").unwrap();
@@ -1028,6 +1028,44 @@ fn geometry_mask_badge_and_row_menu_manage_parts() {
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Layers);
     h.run_steps(4);
+    (h, source, destination)
+}
+
+#[test]
+fn moving_a_layer_with_its_geometry_mask_open_never_edits_the_replacement_row() {
+    let (mut h, source, destination) = geometry_mask_layers();
+
+    // Both rows need a badge so the old position can still receive the popup
+    execute(&mut h.state_mut().session, "layer.set", &json!({"layer": destination.0, "geometryMask": ["Body"]})).unwrap();
+    h.run_steps(3);
+    let badge = "1/2 Geometry mask: 1 of 2 parts (Source parts)";
+    let other = "1/2 Geometry mask: 1 of 2 parts (Destination parts)";
+    assert!(h.get_by_label(badge).rect().center().y > h.get_by_label(other).rect().center().y);
+    h.get_by_label(badge).click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Exclude all parts").is_some(), "the popup is open before the move");
+
+    // A command moves the row without an outside pointer press that would close the popup
+    execute(&mut h.state_mut().session, "layer.move", &json!({"layer": source.0, "above": destination.0})).unwrap();
+    h.run_steps(3);
+    assert!(h.get_by_label(badge).rect().center().y < h.get_by_label(other).rect().center().y);
+    if h.query_by_label("Exclude all parts").is_none() {
+        // Closing on a reorder is safe too. Reopen on the moved layer to exercise its new row
+        assert_eq!(h.state().session.doc.project.layers[&source].geometry_mask, Some(vec!["Lid".into()]));
+        h.get_by_label(badge).click();
+        h.run_steps(3);
+    }
+
+    h.get_by_label("Exclude all parts").click();
+    h.run_steps(3);
+    let layers = &h.state().session.doc.project.layers;
+    assert_eq!(layers[&source].geometry_mask, Some(vec![]));
+    assert_eq!(layers[&destination].geometry_mask, Some(vec!["Body".into()]));
+}
+
+#[test]
+fn geometry_mask_badge_and_row_menu_manage_parts() {
+    let (mut h, source, destination) = geometry_mask_layers();
     let menu = |h: &mut Harness<'_, TextureCraftApp>, row: &str| {
         let at = super::layer_row(h, row).rect().center();
         right_click(h, at);
