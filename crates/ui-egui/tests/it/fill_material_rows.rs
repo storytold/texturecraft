@@ -91,6 +91,41 @@ fn picker_channel_selectors_are_named_by_their_visible_labels() {
     assert!(harness.query_by_role_and_label(Role::ComboBox, "Field shows").is_some(), "the field selector is associated with its visible label");
 }
 
+#[test]
+fn picker_units_round_trip_a_hue_edit_and_fixed_tracks_leave_the_fill_and_undo_alone() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.0, 1.0, 1.0]}));
+    open_picker(&mut harness);
+    let hue = |h: &Harness<'_, TextureCraftApp>| h.get_by_role_and_label(Role::SpinButton, "Hue").accesskit_node().numeric_value();
+    assert_eq!(hue(&harness), Some(0.5), "cyan starts half a turn around the hue wheel");
+
+    click(&mut harness, Role::CheckBox, "Display units");
+    assert_eq!(hue(&harness), Some(180.0), "the same hue in degrees");
+
+    harness.get_by_role_and_label(Role::SpinButton, "Hue").click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.event(egui::Event::Text("90".into()));
+    harness.run_steps(1);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+    let paint = base_color(&harness, layer);
+    let depth = undo_depth(&harness);
+    assert_ne!(paint, [0.0, 1.0, 1.0], "the hue edit changes the fill");
+
+    click(&mut harness, Role::CheckBox, "Display units");
+    assert_eq!(hue(&harness), Some(0.25), "a quarter turn in normalized units");
+    click(&mut harness, Role::CheckBox, "Display units");
+    assert_eq!(hue(&harness), Some(90.0), "the edited hue returns in degrees");
+
+    let fixed = "Fixed slider backgrounds";
+    for expected in [egui::accesskit::Toggled::True, egui::accesskit::Toggled::False] {
+        click(&mut harness, Role::CheckBox, fixed);
+        assert_eq!(harness.get_by_role_and_label(Role::CheckBox, fixed).accesskit_node().toggled(), Some(expected));
+        assert_eq!(base_color(&harness, layer), paint, "the preview leaves the fill untouched");
+        assert_eq!(undo_depth(&harness), depth, "the preview adds no undo step");
+    }
+}
+
 /// Clicks the open picker's screen-pick button, which arms the bar's pick
 fn click_picker_eyedropper(harness: &mut Harness<'_, TextureCraftApp>) {
     click(harness, Role::Button, SAMPLE_SCREEN);
