@@ -623,13 +623,8 @@ mod tests {
     #[test]
     fn only_material_texture_allocation_oom_uses_the_cpu_path_tracer() {
         let session = Session::new_project("Test", primitives::plane(2.0, 1), "plane", None, 128).unwrap();
-        let mut client = Headless {
-            session,
-            fs: Filesystem::Denied,
-            gpu: None,
-            background: texturecraft_render::DEFAULT_BACKGROUND,
-            library_folders: Default::default(),
-        };
+        let mut client =
+            Headless { session, fs: Filesystem::Denied, gpu: None, background: texturecraft_render::DEFAULT_BACKGROUND, library_folders: Default::default() };
         let camera = client.session.camera;
         let settings = TraceSettings::default();
         let options = RenderOptions { width: Some(32), height: Some(16), samples: Some(1), cpu: true, ..Default::default() };
