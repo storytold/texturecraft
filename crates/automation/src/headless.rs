@@ -1,7 +1,7 @@
 //! The headless backend: a [`Session`] plus file I/O and windowless renders. Synchronous and
 //! UI-free; the MCP server, the RPC server and the CLI all drive it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Value, json};
 use texturecraft_engine::core::PROJECT_EXT;
@@ -12,7 +12,7 @@ use texturecraft_render::ViewKind;
 use texturecraft_render::trace::{DEFAULT_BOUNCES, MAX_BOUNCES, MAX_TRACE_SAMPLES};
 
 use crate::budgets::{check_png, encode_png};
-use crate::desktop_prefs::find_saved_library_file;
+use crate::desktop_prefs::{LibraryFolders, find_saved_library_file};
 use crate::render::Gpu;
 use crate::workspace::{authorize_command, read_file};
 use crate::{AuthorizedWorkspace, AutomationError, DesktopPrefs, bad};
@@ -65,7 +65,7 @@ pub struct Headless {
     /// The plain background of renders at Environment Opacity 0 (Settings > General > Background color)
     pub background: [[f32; 3]; 2],
     /// The folders of the user's saved smart materials and masks (local sessions only)
-    library_folders: Vec<PathBuf>,
+    library_folders: LibraryFolders,
 }
 
 fn ext_of(path: &str) -> String {
@@ -74,7 +74,7 @@ fn ext_of(path: &str) -> String {
 
 /// Give `material.load` or `mask.smart.apply` the `path` of the saved asset its `name` names in the
 /// libraries, as a click on the shelf's row does; a built-in smart mask keeps its name
-fn name_library_file(folders: &[PathBuf], id: &str, params: &mut Value) {
+fn name_library_file(folders: &LibraryFolders, id: &str, params: &mut Value) {
     let masks = match id {
         "material.load" => false,
         "mask.smart.apply" => true,
@@ -115,7 +115,7 @@ impl Headless {
 
         // Agents reach only their roots, so the user's folders stay with local use
         if headless.trusted() {
-            headless.library_folders = prefs.library_folders();
+            headless.library_folders = prefs.library_roots();
 
             let session = &mut headless.session;
             if session.templates.dir.is_none() {
@@ -156,7 +156,7 @@ impl Headless {
         // Coverage uses the CPU even when the session arrived with a flatten device
         session.flatten_device = if cfg!(coverage) { None } else { Some(std::sync::Arc::new(crate::headless_flattener::HeadlessFlattener::default())) };
 
-        Headless { session, fs, gpu: None, background: texturecraft_render::DEFAULT_BACKGROUND, library_folders: Vec::new() }
+        Headless { session, fs, gpu: None, background: texturecraft_render::DEFAULT_BACKGROUND, library_folders: LibraryFolders::default() }
     }
 
     /// The `agent_folders` answer for this session: the roots its file tools use.
@@ -183,7 +183,13 @@ impl Headless {
     /// brush presets, the window's GPU baker); [`Self::into_session`] hands it back.
     pub fn confined(session: Session, workspace: AuthorizedWorkspace) -> Headless {
         // Agents reach only their folders, so the user's library folders stay with local use
-        Headless { session, fs: Filesystem::Workspace(workspace), gpu: None, background: DesktopPrefs::default().background, library_folders: Vec::new() }
+        Headless {
+            session,
+            fs: Filesystem::Workspace(workspace),
+            gpu: None,
+            background: DesktopPrefs::default().background,
+            library_folders: LibraryFolders::default(),
+        }
     }
 
     /// The session, for the window to keep after [`Self::confined`].
@@ -704,6 +710,32 @@ mod tests {
         assert!(restarted_client.command_run("export.preset.get", json!({"name": "Studio"})).is_ok(), "the saved template is there after a restart");
         assert!(agent_client.session.export_presets.list.is_empty(), "an agent session does not read the user's folders");
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn a_name_uses_the_first_added_library_but_an_explicit_path_reaches_the_second() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("z-first");
+        let second = root.path().join("a-second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(first.join("Plate.tcmat"), b"first").unwrap();
+        std::fs::write(second.join("Plate.tcmat"), b"second").unwrap();
+        let settings = json!({"prefs": {
+            "data_folder": root.path().join("chosen"),
+            "libraries": [{"path": first}, {"path": second}]
+        }});
+        let prefs = DesktopPrefs::from_ui_json(settings.to_string().as_bytes()).unwrap();
+        let folders = prefs.library_roots();
+        let mut named = json!({"name": "Plate"});
+        let mut explicit = json!({"name": "Plate", "path": second.join("Plate.tcmat")});
+
+        name_library_file(&folders, "material.load", &mut named);
+        name_library_file(&folders, "material.load", &mut explicit);
+
+        assert_eq!(named, json!({"path": first.join("Plate.tcmat")}));
+        assert_eq!(std::fs::read(named["path"].as_str().unwrap()).unwrap(), b"first");
+        assert_eq!(std::fs::read(explicit["path"].as_str().unwrap()).unwrap(), b"second");
     }
 
     #[test]

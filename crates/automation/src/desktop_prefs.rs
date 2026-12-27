@@ -207,8 +207,13 @@ impl DesktopPrefs {
     /// The folders the shelf reads saved smart materials and masks from: the data folder's `library`
     /// folder, then each absolute location added in Settings › Libraries
     pub fn library_folders(&self) -> Vec<PathBuf> {
-        let added = self.libraries.iter().map(|location| PathBuf::from(location.path.trim())).filter(|path| path.is_absolute());
-        self.data_dirs_for(LIBRARY_SUBFOLDER).into_iter().chain(added).collect()
+        let folders = self.library_roots();
+        folders.defaults.into_iter().chain(folders.added).collect()
+    }
+
+    pub(crate) fn library_roots(&self) -> LibraryFolders {
+        let added = self.libraries.iter().map(|location| PathBuf::from(location.path.trim())).filter(|path| path.is_absolute()).collect();
+        LibraryFolders { defaults: self.data_dirs_for(LIBRARY_SUBFOLDER), added }
     }
 
     /// The data folder: the chosen one when it is absolute, else the OS Documents folder's `TextureCraft`
@@ -232,8 +237,15 @@ impl DesktopPrefs {
     }
 }
 
-/// The saved smart materials and smart masks in `folders`, sorted by path without duplicates, as the shelf lists them
-pub(crate) fn saved_library_files(folders: &[PathBuf]) -> Vec<PathBuf> {
+/// Keep the optional legacy default separate from independent locations added in Settings
+#[derive(Default)]
+pub(crate) struct LibraryFolders {
+    defaults: Vec<PathBuf>,
+    added: Vec<PathBuf>,
+}
+
+/// Search in preference order, with a stable path order inside each folder
+pub(crate) fn saved_library_files(folders: &LibraryFolders) -> Vec<PathBuf> {
     let is_saved_asset = |path: &PathBuf| {
         path.extension().is_some_and(|extension| {
             extension == texturecraft_engine::material_lib::SMART_MATERIAL_EXT
@@ -242,23 +254,28 @@ pub(crate) fn saved_library_files(folders: &[PathBuf]) -> Vec<PathBuf> {
         })
     };
 
-    let mut files = Vec::new();
-    let mut names = std::collections::HashSet::new();
-    for folder in folders {
-        let mut entries: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
-        entries.sort();
-        for path in entries.into_iter().filter(is_saved_asset) {
-            let key = path.file_name().map(|name| name.to_string_lossy().to_ascii_lowercase());
-            if key.is_some_and(|key| names.insert(key)) {
-                files.push(path);
-            }
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    for folder in folders.defaults.iter().chain(&folders.added) {
+        if !visited.insert(folder) {
+            continue;
         }
+
+        let mut entries: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).filter(is_saved_asset).collect();
+        entries.sort();
+        if folders.defaults.get(1) == Some(folder) {
+            // Only the current default has been scanned when we reach the legacy fallback
+            let current_names: std::collections::HashSet<_> = files.iter().filter_map(|path| path.file_name()).collect();
+            entries.retain(|path| path.file_name().is_none_or(|name| !current_names.contains(name)));
+        }
+        files.extend(entries);
     }
+
     files
 }
 
 /// The saved smart mask (`mask`) or smart material in `folders` whose file name without the extension is `name`
-pub(crate) fn find_saved_library_file(folders: &[PathBuf], name: &str, mask: bool) -> Option<PathBuf> {
+pub(crate) fn find_saved_library_file(folders: &LibraryFolders, name: &str, mask: bool) -> Option<PathBuf> {
     saved_library_files(folders).into_iter().find(|path| {
         let is_mask = path.extension().is_some_and(|extension| extension == texturecraft_engine::smart_masks::SMART_MASK_EXT);
         is_mask == mask && path.file_stem().is_some_and(|stem| stem == name)
@@ -378,6 +395,62 @@ mod tests {
         std::fs::write(current.join("brush"), b"current").unwrap();
         assert_eq!(data_dirs_from(current.clone(), legacy.clone()), vec![current.clone(), legacy.clone()], "current is first when both roots contain data");
         assert_eq!(std::fs::read(legacy.join("brush")).unwrap(), b"legacy", "the legacy data remains untouched");
+    }
+
+    #[test]
+    fn only_the_legacy_default_yields_to_a_current_file_of_the_same_name() {
+        let root = tempfile::tempdir().unwrap();
+        let current = root.path().join("z-current");
+        let legacy = root.path().join("a-legacy");
+        let added = root.path().join("added");
+        for folder in [&current, &legacy, &added] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        std::fs::write(current.join("Plate.tcmat"), b"current").unwrap();
+        std::fs::write(legacy.join("Plate.tcmat"), b"legacy").unwrap();
+        std::fs::write(legacy.join("Dust.tcmask"), b"mask").unwrap();
+        std::fs::write(added.join("Plate.tcmat"), b"studio").unwrap();
+        let folders = LibraryFolders { defaults: data_dirs_from(current.clone(), legacy.clone()), added: vec![added.clone()] };
+
+        let files = saved_library_files(&folders);
+
+        assert_eq!(files, [current.join("Plate.tcmat"), legacy.join("Dust.tcmask"), added.join("Plate.tcmat")]);
+        assert_eq!(find_saved_library_file(&folders, "Plate", false), Some(current.join("Plate.tcmat")));
+        assert_eq!(find_saved_library_file(&folders, "Dust", true), Some(legacy.join("Dust.tcmask")));
+        assert_eq!(std::fs::read(legacy.join("Plate.tcmat")).unwrap(), b"legacy");
+    }
+
+    #[test]
+    fn distinct_added_assets_survive_repeated_locations_and_case_variants() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("z-studio");
+        let second = root.path().join("a-studio");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(first.join("Plate.tcmat"), b"first").unwrap();
+        std::fs::write(second.join("Plate.tcmat"), b"second").unwrap();
+        let variant = first.join("plate.tcmat");
+        let case_sensitive = !variant.exists();
+        if case_sensitive {
+            std::fs::write(&variant, b"variant").unwrap();
+        }
+        let prefs = DesktopPrefs {
+            data_folder: root.path().join("chosen").display().to_string(),
+            libraries: [&first, &second, &first].map(|path| LibraryLocation { name: String::new(), path: path.display().to_string() }).to_vec(),
+            ..DesktopPrefs::default()
+        };
+
+        let files = saved_library_files(&prefs.library_roots());
+
+        assert_eq!(prefs.library_folders(), [root.path().join("chosen/library"), first.clone(), second.clone(), first.clone()]);
+        let mut expected = vec![first.join("Plate.tcmat")];
+        if case_sensitive {
+            expected.push(variant);
+        }
+        expected.push(second.join("Plate.tcmat"));
+        assert_eq!(files, expected);
+        assert_eq!(std::fs::read(&files[0]).unwrap(), b"first");
+        assert_eq!(std::fs::read(files.last().unwrap()).unwrap(), b"second");
     }
 
     #[test]
