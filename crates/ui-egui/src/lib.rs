@@ -1796,6 +1796,9 @@ impl eframe::App for TextureCraftApp {
         // reaches a painted frame before the next one replaces it
         if ctx.current_pass_index() == 0 {
             self.poll_bake(ctx);
+        } else if self.bake.is_some() {
+            // The window ignores a wake-up requested before the frame's last pass
+            ctx.request_repaint_after(BAKE_POLL_INTERVAL);
         }
         self.bake_map_thumbnails.retain_mesh(ctx, self.session.mesh_id);
         bake_mode::poll_live_preview(self);

@@ -201,6 +201,53 @@ fn the_painting_message_is_a_translated_key() {
     assert_eq!(texturecraft_ui_egui::PAINTING_PAUSED, texturecraft_engine::bake_preview::PAINTING_PAUSED);
 }
 
+/// The bake is read in a frame's first pass only, and eframe's window ignores a wake-up requested before the last pass:
+/// an idle window still has to wake up and look for the end of the bake
+#[test]
+fn a_running_bake_wakes_an_idle_window_after_a_frame_with_two_passes() {
+    use std::sync::{Arc, atomic::AtomicUsize, mpsc};
+    use texturecraft_engine::bake::Progress;
+    use texturecraft_ui_egui::{BakeJob, RunningBake};
+
+    let mut harness = harness();
+    // Nothing else asks for a frame while the last map is baked: the worker sends nothing, and the pointer rests
+    let (_map_sender, maps) = mpsc::channel();
+    let app = harness.state_mut();
+    app.start_bake(vec![0]);
+    let mesh_id = app.session.mesh_id;
+    app.bake = Some(BakeJob {
+        queue: Vec::new(),
+        total: 1,
+        mesh_id,
+        only: None,
+        rebake: None,
+        current: Some(RunningBake {
+            set_index: 0,
+            progress: Arc::new(Progress::new()),
+            maps,
+            maps_done: Arc::new(AtomicUsize::new(0)),
+            maps_total: MAPS.len(),
+            finished: Default::default(),
+            sources: Default::default(),
+            painted_stroke: 0,
+        }),
+    });
+    harness.run_steps(8);
+
+    let (requests, requested) = mpsc::channel();
+    harness.ctx.set_request_repaint_callback(move |info| {
+        let _ = requests.send((info.current_cumulative_pass_nr, info.delay));
+    });
+    let passes = harness.ctx.cumulative_pass_nr();
+    harness.ctx.request_discard("the frame runs a second pass");
+    harness.run_steps(1);
+
+    let last = harness.ctx.cumulative_pass_nr();
+    assert_eq!(last - passes, 2, "the frame had two passes");
+    let heeded: Vec<_> = requested.try_iter().filter(|(pass, _)| pass + 1 >= last).map(|(_, delay)| delay).collect();
+    assert!(heeded.iter().any(|delay| *delay < std::time::Duration::from_secs(1)), "the window wakes up for the bake: {heeded:?}");
+}
+
 #[test]
 fn a_ready_result_waits_for_the_map_stream_to_close() {
     use craft::host::queue::Priority;
