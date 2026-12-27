@@ -71,5 +71,6 @@ mod tests {
         assert!(fs::read_to_string(file)?.contains(WARNING));
         assert!(!wrapper.exists());
         assert!(!legacy.exists());
+        Ok(())
     }
 }
