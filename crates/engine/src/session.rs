@@ -645,7 +645,7 @@ pub struct Session {
     /// Layer clipboard: a document snapshot and the copied layer (or effect).
     pub clipboard: Option<(Document, LayerId)>,
     /// Independent snapshot for paint-and-effects-only pastes.
-    pub(crate) content_clipboard: Option<(Document, LayerId)>,
+    pub(crate) content_clipboard: Option<Arc<crate::content_clipboard::ContentClipboard>>,
     /// Channel blending copied from an effect (see [`crate::effect_blending_cmds`])
     pub blending_clipboard: Option<crate::effect_blending_cmds::CopiedBlending>,
     /// Mask copied from a layer (see [`crate::mask_clipboard`])
