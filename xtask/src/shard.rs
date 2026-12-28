@@ -627,8 +627,11 @@ mod tests {
         };
 
         assert_eq!(with_block(trusted), with_block(readonly), "the gate jobs' inputs differ");
-        assert!(trusted.contains("actions: write"), "the trusted job grants cache replacement its write");
-        assert!(!readonly.contains("actions: write"), "the read-only job must not grant write");
+        // The permission line itself, at its mapping indent, so a comment mentioning the grant
+        // cannot satisfy or trip these assertions.
+        let grants_write = |job: &str| job.lines().any(|line| line == "      actions: write");
+        assert!(grants_write(trusted), "the trusted job grants cache replacement its write");
+        assert!(!grants_write(readonly), "the read-only job must not grant write");
         assert!(readonly.contains("name: gate"), "check names match the trusted job");
     }
 
