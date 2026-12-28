@@ -39,3 +39,5 @@ jobs:
       # feature unification and build winit without its X11/Wayland backends.
       cargo-test-extra-args: "-- --test-threads=1"
       run-package-check: true
+      # Block Harden-Runner egress to the shared list (craft-common-actions#611)
+      egress-policy: block
