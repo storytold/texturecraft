@@ -4,8 +4,12 @@
 //! `GATE_SHARDS` for each. Every workspace member runs in exactly one shard, except the ui crate,
 //! whose lib and `it` test binaries are split by module over the first three shards.
 //!
-//! Windows does not repeat the tests in `PORTABLE_TESTS`, which Linux runs. Full mode
-//! (`CRAFT_CI_FULL_TESTS=1`, the nightly schedule and the `full-ci` label) runs every test on both.
+//! The map is checked against Cargo metadata, fail-closed, before any shard runs: every member is
+//! covered, every shard names a member, and the ui crate has no test-bearing target kind the map
+//! does not cover. The ui crate's whole-run test targets are discovered from that metadata, so no
+//! target list is kept by hand.
+
+use serde_json::Value;
 
 /// The number of test shard legs per runner. The map below has this many shards.
 pub const SHARD_COUNT: usize = 5;
@@ -167,60 +171,6 @@ const UI_FILTERS_B: &[&str] = &[
     "windows::",
 ];
 
-// The ui crate's other test targets (tests/*.rs); shard A runs each one whole
-const UI_TARGETS_WHOLE: &[&str] =
-    &["autosave_files", "autosave_interrupted", "autosave_notice", "autosave_recovery", "prepared_cache_scope", "project_limits", "ui_state_persistence"];
-
-// Windows skips these unit tests (not in full mode); Linux runs them. Each entry is the full libtest
-// path of one test in its package's lib binary. libtest's `--skip` is a substring match, so a module
-// prefix would also skip a module whose name ends in it (`layer::axis_blend::tests::...` contains
-// `blend::tests::`); a full path names one function. Doctests are never listed, so they run on both.
-// Each comment says why the test is portable: integer, arithmetic or serde logic only, with no cfg,
-// filesystem, GPU, font, dialog or thread use and no fixture outside the crate.
-// Audited and kept on both platforms: colour conversion and sRGB (`texel::colorspace`, `texel::lib`,
-// `powf`); `texel::noise` (`cfg!(target_feature)`); `core::oklab` (`cbrt`, `powi`); `core::tile_transform`
-// (`sin`, `cos`); `tile::resample_tests` and `tile::tests::unorm_round_trips` (f32 bilinear and unorm);
-// `geom::uv_seam` (sphere trig); `bake::skew` (f32 stroke edges); `bake::texel_box` (not read). Modules
-// not audited stay duplicated too.
-const PORTABLE_TESTS: &[(&str, &str)] = &[
-    // Sparse tile table: integer indices and Arc sharing only.
-    ("texturecraft-texel", "tile::tests::unallocated_tiles_read_zero_and_writes_allocate"),
-    ("texturecraft-texel", "tile::tests::clones_share_tiles_until_written"),
-    ("texturecraft-texel", "tile::tests::clone_shares_the_table_until_written"),
-    ("texturecraft-texel", "tile::tests::cloning_an_image_does_not_clone_its_tile_handles"),
-    ("texturecraft-texel", "tile::tests::writing_a_shared_tile_leaves_the_clone_alone"),
-    ("texturecraft-texel", "tile::tests::out_of_range_writes_do_not_unshare"),
-    ("texturecraft-texel", "tile::tests::freeing_a_free_tile_does_not_unshare"),
-    ("texturecraft-texel", "tile::tests::noop_prune_does_not_unshare"),
-    ("texturecraft-texel", "tile::tests::tile_mut_fills_new_tiles"),
-    // Integer breadth-first padding over u32 indices.
-    ("texturecraft-texel", "dilate::tests::uncovered_texels_take_the_nearest_covered_value"),
-    ("texturecraft-texel", "dilate::tests::infinite_padding_fills_everything_and_keeps_covered_values"),
-    ("texturecraft-texel", "dilate::tests::blocks_never_pad_across_their_borders"),
-    ("texturecraft-texel", "dilate::tests::matches_the_plain_breadth_first_search"),
-    ("texturecraft-texel", "dilate::tests::nothing_covered_is_a_no_op"),
-    ("texturecraft-texel", "dilate::rectangular_test::rectangular_tiles_keep_padding_within_both_axes"),
-    // Blend formulas use + - * / and sqrt only (IEEE-exact), with tolerances; no transcendental call.
-    ("texturecraft-core", "blend::tests::separable_modes_match_hand_computed_values"),
-    ("texturecraft-core", "blend::tests::soft_light_matches_w3c"),
-    ("texturecraft-core", "blend::tests::burns_and_dodges_handle_edges"),
-    ("texturecraft-core", "blend::tests::color_keeps_lower_luminance"),
-    ("texturecraft-core", "blend::tests::flat_normal_detail_is_identity"),
-    ("texturecraft-core", "blend::tests::menu_lists_each_mode_once_and_parse_round_trips"),
-    // Mirror folds with floor-free comparisons and arithmetic on f32; no trig.
-    ("texturecraft-core", "mirror::tests::each_mode_reads_the_kept_side"),
-    ("texturecraft-core", "mirror::tests::a_hostile_offset_stays_in_the_tile"),
-    // Clamp and threshold comparisons on f32 values only.
-    ("texturecraft-core", "unit_value::tests::values_land_in_the_unit_range"),
-    ("texturecraft-core", "unit_value::tests::a_threshold_counts_a_value_rounded_just_below_it"),
-    // Threshold comparisons on f32 values, and serde_json round trips of the saved form.
-    ("texturecraft-core", "threshold_mode::tests::a_threshold_saved_before_the_modes_reads_and_saves_as_before"),
-    ("texturecraft-core", "threshold_mode::tests::each_mode_compares_its_way"),
-    // Name matching on string suffixes of empty submeshes; no geometry, float or file.
-    ("texturecraft-bake", "name_pair::tests::parts_pair_by_name_without_their_suffixes"),
-    ("texturecraft-bake", "name_pair::tests::a_part_split_over_triangle_ranges_is_listed_once"),
-];
-
 const ENGINE_FORMATS: &[&str] = &["texturecraft-engine", "texturecraft-formats"];
 
 const OTHER_CRATES: &[&str] = &[
@@ -273,19 +223,16 @@ impl Shard {
 
     /// The packages this shard's commands test, in command order.
     pub fn packages(self) -> Vec<String> {
-        self.commands(false).iter().flat_map(|args| package_args(args)).collect()
+        self.commands(&[]).iter().flat_map(|args| package_args(args)).collect()
     }
 
-    /// Runs this shard's cargo commands in order, stopping at the first failure. With `dedup`, the
-    /// shard's `PORTABLE_TESTS` are skipped and listed first.
-    pub fn run(self, dedup: bool) -> Result<(), String> {
-        if dedup {
-            let packages = self.packages();
-            for (package, test) in PORTABLE_TESTS.iter().filter(|(package, _)| packages.iter().any(|p| p.as_str() == *package)) {
-                eprintln!("ci: Windows skips portable test {package} {test} (Linux runs it)");
-            }
-        }
-        for args in self.commands(dedup) {
+    /// Checks the shard map against fresh `cargo metadata`, then runs this shard's cargo commands in
+    /// order, stopping at the first failure. The check runs first, so a bad map runs no shard.
+    pub fn run(self) -> Result<(), String> {
+        let meta = crate::metadata()?;
+        validate_coverage(&meta)?;
+        let whole = ui_whole_targets(&meta)?;
+        for args in self.commands(&whole) {
             let mut cmd = crate::cargo();
             cmd.args(&args);
             crate::run(cmd, &format!("cargo {}", args.join(" ")))?;
@@ -293,18 +240,21 @@ impl Shard {
         Ok(())
     }
 
-    /// The cargo commands of this shard, each as its arguments after `cargo`. With `dedup`, the
-    /// packages that have `PORTABLE_TESTS` run with a `--skip` for each of those tests.
-    pub fn commands(self, dedup: bool) -> Vec<Vec<String>> {
+    /// The cargo commands of this shard, each as its arguments after `cargo`. `ui_whole_targets` are
+    /// the ui crate's whole-run test targets, as `ui_whole_targets` discovers them.
+    pub fn commands(self, ui_whole_targets: &[String]) -> Vec<Vec<String>> {
         match self {
             Shard::UiFilterA => {
                 let mut commands = vec![lib_and_it(UI_FILTERS_A.iter().copied())];
-                let mut whole = words(&["test", "--locked", "-p", UI_CRATE]);
-                for target in UI_TARGETS_WHOLE {
-                    whole.push("--test".to_owned());
-                    whole.push((*target).to_owned());
+                // With no whole targets, `cargo test -p <ui>` would also run the lib and `it` binaries again
+                if !ui_whole_targets.is_empty() {
+                    let mut whole = words(&["test", "--locked", "-p", UI_CRATE]);
+                    for target in ui_whole_targets {
+                        whole.push("--test".to_owned());
+                        whole.push(target.clone());
+                    }
+                    commands.push(whole);
                 }
-                commands.push(whole);
                 commands.push(words(&["test", "--doc", "--locked", "-p", UI_CRATE]));
                 commands
             }
@@ -314,20 +264,9 @@ impl Shard {
                 vec![lib_and_it(skips)]
             }
             Shard::EngineFormats => vec![package_tests(ENGINE_FORMATS)],
-            Shard::OtherCrates => package_commands(OTHER_CRATES, dedup),
+            Shard::OtherCrates => vec![package_tests(OTHER_CRATES)],
         }
     }
-}
-
-/// The on-Windows-or-full decision for this leg: `full_text` is the `CRAFT_CI_FULL_TESTS` value.
-/// `1` runs every test on every OS; `0` or unset skips the portable tests on Windows.
-pub fn dedup_for_host(full_text: Option<&str>) -> Result<bool, String> {
-    let full = match full_text {
-        None | Some("0") => false,
-        Some("1") => true,
-        Some(other) => return Err(format!("CRAFT_CI_FULL_TESTS must be 0 or 1, got `{other}`")),
-    };
-    Ok(cfg!(windows) && !full)
 }
 
 /// The package names of one cargo command: the values after each `-p`.
@@ -341,7 +280,7 @@ fn words(parts: &[&str]) -> Vec<String> {
 
 /// The ui crate's lib and `it` binaries, with `libtest_args` after `--`.
 fn lib_and_it<'a>(libtest_args: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut args = words(&["test", "--locked", "-p", UI_CRATE, "--lib", "--test", "it", "--"]);
+    let mut args = words(&["test", "--locked", "-p", UI_CRATE, "--lib", "--test", UI_IT_TARGET, "--"]);
     args.extend(libtest_args.into_iter().map(str::to_owned));
     args
 }
@@ -356,28 +295,126 @@ fn package_tests(packages: &[&str]) -> Vec<String> {
     args
 }
 
-/// The commands for `packages`. Without `dedup`, one `cargo test` for all of them. With it, the
-/// packages that have `PORTABLE_TESTS` run in one command with a `--skip` for each of those tests,
-/// and the rest run as before, so no other package is skipped.
-fn package_commands(packages: &[&str], dedup: bool) -> Vec<Vec<String>> {
-    let with_portable: Vec<&str> = packages.iter().copied().filter(|p| PORTABLE_TESTS.iter().any(|(package, _)| package == p)).collect();
-    if !dedup || with_portable.is_empty() {
-        return vec![package_tests(packages)];
+/// A workspace member and its targets, as `cargo metadata` lists them.
+struct Member {
+    name: String,
+    targets: Vec<Target>,
+}
+
+/// One target of a workspace member, with each kind it has (`lib`, `test`, `bin`, ...).
+struct Target {
+    name: String,
+    kinds: Vec<String>,
+}
+
+/// The ui target kinds the shard map covers. `lib`, `rlib` and `proc-macro` run in the lib split, and
+/// `test` in the `it` split or the whole-target run. `custom-build` and `example` run no tests under
+/// `cargo test`. Any other kind, such as `bin`, fails validation until the map covers it.
+const UI_COVERED_KINDS: &[&str] = &["lib", "rlib", "proc-macro", "test", "custom-build", "example"];
+
+/// The ui crate's shards: A, B and the rest, which split its lib and `it` binaries by module.
+const UI_SHARDS: [Shard; 3] = [Shard::UiFilterA, Shard::UiFilterB, Shard::UiRest];
+
+/// The ui crate's test target that the shards split by module, and so is not run whole.
+const UI_IT_TARGET: &str = "it";
+
+/// Checks the shard map against the workspace in `meta` (from `cargo metadata`), and fails naming the
+/// first problem. Every package but the ui crate must run in exactly one shard. That is the coverage
+/// unit for those packages, since `cargo test -p <package>` runs all of their targets.
+pub fn validate_coverage(meta: &Value) -> Result<(), String> {
+    let members = members(meta)?;
+    let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
+
+    for shard in SHARDS {
+        for package in shard.packages() {
+            if !names.contains(&package.as_str()) {
+                return Err(format!("shard {shard:?} names `{package}`, which is not a workspace member"));
+            }
+        }
     }
 
-    let rest: Vec<&str> = packages.iter().copied().filter(|p| !with_portable.contains(p)).collect();
-    let mut commands = Vec::new();
-    if !rest.is_empty() {
-        commands.push(package_tests(&rest));
+    for member in members.iter().filter(|member| member.name != UI_CRATE) {
+        let shards = shards_of(&member.name);
+        if shards.is_empty() {
+            return Err(format!("workspace member `{}` is in no shard; add it to a shard in xtask/src/shard.rs", member.name));
+        }
+        if shards.len() > 1 {
+            return Err(format!("workspace member `{}` is in {} shards ({shards:?}); it must be in exactly one", member.name, shards.len()));
+        }
     }
-    let mut portable = package_tests(&with_portable);
-    portable.push("--".to_owned());
-    for (_, test) in PORTABLE_TESTS.iter().filter(|(package, _)| with_portable.contains(package)) {
-        portable.push("--skip".to_owned());
-        portable.push((*test).to_owned());
+
+    let shards = shards_of(UI_CRATE);
+    if shards != UI_SHARDS {
+        return Err(format!("`{UI_CRATE}` is in shards {shards:?}, but the ui crate must be in {UI_SHARDS:?}"));
     }
-    commands.push(portable);
-    commands
+
+    let ui = find_ui(&members)?;
+    let it_count = ui.targets.iter().filter(|target| target.name == UI_IT_TARGET && is_test(target)).count();
+    if it_count != 1 {
+        return Err(format!("`{UI_CRATE}` must have exactly one test target named `{UI_IT_TARGET}`, found {it_count}"));
+    }
+    for target in &ui.targets {
+        for kind in &target.kinds {
+            if !UI_COVERED_KINDS.contains(&kind.as_str()) {
+                return Err(format!(
+                    "`{UI_CRATE}` target `{}` has kind `{kind}`, which the shard map does not cover; teach xtask/src/shard.rs about it first",
+                    target.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The ui crate's test targets that shard A runs whole: every test target except `it`, sorted by name.
+pub fn ui_whole_targets(meta: &Value) -> Result<Vec<String>, String> {
+    let members = members(meta)?;
+    let ui = find_ui(&members)?;
+    let mut whole: Vec<String> = ui.targets.iter().filter(|target| is_test(target) && target.name != UI_IT_TARGET).map(|target| target.name.clone()).collect();
+    whole.sort();
+    Ok(whole)
+}
+
+/// The shards whose commands test `package`.
+fn shards_of(package: &str) -> Vec<Shard> {
+    SHARDS.into_iter().filter(|shard| shard.packages().iter().any(|p| p == package)).collect()
+}
+
+fn find_ui(members: &[Member]) -> Result<&Member, String> {
+    members.iter().find(|member| member.name == UI_CRATE).ok_or_else(|| format!("the workspace has no `{UI_CRATE}` package"))
+}
+
+fn is_test(target: &Target) -> bool {
+    target.kinds.iter().any(|kind| kind == "test")
+}
+
+/// The workspace members in `meta`: the packages whose ids `workspace_members` lists.
+fn members(meta: &Value) -> Result<Vec<Member>, String> {
+    let ids: Vec<&str> = meta["workspace_members"].as_array().ok_or("cargo metadata has no workspace_members")?.iter().filter_map(Value::as_str).collect();
+    let packages = meta["packages"].as_array().ok_or("cargo metadata has no packages")?;
+
+    let members: Vec<Member> = packages.iter().filter(|pkg| pkg["id"].as_str().is_some_and(|id| ids.contains(&id))).map(member).collect::<Result<_, _>>()?;
+    if members.len() != ids.len() {
+        return Err(format!("cargo metadata lists {} workspace members but {} packages for them", ids.len(), members.len()));
+    }
+    Ok(members)
+}
+
+fn member(pkg: &Value) -> Result<Member, String> {
+    let name = text(pkg, "name")?.to_owned();
+    let targets = pkg["targets"].as_array().ok_or_else(|| format!("cargo metadata: `{name}` has no targets"))?;
+
+    let mut parsed = Vec::new();
+    for target in targets {
+        let kinds: Vec<String> = target["kind"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        parsed.push(Target { name: text(target, "name")?.to_owned(), kinds });
+    }
+    Ok(Member { name, targets: parsed })
+}
+
+/// A string field of a `cargo metadata` object.
+fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, String> {
+    value[field].as_str().ok_or_else(|| format!("cargo metadata: a {field} is missing"))
 }
 
 #[cfg(test)]
@@ -390,16 +427,42 @@ mod tests {
         shard.packages()
     }
 
-    /// The shards whose commands test `package`.
-    fn in_shards(package: &str) -> Vec<Shard> {
-        SHARDS.into_iter().filter(|shard| packages(*shard).iter().any(|p| p == package)).collect()
+    /// A `cargo metadata` target of `kind` named `name`, with a `src_path` in its directory.
+    fn target(package: &str, name: &str, kind: &str) -> Value {
+        serde_json::json!({ "name": name, "kind": [kind], "src_path": format!("crates/{package}/tests/{name}/main.rs") })
     }
 
-    /// The `--skip` tests of one command: the arguments after `--`, in pairs of `--skip` and a test.
-    fn skips(args: &[String]) -> Vec<String> {
-        let libtest = args.iter().position(|arg| arg == "--").map_or(&[][..], |at| &args[at + 1..]);
-        libtest.chunks(2).map(|pair| pair[1].clone()).collect()
+    /// A `cargo metadata` package named `name` with `targets`, and the id `workspace_members` lists.
+    fn package(name: &str, targets: Vec<Value>) -> Value {
+        serde_json::json!({ "id": format!("path+file:///ws/{name}#0.1.0"), "name": name, "targets": targets })
     }
+
+    /// Synthetic `cargo metadata` for a workspace of every package the shard map names. The ui crate
+    /// has `ui_targets` as `(name, kind)` pairs; `extra` adds members and `omit` drops packages.
+    fn workspace(ui_targets: &[(&str, &str)], extra: &[&str], omit: &[&str]) -> Value {
+        let mut names: Vec<String> = SHARDS.into_iter().flat_map(packages).collect();
+        names.sort();
+        names.dedup();
+        names.retain(|name| !omit.contains(&name.as_str()));
+        names.extend(extra.iter().map(|name| (*name).to_owned()));
+
+        let packages: Vec<Value> = names
+            .iter()
+            .map(|name| {
+                if name == UI_CRATE {
+                    let targets = ui_targets.iter().map(|(target_name, kind)| target(name, target_name, kind)).collect();
+                    package(name, targets)
+                } else {
+                    package(name, vec![target(name, "lib", "lib")])
+                }
+            })
+            .collect();
+        let ids: Vec<Value> = packages.iter().map(|pkg| pkg["id"].clone()).collect();
+        serde_json::json!({ "workspace_members": ids, "packages": packages })
+    }
+
+    /// The ui crate's targets of a healthy workspace: its lib, its `it` binary and one whole target.
+    const HEALTHY_UI: &[(&str, &str)] = &[("texturecraft_ui_egui", "lib"), ("it", "test"), ("autosave_files", "test")];
 
     /// Whether libtest would run `name` under `filters`: a substring match on any filter.
     fn libtest_matches(name: &str, filters: &[&str]) -> bool {
@@ -423,25 +486,8 @@ mod tests {
     }
 
     #[test]
-    fn ui_other_targets_are_exactly_the_test_files() {
-        let dir = crate::root().join("crates/ui-egui/tests");
-        let mut files: Vec<String> = std::fs::read_dir(&dir)
-            .expect("ui-egui tests directory")
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
-            .filter_map(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
-            .collect();
-        files.sort();
-
-        let mut listed: Vec<String> = UI_TARGETS_WHOLE.iter().map(|target| (*target).to_owned()).collect();
-        listed.sort();
-        assert_eq!(listed, files);
-    }
-
-    #[test]
     fn rest_shard_skips_exactly_the_filters_of_shards_a_and_b() {
-        let args = &Shard::UiRest.commands(false)[0];
+        let args = &Shard::UiRest.commands(&[])[0];
         let libtest_args = &args[args.iter().position(|arg| arg == "--").expect("libtest separator") + 1..];
 
         let pairs: Vec<(&str, &str)> = libtest_args.chunks(2).map(|pair| (pair[0].as_str(), pair[1].as_str())).collect();
@@ -482,71 +528,71 @@ mod tests {
     }
 
     #[test]
-    fn portable_entries_are_named_tests_of_a_shard_package() {
-        let mut seen = std::collections::HashSet::new();
-        assert!(!PORTABLE_TESTS.is_empty());
-        for (package, test) in PORTABLE_TESTS {
-            assert!(seen.insert((package, test)), "{package} {test} is listed twice");
-            assert!(test.contains("::"), "{test} is not a test path");
-            let shards = in_shards(package);
-            assert_eq!(shards.len(), 1, "{package} runs in {shards:?}");
+    fn a_directory_test_target_is_discovered_and_run_whole_by_shard_a() {
+        let ui_targets = [("texturecraft_ui_egui", "lib"), ("it", "test"), ("autosave_files", "test"), ("new_dir_target", "test")];
+        let meta = workspace(&ui_targets, &[], &[]);
 
-            // A name that matches no function would skip nothing, so each must name one in the package
-            let dir = crate::root().join("crates").join(package.trim_start_matches("texturecraft-")).join("src");
-            let function = test.rsplit("::").next().expect("a test path has a last segment");
-            assert!(source_defines(&dir, &format!("fn {function}(")), "{test} names no test function in {package}");
-        }
+        validate_coverage(&meta).expect("a healthy workspace passes validation");
+        let whole = ui_whole_targets(&meta).expect("ui whole targets");
+
+        assert_eq!(whole, ["autosave_files", "new_dir_target"]);
+        let commands = Shard::UiFilterA.commands(&whole);
+        assert!(commands.iter().any(|args| args.windows(2).any(|pair| pair[0] == "--test" && pair[1] == "new_dir_target")));
     }
 
     #[test]
-    fn no_portable_entry_is_a_whole_crate() {
+    fn a_workspace_member_in_no_shard_fails_validation() {
+        let meta = workspace(HEALTHY_UI, &["texturecraft-new"], &[]);
+
+        let error = validate_coverage(&meta).expect_err("an unsharded member must fail");
+        assert!(error.contains("texturecraft-new"), "{error}");
+    }
+
+    #[test]
+    fn a_shard_naming_a_non_member_fails_validation() {
+        let meta = workspace(HEALTHY_UI, &[], &["xtask"]);
+
+        let error = validate_coverage(&meta).expect_err("a shard naming a non-member must fail");
+        assert!(error.contains("xtask"), "{error}");
+    }
+
+    #[test]
+    fn a_bin_target_on_the_ui_crate_fails_validation_naming_it() {
+        let mut ui_targets = HEALTHY_UI.to_vec();
+        ui_targets.push(("texturecraft_ui_helper", "bin"));
+        let meta = workspace(&ui_targets, &[], &[]);
+
+        let error = validate_coverage(&meta).expect_err("an uncovered test-bearing kind must fail");
+        assert!(error.contains(UI_CRATE) && error.contains("texturecraft_ui_helper") && error.contains("bin"), "{error}");
+    }
+
+    #[test]
+    fn a_ui_crate_without_its_it_target_fails_validation() {
+        let meta = workspace(&[("texturecraft_ui_egui", "lib"), ("autosave_files", "test")], &[], &[]);
+
+        assert!(validate_coverage(&meta).is_err());
+    }
+
+    #[test]
+    fn the_real_workspace_passes_validation_and_runs_its_ui_test_targets_whole() {
         let meta = crate::metadata().expect("cargo metadata");
-        let members: Vec<String> = layers::from_metadata(&meta).expect("workspace members").into_iter().map(|member| member.name).collect();
-        for (package, test) in PORTABLE_TESTS {
-            assert!(members.contains(&(*package).to_owned()), "{package} is not a workspace member");
-            assert!(!members.iter().any(|member| member.as_str() == *test), "{test} is a crate name");
-        }
-    }
+        validate_coverage(&meta).expect("the shard map covers the workspace");
+        let whole = ui_whole_targets(&meta).expect("ui whole targets");
 
-    #[test]
-    fn dedup_skips_exactly_the_portable_tests_and_no_other_shard_changes() {
-        let commands = Shard::OtherCrates.commands(true);
-        let skipped: Vec<String> = commands.iter().flat_map(|args| skips(args)).collect();
-        let listed: Vec<String> = PORTABLE_TESTS.iter().map(|(_, test)| (*test).to_owned()).collect();
-        assert_eq!(skipped, listed);
+        // The expected list comes from the raw metadata, not from the discovery code under test
+        let packages = meta["packages"].as_array().expect("packages");
+        let ui = packages.iter().find(|pkg| pkg["name"] == UI_CRATE).expect("the ui package");
+        let mut expected: Vec<String> = ui["targets"]
+            .as_array()
+            .expect("ui targets")
+            .iter()
+            .filter(|target| target["kind"].as_array().is_some_and(|kinds| kinds.iter().any(|kind| kind == "test")))
+            .filter(|target| target["name"] != UI_IT_TARGET)
+            .filter_map(|target| target["name"].as_str().map(str::to_owned))
+            .collect();
+        expected.sort();
 
-        // Each package still runs exactly once; only the portable packages' command carries skips
-        let run: Vec<String> = commands.iter().flat_map(|args| package_args(args)).collect();
-        assert_eq!(run.len(), OTHER_CRATES.len());
-        for package in OTHER_CRATES {
-            assert_eq!(run.iter().filter(|p| p.as_str() == *package).count(), 1, "{package}");
-        }
-
-        assert!(Shard::OtherCrates.commands(false).iter().all(|args| skips(args).is_empty()));
-        for shard in [Shard::UiFilterA, Shard::UiFilterB, Shard::UiRest, Shard::EngineFormats] {
-            assert_eq!(shard.commands(true), shard.commands(false), "{shard:?}");
-        }
-    }
-
-    #[test]
-    fn full_tests_env_chooses_dedup_and_rejects_other_values() {
-        assert_eq!(dedup_for_host(Some("1")), Ok(false));
-        assert_eq!(dedup_for_host(Some("0")), Ok(cfg!(windows)));
-        assert_eq!(dedup_for_host(None), Ok(cfg!(windows)));
-        assert!(dedup_for_host(Some("true")).is_err());
-        assert!(dedup_for_host(Some("")).is_err());
-    }
-
-    /// Whether any `.rs` file under `dir` contains `needle`.
-    fn source_defines(dir: &std::path::Path, needle: &str) -> bool {
-        let Ok(entries) = std::fs::read_dir(dir) else { return false };
-        entries.filter_map(Result::ok).any(|entry| {
-            let path = entry.path();
-            if path.is_dir() {
-                source_defines(&path, needle)
-            } else {
-                path.extension().is_some_and(|ext| ext == "rs") && std::fs::read_to_string(&path).is_ok_and(|text| text.contains(needle))
-            }
-        })
+        assert!(!whole.is_empty());
+        assert_eq!(whole, expected);
     }
 }

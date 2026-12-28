@@ -18,8 +18,8 @@ commands:
   wasm            cargo check --target wasm32-unknown-unknown for the wasm crates and the web app
   ci              fmt --check, layers, clippy -D warnings, test, wasm (stops at the first failure)
   ci --lint       fmt --check, layers, clippy -D warnings, wasm (the lint leg; wasm not run on Windows)
-  ci --shard      the test shard GATE_SHARD of GATE_SHARDS (xtask/src/shard.rs); on Windows
-                  skips the portable tests Linux runs, unless CRAFT_CI_FULL_TESTS=1
+  ci --shard      the test shard GATE_SHARD of GATE_SHARDS (xtask/src/shard.rs), after checking
+                  the shard map against cargo metadata
   version [set X.Y.Z[-pre]]
                   print the workspace version, or set it (Cargo.toml + Cargo.lock)
   ico <out.ico> <in.png>...
@@ -187,14 +187,8 @@ fn cmd_ci(rest: &[&str]) -> Result<(), String> {
             let gate_shard = std::env::var("GATE_SHARD").ok();
             let gate_shards = std::env::var("GATE_SHARDS").ok();
             let shard = shard::Shard::from_gate_env(gate_shard.as_deref(), gate_shards.as_deref())?;
-            let full_text = match std::env::var("CRAFT_CI_FULL_TESTS") {
-                Ok(text) => Some(text),
-                Err(std::env::VarError::NotPresent) => None,
-                Err(e) => return Err(format!("CRAFT_CI_FULL_TESTS: {e}")),
-            };
-            let dedup = shard::dedup_for_host(full_text.as_deref())?;
-            eprintln!("\n=== ci: shard {shard:?} (Windows portable dedup: {dedup}) ===");
-            shard.run(dedup)
+            eprintln!("\n=== ci: shard {shard:?} ===");
+            shard.run()
         }
         _ => Err(format!("ci: unknown option(s) {rest:?}; see `cargo xtask help`")),
     }
