@@ -7,7 +7,7 @@ use craft::behavior::IconId;
 use craft::behavior::overlay::{Align, Side};
 use craft::theme::ControlSize;
 use craft::ui::buttons::{Button, IconButton, PopupMark, ToggleButton};
-use craft::ui::choice::{Checkbox, Segmented, Switch};
+use craft::ui::choice::{Segmented, Switch};
 use craft::ui::contract::overlay::{Anchor, Place};
 use craft::ui::contract::{Bind, Entry, Gap, LeastWidth, MemoProps, Props, Remember, Show, ShowContainer, Sizing, Trigger};
 use craft::ui::display::{Picture, PictureSize};
@@ -413,10 +413,10 @@ fn projection_rows(ui: &mut Ui, queue: &Queue, brush: &BrushSettings) {
     // Keep the preview outside the field so only the switch inherits the field's label.
     let mut toggled = None;
     Row::new().gap(Gap::Tight).show(ui, |ui, _| {
-        Picture::painter(t("Backface culling"), ThumbAspect::SQUARE, move |cx, rect| backface_picture(cx, rect, culled)).show(ui);
         Field::new(t("Backface culling")).sizing(Sizing::Content).show(ui, |ui, _| {
             toggled = Switch::new(Bind::given(culled)).size(ControlSize::Sm).show(ui).value().copied();
         });
+        Picture::painter(t("Backface culling"), ThumbAspect::SQUARE, move |cx, rect| backface_picture(cx, rect, culled)).show(ui);
     });
     if let Some(next) = toggled {
         queue.push(json!({"backfaceCulling": next}));
@@ -424,11 +424,10 @@ fn projection_rows(ui: &mut Ui, queue: &Queue, brush: &BrushSettings) {
 
     // Faces only fade towards their edge while backfaces are culled
     let (from, to) = brush.angle_fade;
-    if let Some(value) = fade_row(ui, "Angle fade from", from, culled) {
-        queue.push(json!({"angleFade": [value, to]}));
-    }
-    if let Some(value) = fade_row(ui, "Angle fade to", to, culled) {
-        queue.push(json!({"angleFade": [from, value]}));
+    let start = fade_row(ui, "Angle fade from", from, culled);
+    let end = fade_row(ui, "Angle fade to", to, culled);
+    if start.is_some() || end.is_some() {
+        queue.push(json!({"angleFade": [start.unwrap_or(f64::from(from)), end.unwrap_or(f64::from(to))]}));
     }
 
     let spaces = [Entry::new(0u8, t("Object")), Entry::new(1, t("Viewport"))];
