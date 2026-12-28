@@ -19,7 +19,9 @@ jobs:
   cache-prune:
     name: cache prune
     # A fork's pull request from a branch named main also matches `branches`.
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    # Pushes and the nightly schedule both save a rolling entry on main; prune after either, so a
+    # scheduled replacement the gate's own cache-replace job missed still gets cleaned up.
+    if: (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
     timeout-minutes: 10
     runs-on: ubuntu-24.04
     permissions:
