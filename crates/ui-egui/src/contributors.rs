@@ -51,11 +51,8 @@ static CREDITS: LazyLock<Credits> = LazyLock::new(|| {
                 .active(account.first_commit, account.last_commit)
         })
         .collect();
-    let models: Vec<_> = snapshot
-        .models
-        .into_iter()
-        .map(|m| ModelCredit::new(m.company, m.model, m.version).work(m.commits, m.lines_added, m.lines_deleted))
-        .collect();
+    let models: Vec<_> =
+        snapshot.models.into_iter().map(|m| ModelCredit::new(m.company, m.model, m.version).work(m.commits, m.lines_added, m.lines_deleted)).collect();
     Credits::new(people, models, snapshot.commits)
 });
 
