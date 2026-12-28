@@ -13,7 +13,11 @@ on:
   # `labeled` so adding the `full-ci` label starts a run of every leg.
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-  workflow_dispatch:
+  # No workflow_dispatch: the shared gate saves its cache entry on a manual run against main and
+  # no input disables that, so a manual run cannot be honestly read-only. Cache refresh happens on
+  # pushes to main and the nightly schedule; manual validation goes through a pull request (the
+  # full-ci label forces every leg). Restore dispatch when the shared gate can disable cache
+  # saving for manual runs.
 
 permissions:
   contents: read
@@ -29,11 +33,9 @@ jobs:
   # needs `actions: write` to delete cache entries, and only this job grants it; the shared
   # workflow's validation jobs set their own read-only permissions, and its cache-mutation jobs
   # already refuse pull-request events. Pull requests and manual runs use the read-only job below,
-  # so no untrusted or manual run executes with write authority. One limit stays: the shared gate
-  # still saves its cache entry on a manual run against main (cache writes need no write grant),
-  # and no input disables that; cache refresh is meant to happen on push and schedule events.
+  # so no pull-request run executes with write authority.
   gate:
-    if: github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     permissions:
       contents: read
       actions: write
@@ -92,14 +94,14 @@ jobs:
       timeout-minutes: 100
       gate-timeout-minutes: 90
 
-  # Pull requests and manual runs: the same gate call with read-only permissions. The job name is
+  # Pull requests: the same gate call with read-only permissions. The job name is
   # `gate`, so check names match the trusted job exactly; the two jobs' conditions are
   # complementary, so exactly one of them runs per event. The `with:` blocks must stay identical:
   # an xtask test compares them.
   gate-readonly:
     name: gate
     # Any label other than `full-ci` skips the run.
-    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+    if: github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     permissions:
       contents: read
     uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
@@ -162,7 +164,10 @@ jobs:
   # protection or a merge queue can require a single check that means everything passed.
   result:
     name: CI result
-    if: ${{ !cancelled() }}
+    # A label other than full-ci runs no gate job; this job skips with them, so that event
+    # produces no aggregate check at all instead of a passing one. The previous run's result
+    # for the head stands.
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
     needs: [gate, gate-readonly]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -177,13 +182,12 @@ jobs:
         run: |
           set -uo pipefail
           echo "trusted gate: $TRUSTED; read-only gate: $READONLY"
-          # Exactly one gate job runs per event; the other is skipped. A labelled run that skips
-          # both (any label other than full-ci) is not a gate result and passes here.
-          if [ "$TRUSTED" = success ] || [ "$READONLY" = success ]; then
+          # Exactly one gate job runs per event; the other is skipped. Both skipped outside the
+          # label case this job already excludes is a wiring error, not a pass.
+          if [ "$TRUSTED" = success ] && [ "$READONLY" = skipped ]; then
             exit 0
           fi
-          if [ "$TRUSTED" = skipped ] && [ "$READONLY" = skipped ]; then
-            echo "No gate job ran for this event."
+          if [ "$READONLY" = success ] && [ "$TRUSTED" = skipped ]; then
             exit 0
           fi
           echo "::error::the gate did not pass (trusted: $TRUSTED, read-only: $READONLY)"
