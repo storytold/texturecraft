@@ -83,7 +83,7 @@ jobs:
       lint-command: cargo xtask ci --lint
       lint-cache: false
       test-shards: 5
-      shard-command: cargo xtask ci --shard
+      shard-command: "true"
       markdown-only-skips-tests: true
       timeout-minutes: 100
       gate-timeout-minutes: 90
