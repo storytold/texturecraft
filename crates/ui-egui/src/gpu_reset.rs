@@ -153,7 +153,7 @@ fn save_copy_after(app: &mut TextureCraftApp, folder: &Path, stop_cooks: impl Fn
         }
     };
 
-    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    texturecraft_engine::autosave_cmds::create_folder(folder).map_err(|error| error.to_string())?;
     let path = app.autosave_path(folder).map_err(|error| error.to_string())?;
     let saved = app.session.path.as_deref().map(Path::new);
     let run = app.session_marker.as_ref().map(|marker| marker.id());

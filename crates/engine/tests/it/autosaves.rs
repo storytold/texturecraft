@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use texturecraft_engine::autosave_cmds::record_origin;
+use texturecraft_engine::copy_claim::CopyClaim;
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::session_marker::SessionMarker;
 use texturecraft_engine::{Session, execute};
@@ -147,6 +148,32 @@ fn only_a_run_that_ended_without_retiring_its_marker_is_claimed_once() {
     assert_eq!(SessionMarker::claim_interrupted(&folder).unwrap().len(), 1, "an unresolved marker is offered again");
     running.retire().unwrap();
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// The copies hold unsaved work, so whichever step makes the folder, other accounts cannot open it
+#[cfg(unix)]
+#[test]
+fn a_new_autosave_folder_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    let marked = root.path().join("marked").join("autosave");
+    let _marker = SessionMarker::start(&marked).unwrap();
+    assert_eq!(mode(&marked) & 0o077, 0, "made for the session marker: {:o}", mode(&marked));
+
+    let claimed = root.path().join("claimed").join("autosave");
+    let _claim = CopyClaim::take(&claimed.join("copy.tcraft")).unwrap().unwrap();
+    assert_eq!(mode(&claimed) & 0o077, 0, "made for a copy: {:o}", mode(&claimed));
+
+    // A folder that is already there keeps the mode someone gave it
+    let shared = root.path().join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let before = mode(&shared);
+    let _marker = SessionMarker::start(&shared).unwrap();
+    assert_eq!(mode(&shared), before);
 }
 
 #[test]

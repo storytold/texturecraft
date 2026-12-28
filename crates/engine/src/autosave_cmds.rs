@@ -76,7 +76,7 @@ fn folder_of(session: &Session, params: &Value, command: &str) -> Result<std::pa
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::autosave_copy::AutosaveCopy;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{copies, current_copy_version, held_by_another_run, is_current_copy, newer_copies_of, record_origin, recovery_copies};
+pub use native::{copies, create_folder, current_copy_version, held_by_another_run, is_current_copy, newer_copies_of, record_origin, recovery_copies};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -102,6 +102,17 @@ mod native {
     const MAX_RECORD_BYTES: u64 = 64 << 10;
     /// The most copies listed
     const MAX_COPIES: usize = 10_000;
+
+    /// Make the autosave `folder` unless it is there. On Unix every folder made here is owner-only: the copies hold
+    /// unsaved work, and with the default mode other accounts on the computer could read them. A folder that is
+    /// already there keeps its mode
+    pub fn create_folder(folder: &Path) -> std::io::Result<()> {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(folder)
+    }
 
     /// Record beside the autosave `copy` the project file `saved_project` it was made from (None: never saved) and the
     /// app run `session` that wrote it

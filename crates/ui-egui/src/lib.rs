@@ -1617,7 +1617,7 @@ impl TextureCraftApp {
         let target = path.clone();
         let spawned = std::thread::Builder::new().name("texturecraft-autosave".into()).spawn(move || {
             let _claim = claim;
-            let result = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| {
+            let result = texturecraft_engine::autosave_cmds::create_folder(&dir).map_err(|e| e.to_string()).and_then(|_| {
                 // The record goes first: a run that ends between the two writes still finds its copy under its name
                 let recorded = texturecraft_engine::autosave_cmds::record_origin(&path, saved_project.as_deref(), run.as_deref());
 

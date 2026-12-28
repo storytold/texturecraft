@@ -68,7 +68,7 @@ impl CopyClaim {
     /// Claim the name of `copy`, making its folder if needed; None while another holder has it
     pub fn take(copy: &Path) -> io::Result<Option<Self>> {
         if let Some(folder) = copy.parent() {
-            std::fs::create_dir_all(folder)?;
+            crate::autosave_cmds::create_folder(folder)?;
         }
 
         let path = copy.with_extension(CLAIM_EXT);
