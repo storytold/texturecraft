@@ -25,15 +25,81 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Trusted runs only: pushes to main and the nightly schedule. `cache-replace` in the shared gate
+  # needs `actions: write` to delete cache entries, and only this job grants it; the shared
+  # workflow's validation jobs set their own read-only permissions, and its cache-mutation jobs
+  # already refuse pull-request events. Pull requests and manual runs use the read-only job below,
+  # so no untrusted or manual run executes with write authority.
   gate:
-    # Any label other than `full-ci` skips the run.
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
-    # `cache-replace` below needs `actions: write` to delete cache entries. In gate.yml, the
-    # `main CI turn` and `cache replace` jobs inherit it; the others set their own permissions.
+    if: github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch'
     permissions:
       contents: read
       actions: write
     # Tracks @main so suite-wide CI fixes reach every app without a PR in each repository.
+    uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
+    with:
+      # Same craft-fonts commit as release.yml.
+      craft-fonts-ref: aced4137c022f1f587624d48e81ec77e1914a9cc
+      # Keep the compiled workspace crates between runs as a rolling entry, so a pull request's
+      # build recompiles only the crates its changes reach. Measured before this change: PR CI
+      # median about 102 minutes, Windows gate median about 110 minutes.
+      cache-workspace-crates: true
+      # Each main run saves a new rolling entry; this job deletes the one it replaced as soon as the
+      # saving job ends, so the branch does not hold two entries while the legs run.
+      # cache-prune.yml still runs after each attempt and removes any entry this job missed.
+      cache-replace: true
+      # The nightly run restores no dependency cache and builds everything from source, the safety
+      # net for the restored source mtimes and a fresh start for the rolling entry.
+      cold-build: ${{ github.event_name == 'schedule' }}
+      # Keeps the rolling entry under the repository's 10 GB Actions cache budget (see
+      # cache-prune.yml). Libraries and build scripts stay in it; only the executables go first.
+      cache-max-size: "3"
+      # The app shell and binaries depend on nearly the whole workspace, so almost every change
+      # rebuilds their test executables anyway; keeping them only costs cache space and restore time.
+      # texturecraft-ui-egui is not listed, so its executables stay in the entry.
+      cache-drop-executables: texturecraft texturecraft-cli texturecraft-web
+      # No line tables in the dev profile: they only grow the build and the cache entry. A panic
+      # still names its file and line.
+      dev-debug: "0"
+      # The test binaries carry no debug info and no symbols, so they are smaller to link and store.
+      # A panic still names its file and line.
+      dev-strip: true
+      os: '["ubuntu-24.04","windows-latest"]'
+      # A pull request runs the Windows leg only when it can change platform behaviour: a crate with
+      # platform cfg code or one that depends on it, the build setup, or a non-documentation file
+      # outside the crates (actions/select-platforms). Pushes to main and the full-ci label run both
+      # legs. A workflow that runs in no pull request (release, nightly, notify) and the nightly
+      # signing policy and key are not build setup, so changing them alone runs Linux only.
+      select-os: '["windows-latest"]'
+      select-inert-workflows: true
+      select-inert-paths: |
+        .github/nightly-signing-policy.json
+        .github/nightly-linux-signing-key.asc
+      # xtask ci runs cargo test (including doctests), not cargo nextest.
+      tools: ""
+      packages: >-
+        libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+        libgtk-3-dev
+      # Speed sweep (issue #1464). Lint runs on its own leg; tests run as five shard legs per runner
+      # (xtask/src/shard.rs). Kept apart from the other inputs so a companion cache change merges cleanly.
+      lint-command: cargo xtask ci --lint
+      lint-cache: false
+      test-shards: 5
+      shard-command: cargo xtask ci --shard
+      markdown-only-skips-tests: true
+      timeout-minutes: 100
+      gate-timeout-minutes: 90
+
+  # Pull requests and manual runs: the same gate call with read-only permissions. The job name is
+  # `gate`, so check names match the trusted job exactly; the two jobs' conditions are
+  # complementary, so exactly one of them runs per event. The `with:` blocks must stay identical:
+  # an xtask test compares them.
+  gate-readonly:
+    name: gate
+    # Any label other than `full-ci` skips the run.
+    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+    permissions:
+      contents: read
     uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
     with:
       # Same craft-fonts commit as release.yml.
