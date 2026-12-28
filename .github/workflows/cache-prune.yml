@@ -1,10 +1,11 @@
 name: Cache prune
 
 # Keeps one rolling gate entry on main, so the repository stays within its 10 GB Actions cache
-# budget, where GitHub evicts entries a run still needs. Each main CI attempt's `cache warm` leg
-# saves a new rolling entry; this deletes the entry it replaced once the attempt ends. It runs once
-# after every attempt, re-runs of failed jobs and canceled runs included (craft-common-actions
-# actions/cache-prune).
+# budget, where GitHub evicts entries a run still needs. Each main CI attempt saves a new rolling
+# entry from its gate legs (ci.yml sets no warm-command, so there is no `cache warm` leg), and the
+# gate's `cache replace` job deletes the entry it replaced as soon as the saving leg ends. This
+# workflow runs once after every attempt, re-runs of failed jobs and canceled runs included, and
+# deletes any replaced entry that job missed (craft-common-actions actions/cache-prune).
 on:
   workflow_run:
     workflows: [CI]

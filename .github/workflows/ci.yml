@@ -1,28 +1,67 @@
 name: CI
 
 # Quality gates for every push to main and every pull request (`cargo xtask ci`), through the
-# suite's shared gate workflow in craft-common-actions.
+# suite's shared gate workflow in craft-common-actions. Every night the gate runs a cold build:
+# the safety net for the workspace crates it keeps between runs (`cache-workspace-crates`), and a
+# fresh start for that cache entry.
 on:
   push:
     branches: [main]
+  schedule:
+    # Nightly, in UTC: runs the cold build.
+    - cron: "53 3 * * *"
+  # `labeled` so adding the `full-ci` label starts a run of every leg.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to a PR branch cancels its older run; every push to main runs to the end.
+# A newer push to a PR branch cancels its older run; every push to main runs to the end. Adding
+# any label other than `full-ci` gets a group of its own, so it never cancels a real run.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ci-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gate:
+    # Any label other than `full-ci` skips the run.
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    # `cache-replace` below needs `actions: write` to delete cache entries. In gate.yml, the
+    # `main CI turn` and `cache replace` jobs inherit it; the others set their own permissions.
+    permissions:
+      contents: read
+      actions: write
     # Tracks @main so suite-wide CI fixes reach every app without a PR in each repository.
     uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
     with:
       # Same craft-fonts commit as release.yml.
       craft-fonts-ref: aced4137c022f1f587624d48e81ec77e1914a9cc
+      # Keep the compiled workspace crates between runs as a rolling entry, so a pull request's
+      # build recompiles only the crates its changes reach. Measured before this change: PR CI
+      # median about 102 minutes, Windows gate median about 110 minutes.
+      cache-workspace-crates: true
+      # Each main run saves a new rolling entry; this job deletes the one it replaced as soon as the
+      # saving job ends, so the branch does not hold two entries while the legs run.
+      # cache-prune.yml still runs after each attempt and removes any entry this job missed.
+      cache-replace: true
+      # The nightly run restores no dependency cache and builds everything from source, the safety
+      # net for the restored source mtimes and a fresh start for the rolling entry.
+      cold-build: ${{ github.event_name == 'schedule' }}
+      # Keeps the rolling entry under the repository's 10 GB Actions cache budget (see
+      # cache-prune.yml). Libraries and build scripts stay in it; only the executables go first.
+      cache-max-size: "3"
+      # The app shell and binaries depend on nearly the whole workspace, so almost every change
+      # rebuilds their test executables anyway; keeping them only costs cache space and restore time.
+      # texturecraft-ui-egui is not listed, so its executables stay in the entry.
+      cache-drop-executables: texturecraft texturecraft-cli texturecraft-web
+      # No line tables in the dev profile: they only grow the build and the cache entry. A panic
+      # still names its file and line.
+      dev-debug: "0"
+      # The test binaries carry no debug info and no symbols, so they are smaller to link and store.
+      # A panic still names its file and line.
+      dev-strip: true
       os: '["ubuntu-24.04","windows-latest"]'
       # A pull request runs the Windows leg only when it can change platform behaviour: a crate with
       # platform cfg code or one that depends on it, the build setup, or a non-documentation file
