@@ -301,16 +301,20 @@ struct Member {
     targets: Vec<Target>,
 }
 
-/// One target of a workspace member, with each kind it has (`lib`, `test`, `bin`, ...).
+/// One target of a workspace member, with each kind it has (`lib`, `test`, `bin`, ...) and whether
+/// Cargo runs tests from it (the metadata `test` flag).
 struct Target {
     name: String,
     kinds: Vec<String>,
+    test: bool,
 }
 
-/// The ui target kinds the shard map covers. `lib`, `rlib` and `proc-macro` run in the lib split, and
-/// `test` in the `it` split or the whole-target run. `custom-build` and `example` run no tests under
-/// `cargo test`. Any other kind, such as `bin`, fails validation until the map covers it.
-const UI_COVERED_KINDS: &[&str] = &["lib", "rlib", "proc-macro", "test", "custom-build", "example"];
+/// The ui target kinds whose tests the shard map runs: `lib`, `rlib` and `proc-macro` in the lib
+/// split, and `test` in the `it` split or the whole-target run. A ui target of any other kind that
+/// Cargo runs tests from -- a `bin`, a `bench`, an `example` with `test = true`, or a kind this map
+/// does not know -- fails validation until the map covers it. Kinds Cargo runs no tests from, such
+/// as `custom-build` or an example without `test = true`, need no coverage.
+const UI_TEST_KINDS: &[&str] = &["lib", "rlib", "proc-macro", "test"];
 
 /// The ui crate's shards: A, B and the rest, which split its lib and `it` binaries by module.
 const UI_SHARDS: [Shard; 3] = [Shard::UiFilterA, Shard::UiFilterB, Shard::UiRest];
@@ -354,10 +358,13 @@ pub fn validate_coverage(meta: &Value) -> Result<(), String> {
         return Err(format!("`{UI_CRATE}` must have exactly one test target named `{UI_IT_TARGET}`, found {it_count}"));
     }
     for target in &ui.targets {
+        if !target.test {
+            continue;
+        }
         for kind in &target.kinds {
-            if !UI_COVERED_KINDS.contains(&kind.as_str()) {
+            if !UI_TEST_KINDS.contains(&kind.as_str()) {
                 return Err(format!(
-                    "`{UI_CRATE}` target `{}` has kind `{kind}`, which the shard map does not cover; teach xtask/src/shard.rs about it first",
+                    "`{UI_CRATE}` target `{}` has kind `{kind}` and Cargo runs tests from it, which the shard map does not cover; teach xtask/src/shard.rs about it first",
                     target.name
                 ));
             }
@@ -407,7 +414,8 @@ fn member(pkg: &Value) -> Result<Member, String> {
     let mut parsed = Vec::new();
     for target in targets {
         let kinds: Vec<String> = target["kind"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
-        parsed.push(Target { name: text(target, "name")?.to_owned(), kinds });
+        let test = target["test"].as_bool().unwrap_or(false);
+        parsed.push(Target { name: text(target, "name")?.to_owned(), kinds, test });
     }
     Ok(Member { name, targets: parsed })
 }
@@ -429,7 +437,11 @@ mod tests {
 
     /// A `cargo metadata` target of `kind` named `name`, with a `src_path` in its directory.
     fn target(package: &str, name: &str, kind: &str) -> Value {
-        serde_json::json!({ "name": name, "kind": [kind], "src_path": format!("crates/{package}/tests/{name}/main.rs") })
+        target_with_test(package, name, kind, matches!(kind, "lib" | "test" | "bin" | "bench"))
+    }
+
+    fn target_with_test(package: &str, name: &str, kind: &str, test: bool) -> Value {
+        serde_json::json!({ "name": name, "kind": [kind], "test": test, "src_path": format!("crates/{package}/tests/{name}/main.rs") })
     }
 
     /// A `cargo metadata` package named `name` with `targets`, and the id `workspace_members` lists.
@@ -440,6 +452,10 @@ mod tests {
     /// Synthetic `cargo metadata` for a workspace of every package the shard map names. The ui crate
     /// has `ui_targets` as `(name, kind)` pairs; `extra` adds members and `omit` drops packages.
     fn workspace(ui_targets: &[(&str, &str)], extra: &[&str], omit: &[&str]) -> Value {
+        workspace_with(ui_targets, &[], extra, omit)
+    }
+
+    fn workspace_with(ui_targets: &[(&str, &str)], ui_extra: &[Value], extra: &[&str], omit: &[&str]) -> Value {
         let mut names: Vec<String> = SHARDS.into_iter().flat_map(packages).collect();
         names.sort();
         names.dedup();
@@ -450,7 +466,8 @@ mod tests {
             .iter()
             .map(|name| {
                 if name == UI_CRATE {
-                    let targets = ui_targets.iter().map(|(target_name, kind)| target(name, target_name, kind)).collect();
+                    let mut targets: Vec<Value> = ui_targets.iter().map(|(target_name, kind)| target(name, target_name, kind)).collect();
+                    targets.extend(ui_extra.iter().cloned());
                     package(name, targets)
                 } else {
                     package(name, vec![target(name, "lib", "lib")])
@@ -567,10 +584,52 @@ mod tests {
     }
 
     #[test]
+    fn a_ui_example_with_tests_fails_validation_naming_it() {
+        let example = target_with_test(UI_CRATE, "probe", "example", true);
+        let meta = workspace_with(HEALTHY_UI, &[example], &[], &[]);
+
+        let error = validate_coverage(&meta).expect_err("an example Cargo runs tests from must fail");
+        assert!(error.contains(UI_CRATE) && error.contains("probe") && error.contains("example"), "{error}");
+    }
+
+    #[test]
+    fn a_ui_example_without_tests_needs_no_coverage() {
+        let example = target_with_test(UI_CRATE, "probe", "example", false);
+        let meta = workspace_with(HEALTHY_UI, &[example], &[], &[]);
+
+        validate_coverage(&meta).expect("an example without tests is covered by needing none");
+    }
+
+    #[test]
+    fn a_ui_target_of_an_unknown_test_bearing_kind_fails_validation() {
+        let unknown = target_with_test(UI_CRATE, "probe", "future-kind", true);
+        let meta = workspace_with(HEALTHY_UI, &[unknown], &[], &[]);
+
+        assert!(validate_coverage(&meta).is_err());
+    }
+
+    #[test]
     fn a_ui_crate_without_its_it_target_fails_validation() {
         let meta = workspace(&[("texturecraft_ui_egui", "lib"), ("autosave_files", "test")], &[], &[]);
 
         assert!(validate_coverage(&meta).is_err());
+    }
+
+    #[test]
+    fn the_gate_jobs_differ_only_in_permissions_and_event() {
+        // ci.yml calls the shared gate twice: trusted runs (push to main, nightly) with the
+        // `actions: write` cache replacement needs, and pull requests and manual runs read-only.
+        // The inputs must stay identical or the two events would run different gates.
+        let ci = std::fs::read_to_string(crate::root().join(".github/workflows/ci.yml")).expect("ci.yml");
+        let (trusted, readonly) = ci.split_once("\n  gate-readonly:").expect("a read-only gate job");
+        let with_block = |job: &str| {
+            job.split_once("\n    with:\n").expect("a with block").1.lines().take_while(|line| line.starts_with("      ")).collect::<Vec<_>>().join("\n")
+        };
+
+        assert_eq!(with_block(trusted), with_block(readonly), "the gate jobs' inputs differ");
+        assert!(trusted.contains("actions: write"), "the trusted job grants cache replacement its write");
+        assert!(!readonly.contains("actions: write"), "the read-only job must not grant write");
+        assert!(readonly.contains("name: gate"), "check names match the trusted job");
     }
 
     #[test]
