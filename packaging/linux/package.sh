@@ -223,6 +223,10 @@ WRAPPER
   if [[ "$ARCH" = riscv64 ]]; then sed -i "s/libc6 (>= 2.35)/libc6 (>= 2.39)/" "$WORK/nfpm.yaml"; fi
   # RPM gives a scriptlet a count, not a package name. Stamp only the staged install
   # hook. The removal hook and direct, unstamped RPM builds refresh desktop caches only.
+  if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$VERSION" =~ (^|\.)0[0-9] ]]; then
+    echo "error: stable package version components must not have leading zeros: $VERSION" >&2
+    exit 2
+  fi
   package_id=skip
   if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$NFPM_NAME" != *-nightly ]]; then
     package_id="${NFPM_NAME}-$VERSION-1.$ARCH"
