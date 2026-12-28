@@ -1,12 +1,24 @@
 //! Contributor profiles from this application's bundled suite snapshot.
-use craft::ui::patterns::form_dialogs::{Contributor, Credits};
+use craft::ui::patterns::form_dialogs::{Contributor, Credits, ModelCredit};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
 #[derive(Deserialize)]
 struct Snapshot {
     contributors: Vec<Account>,
+    #[serde(default)]
+    models: Vec<Model>,
     commits: u64,
+}
+
+#[derive(Deserialize)]
+struct Model {
+    company: String,
+    model: String,
+    version: String,
+    commits: u64,
+    lines_added: u64,
+    lines_deleted: u64,
 }
 
 #[derive(Deserialize)]
@@ -39,7 +51,12 @@ static CREDITS: LazyLock<Credits> = LazyLock::new(|| {
                 .active(account.first_commit, account.last_commit)
         })
         .collect();
-    Credits::new(people, Vec::new(), snapshot.commits)
+    let models: Vec<_> = snapshot
+        .models
+        .into_iter()
+        .map(|m| ModelCredit::new(m.company, m.model, m.version).work(m.commits, m.lines_added, m.lines_deleted))
+        .collect();
+    Credits::new(people, models, snapshot.commits)
 });
 
 pub(crate) fn credits() -> Credits {
