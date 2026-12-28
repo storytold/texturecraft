@@ -390,7 +390,8 @@ mod tests {
     #[test]
     fn a_named_pipe_is_refused_without_blocking() {
         let (inside, _, ws) = roots("fifo");
-        rustix::fs::mknodat(rustix::fs::CWD, inside.join("pipe.png"), rustix::fs::FileType::Fifo, rustix::fs::Mode::from_raw_mode(0o600), 0).unwrap();
+        let status = std::process::Command::new("mkfifo").args(["-m", "600"]).arg(inside.join("pipe.png")).status().unwrap();
+        assert!(status.success(), "could not create the test FIFO");
         let started = std::time::Instant::now();
         assert!(ws.read("pipe.png").unwrap_err().to_string().contains("not a regular file"));
         assert!(matches!(ws.read_reference(".", "pipe.png"), MeshReference::Missing));
