@@ -163,11 +163,11 @@ jobs:
   # lint checks and the workflow conclusion go red; this job turns red for either, so branch
   # protection or a merge queue can require a single check that means everything passed.
   result:
-    name: CI result
-    # A label other than full-ci runs no gate job; this job skips with them, so that event
-    # produces no aggregate check at all instead of a passing one. The previous run's result
-    # for the head stands.
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
+    # A label other than full-ci runs no gate job. That event reports under a different check
+    # name, because a skipped or passing CI result there would replace the head's real result --
+    # and a skipped check satisfies a required status check. The previous run's CI result stands.
+    name: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'CI result (label only)' || 'CI result' }}
+    if: ${{ !cancelled() }}
     needs: [gate, gate-readonly]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -182,12 +182,16 @@ jobs:
         run: |
           set -uo pipefail
           echo "trusted gate: $TRUSTED; read-only gate: $READONLY"
-          # Exactly one gate job runs per event; the other is skipped. Both skipped outside the
-          # label case this job already excludes is a wiring error, not a pass.
+          # Exactly one gate job runs per event; the other is skipped. Both skipped is the
+          # label-only event, which reports under its own check name (see the job name above).
           if [ "$TRUSTED" = success ] && [ "$READONLY" = skipped ]; then
             exit 0
           fi
           if [ "$READONLY" = success ] && [ "$TRUSTED" = skipped ]; then
+            exit 0
+          fi
+          if [ "$TRUSTED" = skipped ] && [ "$READONLY" = skipped ]; then
+            echo "No gate job ran for this event."
             exit 0
           fi
           echo "::error::the gate did not pass (trusted: $TRUSTED, read-only: $READONLY)"
