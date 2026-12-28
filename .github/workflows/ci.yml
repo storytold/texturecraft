@@ -164,8 +164,9 @@ jobs:
   # protection or a merge queue can require a single check that means everything passed.
   result:
     # A label other than full-ci runs no gate job. That event reports under a different check
-    # name, because a skipped or passing CI result there would replace the head's real result --
-    # and a skipped check satisfies a required status check. The previous run's CI result stands.
+    # name and fails there, because a skipped or passing CI result would replace the head's real
+    # result -- and a skipped check satisfies a required status check. The previous run's
+    # CI result stands.
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'CI result (label only)' || 'CI result' }}
     if: ${{ !cancelled() }}
     needs: [gate, gate-readonly]
@@ -191,9 +192,9 @@ jobs:
           if [ "$READONLY" = success ] && [ "$TRUSTED" = skipped ]; then
             exit 0
           fi
-          if [ "$TRUSTED" = skipped ] && [ "$READONLY" = skipped ] && [ "$LABEL_ONLY" = true ]; then
-            echo "Label-only event: no gate job ran, and this check reports under its own name."
-            exit 0
+          if [ "$TRUSTED" = skipped ] && [ "$READONLY" = skipped ]; then
+            echo "::error::both gate jobs were skipped (label-only event: $LABEL_ONLY); no validation ran"
+            exit 1
           fi
           echo "::error::the gate did not pass (trusted: $TRUSTED, read-only: $READONLY)"
           exit 1
