@@ -179,6 +179,7 @@ jobs:
         env:
           TRUSTED: ${{ needs.gate.result }}
           READONLY: ${{ needs.gate-readonly.result }}
+          LABEL_ONLY: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci' }}
         run: |
           set -uo pipefail
           echo "trusted gate: $TRUSTED; read-only gate: $READONLY"
@@ -190,8 +191,8 @@ jobs:
           if [ "$READONLY" = success ] && [ "$TRUSTED" = skipped ]; then
             exit 0
           fi
-          if [ "$TRUSTED" = skipped ] && [ "$READONLY" = skipped ]; then
-            echo "No gate job ran for this event."
+          if [ "$TRUSTED" = skipped ] && [ "$READONLY" = skipped ] && [ "$LABEL_ONLY" = true ]; then
+            echo "Label-only event: no gate job ran, and this check reports under its own name."
             exit 0
           fi
           echo "::error::the gate did not pass (trusted: $TRUSTED, read-only: $READONLY)"
