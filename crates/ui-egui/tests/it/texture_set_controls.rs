@@ -12,7 +12,8 @@ use texturecraft_ui_egui::menus;
 use crate::{SETTLE_FRAMES, click_at, click_widget};
 
 fn tiled_project() -> Harness<'static, TextureCraftApp> {
-    let session = Session::new_project("Texture sets", primitives::udim_plane(), "builtin:udim_plane", None, 128).unwrap();
+    let mesh = primitives::builtin("udim_plane").unwrap();
+    let session = Session::new_project("Texture sets", mesh, "builtin:udim_plane", None, 128).unwrap();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1600.0, 2400.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
