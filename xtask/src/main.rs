@@ -28,7 +28,7 @@ commands:
                   pack square PNGs (16-1024 px) into a macOS .icns (see packaging/icons.sh)
 ";
 
-fn main() -> ExitCode {
+fn main() -> ExitCode {  let _negative_control = 1;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
     let result = match args.first().map(String::as_str) {
