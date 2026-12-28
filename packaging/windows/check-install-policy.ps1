@@ -282,13 +282,23 @@ try {
   }
   foreach ($choice in @('machine','user','machine','user')) {
     Set-SessionProperty $session 'CRAFT_SCOPE' $choice
+    $advances = $false
     foreach ($event in $events) {
+      if ($event[0] -in 'EndDialog', 'NewDialog') {
+        if (-not $event[2] -or $session.EvaluateCondition($event[2]) -eq 1) {
+          # The last applicable navigation event wins in the compiled ordering.
+          $advances = ($event[0] -eq 'EndDialog' -and $event[1] -eq 'Return') -or
+                      ($event[0] -eq 'NewDialog' -and $event[1] -and $event[1] -ne 'CraftScopeDlg')
+        }
+        continue
+      }
       if ($event[0] -notmatch '^\[([^\]]+)\]$') { continue }
       $property = $Matches[1]
       if ($session.EvaluateCondition($event[2]) -eq 1) {
         Set-SessionProperty $session $property $(if ($event[1] -eq '{}') { '' } else { $event[1] })
       }
     }
+    if (-not $advances) { throw "The scope page Next button does not advance for '$choice'." }
     $allUsers = Get-SessionProperty $session 'ALLUSERS'
     $perUser = Get-SessionProperty $session 'MSIINSTALLPERUSER'
     if (($choice -eq 'machine' -and ($allUsers -ne '1' -or $perUser)) -or
@@ -338,7 +348,6 @@ try {
   if ('CraftScopeDlg' -notin $dialogNames) { throw 'The scope page (CraftScopeDlg) is missing from the compiled package.' }
   $unchecked = @($dialogNames | Where-Object { $_ -notin 'CraftScopeDlg', 'InstallWelcome', 'InstallMaintenance', 'DesktopShortcutDlg', 'WelcomeDlg', 'InstallDirDlg' })
   if ($unchecked.Count) { throw "Dialogs without an installation-policy check: $($unchecked -join ', ')." }
-  if ($events.Count -eq 0) { throw 'The scope page Next button publishes no events.' }
   foreach ($button in @($controls | Where-Object { $_[0] -in 'InstallWelcome','InstallMaintenance','DesktopShortcutDlg' -and ([int]$_[3] -band 8388608) -ne 0 })) {
     $plain = @($controls | Where-Object { $_[0] -eq $button[0] -and $_[1] -eq ($button[1] + 'User') })
     if ($plain.Count -ne 1 -or ([int]$plain[0][3] -band 8388608)) { throw 'Scope-aware buttons need an unshielded per-user counterpart.' }
