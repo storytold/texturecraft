@@ -83,9 +83,7 @@ jobs:
       lint-command: cargo xtask ci --lint
       lint-cache: false
       test-shards: 5
-      # Only pull requests skip the portable tests Linux runs (xtask/src/shard.rs PORTABLE_TESTS);
-      # pushes to main, the nightly schedule, manual runs and the full-ci label run every test.
-      shard-command: CRAFT_CI_FULL_TESTS=${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }} cargo xtask ci --shard
+      shard-command: cargo xtask ci --shard
       markdown-only-skips-tests: true
       timeout-minutes: 100
       gate-timeout-minutes: 90
