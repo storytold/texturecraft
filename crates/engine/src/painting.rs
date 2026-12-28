@@ -824,6 +824,11 @@ impl Session {
         self.stroke.is_some()
     }
 
+    /// Preview dabs leave the document revision alone, but an independent edit advances it.
+    pub fn stroke_at_start_revision(&self) -> bool {
+        self.stroke.as_ref().is_some_and(|stroke| stroke.start_revision == self.revision)
+    }
+
     pub fn stroke_texture_set(&self) -> Option<usize> {
         self.stroke.as_ref().map(|stroke| stroke.ts)
     }

@@ -953,6 +953,11 @@ impl GpuLink {
 
     /// Read after planning the current view so a late callback cannot replace a newer edit's status.
     pub(crate) fn record_layer_completion(&mut self, session: &mut Session) -> bool {
+        // Keep brush feedback visible until release, even if an independent edit already finished
+        if session.stroke_active() {
+            return false;
+        }
+
         let Some(message) = self.layer_completion.as_ref().and_then(|completion| completion.get()) else { return false };
         if self.layer_failed.as_ref().is_some_and(|failed| failed.load(Ordering::Acquire)) {
             self.layer_completion = None;
@@ -1427,8 +1432,8 @@ impl GpuLink {
         let revision = (session.mesh_id, session.revision);
 
         // An edit can replace the whole material without changing the compositor backend
-        // A preview detaches stale callbacks but does not consume an intervening edit's revision
-        if session.stroke_active() {
+        // An independent edit can finish drawing before the stroke is cancelled
+        if session.stroke_at_start_revision() {
             self.layer_completion = None;
         } else if self.layer_revision != Some(revision) || out.compositor_changed {
             // Backend changes replace the timing callback but cannot undo an earlier failure
@@ -2349,6 +2354,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn fill_drawn_during_a_missed_stroke_completes_once_without_a_release_draw() {
+        let mut session = Session::new_project("Miss", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let mut gpu = link();
+        gpu.gpu_composite_enabled = true;
+        assert!(!session.begin_stroke(Vec2::splat(-1000.0), Vec2::splat(512.0), 1.0).unwrap());
+        let fill = |session: &mut Session| {
+            execute(session, "layer.add.fill", &json!({"color": [0.0, 1.0, 0.0]})).unwrap();
+            assert!(session.stroke_active());
+        };
+        fill(&mut session);
+        let old = gpu.sync(&mut session, None, None, 0, 0.0);
+        fill(&mut session);
+        let pending = gpu.sync(&mut session, None, None, 0, 0.0);
+        old.composite_work.unwrap().complete(crate::now_ms());
+        assert!(!gpu.record_layer_completion(&mut session), "superseded fill");
+        pending.composites[0].defer();
+        drop(pending);
+
+        let retry = gpu.sync(&mut session, None, None, 0, 0.0);
+        retry.composite_work.unwrap().complete(crate::now_ms());
+        assert!(!gpu.record_layer_completion(&mut session), "brush feedback stays visible during the stroke");
+
+        session.cancel_stroke();
+        let released = gpu.sync(&mut session, None, None, 0, 0.0);
+        assert!(released.composite_work.is_none(), "a missed stroke has no tiles to restore");
+        assert!(gpu.record_layer_completion(&mut session), "the fill completed before cancellation");
+        assert!(!gpu.record_layer_completion(&mut session), "report the fill only once");
+    }
+
+    #[test]
     fn layer_completion_follows_fill_mask_undo_and_redo_without_reporting_dabs_or_superseded_edits() {
         let mut session = Session::new_project("Feedback", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
         let mut gpu = link();
@@ -3106,7 +3141,8 @@ pub(crate) mod tests {
     #[test]
     fn a_gpu_composite_error_is_reported_without_a_cpu_composite() {
         let Some(mut headless) = texturecraft_render::headless::Headless::for_required_tests() else { return };
-        let mut session = Session::new_project("Layers", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+        let mesh = primitives::builtin("material_ball").unwrap();
+        let mut session = Session::new_project("Layers", mesh, "builtin:material_ball", None, 128).unwrap();
         for ts in [1, 0] {
             execute(&mut session, "textureSet.settings", &json!({"ts": ts, "uvPadding": "2d"})).unwrap();
             execute(&mut session, "textureSet.select", &json!({"ts": ts})).unwrap();
