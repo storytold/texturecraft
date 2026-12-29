@@ -93,8 +93,11 @@ pub(crate) fn resolution_row(ui: &mut Ui, current: OutputResolution) -> Option<O
     }
 
     if picked.mode == ResolutionMode::Custom {
-        let sizes: Vec<Entry<u32>> = OutputResolution::CUSTOM_SIZES.into_iter().map(|size| Entry::new(size, fixed_name(size))).collect();
-        if let Some(size) = Select::new(tr("Size"), Bind::given(picked.custom), &sizes).show(ui).events.committed().copied() {
+        // Keep the largest base offered by the previous Fixed control.
+        let sizes = OutputResolution::CUSTOM_SIZES.into_iter().chain([OutputResolution::MAX_SIZE]);
+        let entries: Vec<_> = sizes.map(|size| Entry::new(size, fixed_name(size))).collect();
+        let size = Select::new(tr("Size"), Bind::given(picked.custom), &entries).unlisted_label(fixed_name(picked.custom)).show(ui);
+        if let Some(size) = size.events.committed().copied() {
             picked.custom = size;
         }
     }

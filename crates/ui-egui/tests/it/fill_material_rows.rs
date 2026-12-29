@@ -317,6 +317,55 @@ fn a_custom_procedural_resolution_keeps_its_factor_visible_and_applied() {
     assert_eq!(pattern.resolution.output_size(1024, 2048), 256, "Custom size is scaled by its factor");
 }
 
+#[test]
+fn a_procedural_can_display_its_saved_custom_size_and_reselect_the_legacy_maximum() {
+    let (mut h, layer) = app_with_fill(json!({}));
+    let set_pattern = |h: &mut Harness<'_, TextureCraftApp>, custom_resolution| {
+        texturecraft_engine::execute(
+            &mut h.state_mut().session,
+            "layer.fill.set",
+            &json!({
+                "layer": layer.0,
+                "channel": "metallic",
+                "procedural": "Checker",
+                "resolution": "custom",
+                "customResolution": custom_resolution,
+                "resolutionFactor": -3,
+                "seed": 17,
+            }),
+        )
+        .unwrap();
+        h.run_steps(SETTLE_FRAMES);
+    };
+    let pattern = |h: &Harness<'_, TextureCraftApp>| {
+        let Source::Procedural { pattern, .. } = source(h, layer, Channel::Metallic) else { panic!("a procedural") };
+        pattern
+    };
+    let size = |h: &Harness<'_, TextureCraftApp>| h.get_by_role_and_label(Role::ComboBox, "Size").value();
+
+    set_pattern(&mut h, 8192);
+    assert_eq!(size(&h).as_deref(), Some("8192 × 8192"));
+
+    click_below(&mut h, Role::ComboBox, "Size");
+    click(&mut h, Role::ListBoxOption, "4096 × 4096");
+    assert_eq!(pattern(&h).resolution.custom, 4096);
+    let depth = undo_depth(&h);
+    click(&mut h, Role::ComboBox, "Size");
+    click(&mut h, Role::ListBoxOption, "8192 × 8192");
+
+    let restored = pattern(&h);
+    assert_eq!(restored.resolution.custom, 8192);
+    assert_eq!(restored.resolution.factor, -3);
+    assert_eq!(restored.resolution.output_size(512, 1024), 1024);
+    assert_eq!(restored.seed, 17);
+    assert_eq!(undo_depth(&h), depth + 1);
+    undo(&mut h);
+    assert_eq!(pattern(&h).resolution.custom, 4096);
+
+    set_pattern(&mut h, 3000);
+    assert_eq!(size(&h).as_deref(), Some("3000 × 3000"), "a valid custom base outside the presets is still named");
+}
+
 /// Links the fill `layer` to a material with `params` and image `outputs` (output, image), as a cooked link leaves it
 fn link_fill(harness: &mut Harness<'_, TextureCraftApp>, layer: LayerId, params: Vec<LinkParam>, outputs: &[(&str, &str)]) {
     let link = MaterialLink {
