@@ -154,7 +154,8 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
                 let _ = Text::new(*label).sample(label_sample).show(ui);
                 let text = if *label == tr("Path") {
                     let width = ui.available_width().min(f32::from(MAX_INFO_VALUE_WIDTH));
-                    let shown = balanced_path(value, width, |text| Text::new(text.to_owned()).measure_in(ui, Proposal::Ideal).x);
+                    // Craft measures an ideal sample on one line, even in a row that is too narrow to show it.
+                    let shown = balanced_path(value, width, |text| Text::new("").sample(text.to_owned()).measure_in(ui, Proposal::Ideal).x);
                     Text::styled(vec![Span::new(shown)]).label(value.clone())
                 } else {
                     Text::new(value.clone())
