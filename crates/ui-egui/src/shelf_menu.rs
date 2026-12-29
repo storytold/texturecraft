@@ -102,6 +102,16 @@ fn balanced_path(path: &str, width: f32, measure: impl Fn(&str) -> f32) -> Strin
     shown
 }
 
+/// Paint the shortened path in its reserved value cell and expose the full path to accessibility.
+fn show_path(ui: &mut Ui, path: &str) {
+    // The ideal sample measures one line, in the same type as the painted path
+    let text_width = |ui: &Ui, text: &str| Text::new("").sample(text.to_owned()).measure_in(ui, Proposal::Ideal).x;
+    let width = ui.available_size_before_wrap().x.clamp(0.0, f32::from(MAX_INFO_VALUE_WIDTH)).min(text_width(ui, path));
+    let (_, rect) = ui.allocate_space(egui::vec2(width, INFO_ROW_HEIGHT));
+    let visible = balanced_path(path, rect.width(), |text| text_width(ui, text));
+    Text::styled(vec![Span::new(visible)]).label(path.to_owned()).show_at(ui, rect);
+}
+
 /// The row menu of the tile `key`: the info block, then the rows that act on the asset, recording what was picked in `ran`.
 pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &RefCell<Vec<MenuAction>>) {
     let Some(entry) = entry_of(app, key) else { return };
@@ -137,15 +147,11 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
             .align(RowAlign::Start)
             .show(ui, |ui, _| {
                 let _ = Text::new(*label).sample(label_sample).show(ui);
-                let text = if *label == tr("Path") {
-                    let width = ui.available_width().min(f32::from(MAX_INFO_VALUE_WIDTH));
-                    // Craft measures an ideal sample on one line, even in a row that is too narrow to show it.
-                    let shown = balanced_path(value, width, |text| Text::new("").sample(text.to_owned()).measure_in(ui, Proposal::Ideal).x);
-                    Text::styled(vec![Span::new(shown)]).label(value.clone())
+                if *label == tr("Path") {
+                    show_path(ui, value);
                 } else {
-                    Text::new(value.clone())
-                };
-                let _ = text.elide(Elide::End).sizing(Sizing::RoleWidthAtMost(LeastWidth::Points(MAX_INFO_VALUE_WIDTH))).show(ui);
+                    let _ = Text::new(value.clone()).elide(Elide::End).sizing(Sizing::RoleWidthAtMost(LeastWidth::Points(MAX_INFO_VALUE_WIDTH))).show(ui);
+                }
             });
     }
     let _ = Divider::horizontal().show(ui);

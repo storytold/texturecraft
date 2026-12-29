@@ -154,8 +154,8 @@ fn asset_menu_keeps_description_values_in_separate_columns_and_offers_close() {
     assert!(harness.query_by_label("Name Asphalt").is_none(), "the name and value do not run together");
 
     let mut paint: Vec<_> = harness.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
-    let visible = loop {
-        let (shape, clip, transform) = paint.pop().expect("the full accessible path has visible, unclipped text in its row");
+    let (text, bounds, clip) = loop {
+        let (shape, clip, transform) = paint.pop().expect("the path value paints text in its row");
         match shape {
             egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
             egui::Shape::PaintChunk(children) => {
@@ -165,14 +165,17 @@ fn asset_menu_keeps_description_values_in_separate_columns_and_offers_close() {
             }
             egui::Shape::Text(text) => {
                 let bounds = transform * text.visual_bounding_rect();
-                if bounds.is_positive() && path.expand(1.0).contains_rect(bounds) && clip.contains_rect(bounds) && bounds.right() < close.right() {
-                    assert_eq!(text.galley.rows.len(), 1, "the path paints on one line");
-                    break text.galley.rows[0].row.text();
+                if text.opacity_factor > 0.0 && text.galley.text().starts_with('/') && path.y_range().contains(bounds.center().y) {
+                    break (text, bounds, clip);
                 }
             }
             _ => {}
         }
     };
+    assert!(bounds.is_positive() && path.expand(1.0).contains_rect(bounds), "the path ink {bounds:?} stays inside its value cell {path:?}");
+    assert!(clip.contains_rect(bounds) && bounds.right() < close.right(), "the path ink {bounds:?} is unclipped inside {clip:?} and inset from Close");
+    assert_eq!(text.galley.rows.len(), 1, "the path paints on one line");
+    let visible = text.galley.rows[0].row.text();
     if visible != ASPHALT_PATH {
         let (prefix, suffix) = visible.split_once('…').expect("a shortened path has a middle ellipsis");
         assert!(!prefix.is_empty() && !suffix.is_empty() && ASPHALT_PATH.starts_with(prefix) && ASPHALT_PATH.ends_with(suffix));
