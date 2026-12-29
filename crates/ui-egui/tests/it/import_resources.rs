@@ -244,7 +244,8 @@ fn a_failed_project_open_keeps_its_dropped_brush_for_confirmation() {
     let broken = dir.join("broken.tcraft");
     std::fs::write(&broken, b"not a project").unwrap();
     let second = dir.join("Second.tcraft");
-    let second_project = Session::new_project("Second", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+    let mesh = texturecraft_engine::geom::primitives::builtin("cube").expect("built-in cube");
+    let second_project = Session::new_project("Second", mesh, "builtin:cube", None, 128).unwrap();
     std::fs::write(&second, second_project.to_project_bytes().unwrap()).unwrap();
     let image = png(&dir, "project-only.png");
     let brush = dir.join("Loose.tcbrush");
