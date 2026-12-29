@@ -87,6 +87,8 @@ struct MeshMapCacheKey {
     extent: (u32, u32),
     gpu: bool,
     neutral: bool,
+    /// Source ownership for retry allowance handoff. It does not participate in pixel equality.
+    from_preview: bool,
 }
 
 impl PartialEq for MeshMapCacheKey {
@@ -1848,10 +1850,22 @@ impl GpuLink {
 
             // A streamed map and its committed map share the same pixels. Their origin
             // does not change the view, while layout and rendering route can.
-            if matches!(self.aux.get(&texture_set), Some(AuxKey::Mesh(previous))
-                if previous.matches(map, have, resolution, scales, (cache.size, extent, gpu_view), neutral))
+            if let Some(AuxKey::Mesh(previous)) = self.aux.get_mut(&texture_set)
+                && previous.matches(map, have, resolution, scales, (cache.size, extent, gpu_view), neutral)
             {
-                continue;
+                let adopted = previous.from_preview && preview.is_none();
+                previous.from_preview = preview.is_some();
+                if !adopted {
+                    continue;
+                }
+
+                // The committed view can retry even if its preview already used that allowance.
+                // Redraw now only if the preview had given up; a usable texture is still reusable.
+                self.aux_retried.remove(&texture_set);
+                if !matches!(self.aux_given_up.get(&texture_set), Some(AuxKey::Mesh(failed)) if failed == &*previous) {
+                    continue;
+                }
+                self.aux_given_up.remove(&texture_set);
             }
 
             if gpu_view {
@@ -1877,6 +1891,7 @@ impl GpuLink {
                     extent,
                     gpu: gpu_view,
                     neutral,
+                    from_preview: preview.is_some(),
                 }),
             );
         }
@@ -2296,6 +2311,44 @@ pub(crate) mod tests {
         session.doc.baked.get_mut(&0).unwrap().resolution /= 2;
         link.sync_mesh_maps(&session, map, None, &mut SceneSync::default());
         assert!(link.aux[&0] != original_key);
+    }
+
+    #[test]
+    fn adopting_an_exhausted_bake_preview_gets_one_fresh_draw_and_retry() {
+        use texturecraft_engine::StreamedMap;
+
+        let map = BakedMap::Normal;
+        let view = Some(AuxView::MeshMap(map));
+        let draws_map = |scene: &SceneSync| scene.aux_views.iter().any(|(texture_set, _)| *texture_set == 0);
+        for drain_failure_in_preview in [false, true] {
+            let mut session = Session::new_project("Bake retry", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+            let mut link = link();
+            link.real_gpu = true;
+            link.prefer_gpu_layers = true;
+            let pixels = Arc::new(vec![0.5; 128 * 128 * map.components()]);
+            session.bake_preview_begin(vec![(0, vec![map])]);
+            session.bake_preview_set_current(0);
+            assert!(session.bake_preview_map(0, StreamedMap { map, index: 0, total: 1, resolution: 128, height: 128, data: pixels.clone() }));
+
+            assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)));
+            link.aux_failed.lock().unwrap().insert(0);
+            assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the preview retries once");
+            link.aux_failed.lock().unwrap().insert(0);
+            if drain_failure_in_preview {
+                assert!(!draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the preview has exhausted its retry");
+            }
+
+            let committed = session.bake_preview_baked(0).unwrap().clone();
+            session.doc.baked.insert(0, committed);
+            session.bake_preview_end();
+            assert!(Arc::ptr_eq(&session.doc.baked[&0].maps[&map], &pixels));
+            assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "commit draws the same pixels if preview never managed to draw them");
+            link.aux_failed.lock().unwrap().insert(0);
+            assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the committed draw retries once");
+            link.aux_failed.lock().unwrap().insert(0);
+            assert!(!draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "commit does not cause repeated draws");
+            assert!(!draws_map(&link.sync(&mut session, view, None, 0, 0.0)));
+        }
     }
 
     /// The GPU compositor is refused on Direct3D 12 (its FXC shader compile takes minutes) unless
