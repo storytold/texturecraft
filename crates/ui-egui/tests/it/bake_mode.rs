@@ -438,6 +438,33 @@ fn output_axes_unlock_independently_and_relock_to_width() {
 }
 
 #[test]
+fn saved_sixteen_pixel_bake_axes_keep_their_values_when_linked_or_independent() {
+    let mut harness = harness(None);
+    harness.state_mut().ui.dock.focus(Panel::CommonSettings);
+
+    for (width, height, expected_width) in [(BakeResolution::R16, None, "16"), (BakeResolution::R64, Some(BakeResolution::R16), "64")] {
+        let session = &mut harness.state_mut().session;
+        let common = &mut session.doc.project.texture_sets[0].bake.common;
+        common.resolution = width;
+        common.resolution_height = height;
+        let history = session.history_labels();
+
+        harness.run_steps(3);
+
+        let output_width = harness.get_by_role_and_label(Role::ComboBox, "Output Width");
+        let output_height = harness.get_by_role_and_label(Role::ComboBox, "Output Height");
+        assert_eq!(output_width.value().as_deref(), Some(expected_width));
+        assert_eq!(output_height.value().as_deref(), Some("16"));
+        assert_eq!(output_height.accesskit_node().is_disabled(), height.is_none());
+
+        let session = &harness.state().session;
+        let common = &session.doc.project.texture_sets[0].bake.common;
+        assert_eq!((common.resolution, common.resolution_height), (width, height));
+        assert_eq!(session.history_labels(), history);
+    }
+}
+
+#[test]
 fn height_controls_follow_manual_normalization_and_the_row_checkbox_enables_height() {
     let mut harness = harness(None);
     assert!(harness.query_by_label("Normalization").is_none());

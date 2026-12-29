@@ -286,12 +286,14 @@ fn output_size(ui: &mut Ui, edits: &mut Edits, settings: &mut CommonBakeSettings
     let mut picked_height = None;
     Field::new(tr("Output Size")).layout(FieldLayout::Above).show(ui, |ui, _| {
         Row::new().show(ui, |ui, _| {
-            let events = edits.dress(Select::new(tr("Output Width"), Bind::given(shown_width), &sizes)).show(ui).events;
+            let select = Select::new(tr("Output Width"), Bind::given(shown_width), &sizes);
+            let events = edits.dress(select.unlisted_label(width.pixels().to_string())).show(ui).events;
             picked_width = edits.record(&events);
             edits.link(ui, tr("Lock Output Size"), &mut linked, true);
 
             // While linked the height follows the width
-            let events = edits.dress(Select::new(tr("Output Height"), Bind::given(shown_height), &sizes).enabled(!linked)).show(ui).events;
+            let select = Select::new(tr("Output Height"), Bind::given(shown_height), &sizes).enabled(!linked);
+            let events = edits.dress(select.unlisted_label(height.pixels().to_string())).show(ui).events;
             picked_height = edits.record(&events);
         });
     });
