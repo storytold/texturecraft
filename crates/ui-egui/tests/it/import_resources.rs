@@ -366,12 +366,16 @@ fn a_drop_preserves_pending_project_configuration() {
 
     let mut h = app();
     let project_id = h.state().session.project_id;
+    let library = dir.join("library");
+    let brush = dir.join("Loose.TCBRUSH");
+    h.state_mut().session.load_brush_presets(library.clone());
+    h.state_mut().run("brush.preset.save", json!({"path": brush})).unwrap();
     configure_project_name(&mut h, "Pending name");
 
     h.hover_at(egui::pos2(800.0, 480.0));
     h.run_steps(1);
 
-    h.input_mut().dropped_files = [replacement_path, png(&dir, "reference.png")].map(dropped_path::handle).into();
+    h.input_mut().dropped_files = [replacement_path, png(&dir, "reference.png"), brush].map(dropped_path::handle).into();
     h.run_steps(3);
 
     assert_eq!(h.state().session.project_id, project_id, "a project file does not reach through Project Configuration");
@@ -383,8 +387,15 @@ fn a_drop_preserves_pending_project_configuration() {
 
     assert!(!project_config_is_open(&h));
     assert!(is_open(&h));
-    assert!(row(&h, "reference.png").is_some());
+    assert!(row(&h, "reference.png").is_some() && row(&h, "Loose.TCBRUSH").is_some());
     assert!(resources(&h).is_empty());
+    assert!(h.state().session.brush_presets.list.is_empty());
+
+    click(&mut h, "Import");
+
+    assert_eq!(resources(&h), ["reference.png"]);
+    assert!(h.state().session.brush_presets.find("Loose").is_some());
+    assert!(library.join("Loose.tcbrush").is_file());
 }
 
 #[test]

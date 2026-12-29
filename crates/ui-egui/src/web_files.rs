@@ -157,8 +157,8 @@ pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
     }
 }
 
-/// What the window's file drop takes. Project Configuration holds the window while it is open: only images
-/// reach through it, to the Import Resources queue behind it. Otherwise the window takes any file.
+/// What the window's file drop takes. While Project Configuration holds the window, images and brush presets
+/// reach the Import Resources queue behind it. Otherwise the window takes any file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DropPolicy {
     held: bool,
@@ -186,11 +186,16 @@ impl DropPolicy {
 
     /// Whether the window takes `file` under this policy.
     pub(crate) fn takes(self, file: &OsFile) -> bool {
-        !self.held || is_image_path(file.path.as_deref().unwrap_or_else(|| std::path::Path::new(&file.name)))
+        !self.held || is_resource_path(file.path.as_deref().unwrap_or_else(|| std::path::Path::new(&file.name)))
     }
 }
 
-fn is_image_path(path: &std::path::Path) -> bool {
+fn is_resource_path(path: &std::path::Path) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::import_resources::is_brush(path) {
+        return true;
+    }
+
     path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| IMAGE_EXTS.iter().any(|image| extension.eq_ignore_ascii_case(image)))
 }
 
@@ -209,7 +214,7 @@ pub(crate) fn dropped_files(app: &mut TextureCraftApp, policy: DropPolicy, files
             return;
         }
 
-        // Images accepted by a held window join the resource queue without opening a PBR dialog
+        // Resources accepted by a held window join the queue without opening a PBR dialog
         if policy.held {
             dropped_paths(app, paths);
             return;
@@ -255,7 +260,7 @@ pub(crate) fn continue_drop(app: &mut TextureCraftApp, mut paths: std::collectio
     let mut rejection_announced = false;
     let mut resources = Vec::new();
     while let Some(path) = paths.pop_front() {
-        if is_image_path(&path) || crate::import_resources::is_brush(&path) {
+        if is_resource_path(&path) {
             resources.push(path);
             continue;
         }
