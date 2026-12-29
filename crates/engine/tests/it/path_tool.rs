@@ -907,6 +907,135 @@ fn ordinary_point_edits_after_a_reversal_remain_one_document_step() {
 }
 
 #[test]
+fn undoing_a_merged_point_and_brush_edit_restores_the_saved_paint_and_pixels() {
+    let mut s = session(wall());
+    execute(&mut s, "tool.brush", &json!({"size": 6})).unwrap();
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
+    let original = s.paths(effect).unwrap()[0].clone();
+    let original_brush = s.tool.brush.clone();
+    let original_pixels = s.doc.pixels.clone();
+    let before = s.history_labels();
+
+    assert!(s.move_path_point(0, Vec3::new(0.2, 0.7, 0.0), true));
+    assert!(s.path_live().unwrap());
+    execute(&mut s, "tool.brush", &json!({"size": 24})).unwrap();
+    assert!(s.path_live().unwrap());
+    let edited = s.paths(effect).unwrap()[0].clone();
+    let edited_brush = s.tool.brush.clone();
+    let edited_pixels = s.doc.pixels.clone();
+    assert_ne!(edited.points, original.points);
+    assert_ne!(edited.paint, original.paint);
+    assert_ne!(edited_pixels.layers, original_pixels.layers);
+    assert_eq!(s.history_labels().len(), before.len() + 1, "the point and brush repaints share one document row");
+
+    let steps = s.history_undo_steps(1);
+    assert_eq!(steps, 1);
+    execute(&mut s, "edit.undo", &json!({"steps": steps})).unwrap();
+    assert_eq!(s.history_labels(), before);
+    assert_eq!(s.paths(effect).unwrap()[0], original);
+    assert_eq!(s.doc.pixels.layers, original_pixels.layers);
+    assert_eq!(s.doc.pixels.masks, original_pixels.masks);
+    assert_eq!(s.tool.brush, original_brush);
+    assert_eq!(s.tool.path.editing, Some((effect, 0)));
+
+    let steps = s.history_redo_steps(1);
+    assert_eq!(steps, 1);
+    execute(&mut s, "edit.redo", &json!({"steps": steps})).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], edited);
+    assert_eq!(s.doc.pixels.layers, edited_pixels.layers);
+    assert_eq!(s.doc.pixels.masks, edited_pixels.masks);
+    assert_eq!(s.tool.brush, edited_brush);
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    execute(&mut s, "tool.path", &json!({"commit": true})).unwrap();
+    assert_eq!(s.history_labels(), before, "applying the restored path does not repaint it with the newer brush");
+    assert_eq!(s.paths(effect).unwrap()[0], original);
+    assert_eq!(s.doc.pixels.layers, original_pixels.layers);
+    assert_eq!(s.redo_labels().len(), 1);
+}
+
+#[test]
+fn an_intermediate_point_redo_does_not_restore_the_groups_final_brush() {
+    let mut s = session(wall());
+    execute(&mut s, "tool.brush", &json!({"size": 6})).unwrap();
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
+
+    for (point, y) in [(0, 0.7), (1, 0.7), (1, 0.5)] {
+        let x = if point == 0 { 0.2 } else { 0.8 };
+        assert!(s.move_path_point(point, Vec3::new(x, y, 0.0), true));
+        assert!(s.path_live().unwrap());
+    }
+    let intermediate = s.paths(effect).unwrap()[0].clone();
+    let intermediate_pixels = s.doc.pixels.clone();
+    execute(&mut s, "tool.brush", &json!({"size": 24})).unwrap();
+    assert!(s.path_live().unwrap());
+    let final_paint = s.paths(effect).unwrap()[0].clone();
+    let final_pixels = s.doc.pixels.clone();
+    assert_eq!(intermediate.points, final_paint.points);
+    assert_ne!(intermediate.paint, final_paint.paint);
+
+    let steps = s.history_undo_steps(1);
+    assert_eq!(steps, 3);
+    execute(&mut s, "edit.undo", &json!({"steps": steps})).unwrap();
+    execute(&mut s, "edit.redo", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], intermediate);
+    assert_eq!(s.doc.pixels.layers, intermediate_pixels.layers);
+
+    execute(&mut s, "edit.redo", &json!({"steps": 2})).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], final_paint);
+    assert_eq!(s.doc.pixels.layers, final_pixels.layers);
+}
+
+#[test]
+fn history_jump_and_redo_preserve_points_moved_before_a_stored_reverse() {
+    for (preview_before_reverse, preview_each_point) in [(false, false), (true, false), (true, true)] {
+        let mut s = session(wall());
+        let before = s.history_labels();
+        let before_pixels = s.doc.pixels.clone();
+        let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
+        let initial = s.paths(effect).unwrap()[0].clone();
+
+        for y in [0.6, 0.7] {
+            assert!(s.move_path_point(0, Vec3::new(0.2, y, 0.0), true));
+            if preview_each_point {
+                assert!(s.path_live().unwrap());
+            }
+        }
+        if preview_before_reverse && !preview_each_point {
+            assert!(s.path_live().unwrap());
+        }
+        assert_eq!(s.paths(effect).unwrap()[0] == initial, !preview_before_reverse);
+        execute(&mut s, "path.reverse", &Value::Null).unwrap();
+        let reversed = s.paths(effect).unwrap()[0].clone();
+        let reversed_pixels = s.doc.pixels.clone();
+        let history = s.history_labels();
+        let document_steps = history.len() - before.len();
+        assert_eq!(document_steps, 3, "Path, the point edits, and Reverse each occupy their own row");
+        assert_eq!(history.last().map(String::as_str), Some("Reverse path direction"));
+
+        let steps = s.history_undo_steps(document_steps);
+        assert_eq!(steps, 4, "the grouped point drags each have a point checkpoint");
+        let undone = execute(&mut s, "edit.undo", &json!({"steps": steps})).unwrap();
+        assert_eq!(undone["steps"], steps);
+        assert_eq!(s.history_labels(), before, "the History jump lands before Path in either preview schedule");
+        assert!(s.paths(effect).is_none());
+        assert_eq!(s.doc.pixels.layers, before_pixels.layers);
+        assert_eq!(s.doc.pixels.masks, before_pixels.masks);
+        assert_eq!(s.redo_labels().as_slice(), &history[before.len()..]);
+
+        let steps = s.history_redo_steps(document_steps);
+        assert_eq!(steps, document_steps);
+        let redone = execute(&mut s, "edit.redo", &json!({"steps": steps})).unwrap();
+        assert_eq!(redone["steps"], steps);
+        assert_eq!(s.history_labels(), history);
+        assert_eq!(s.paths(effect).unwrap()[0], reversed);
+        assert_eq!(s.doc.pixels.layers, reversed_pixels.layers);
+        assert_eq!(s.doc.pixels.masks, reversed_pixels.masks);
+        assert!(!s.can_redo());
+    }
+}
+
+#[test]
 fn a_brush_settings_edit_after_reverse_keeps_its_own_history_step() {
     let mut s = session(wall());
     execute(&mut s, "tool.brush", &json!({"size": 8})).unwrap();

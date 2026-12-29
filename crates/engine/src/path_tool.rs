@@ -63,6 +63,17 @@ impl PathHistory {
     fn in_direction(&self, back: bool) -> &VecDeque<PathCheckpoint> {
         if back { &self.undo } else { &self.redo }
     }
+
+    /// Keep the saved curve on the old document row and attach later point edits to the new row.
+    fn record_painted_points(&mut self, stored: &PathShape) {
+        let curve = state_of(stored);
+        let position = self.document_position;
+        self.document_position += 1;
+        let first = self.undo.iter().position(|step| step.matches(&curve, position)).map_or(0, |base| base + 1);
+        for step in self.undo.iter_mut().skip(first).filter(|step| step.document_position == position) {
+            step.document_position = self.document_position;
+        }
+    }
 }
 
 struct PathCheckpoint {
@@ -76,13 +87,20 @@ impl PathCheckpoint {
     }
 }
 
+fn document_paths(doc: &Document, eid: LayerId) -> Option<&[PathShape]> {
+    match doc.project.effect(eid) {
+        Some((_, Effect { kind: EffectKind::Path(shapes), .. })) => Some(shapes),
+        _ => None,
+    }
+}
+
 fn document_steps_between(back: bool, current: usize, target: usize) -> usize {
     if back { current.saturating_sub(target) } else { target.saturating_sub(current) }
 }
 
 enum PathRepaint<'a> {
     Live,
-    Reverse,
+    Reverse(&'a mut PathCheckpoint),
     History(&'a mut Option<Document>),
 }
 
@@ -520,8 +538,8 @@ fn path_reverse(s: &mut Session, _p: &Value) -> Result<Value> {
     let marks = (s.revision, s.modified, s.save_revision);
     let reversed = path.reversed();
     let previous = std::mem::replace(&mut s.tool.path, reversed);
-    let previous = PathCheckpoint { curve: previous, document_position: s.path_steps.document_position };
-    let error = match s.path_live_with(s.viewport, PathRepaint::Reverse) {
+    let mut previous = PathCheckpoint { curve: previous, document_position: s.path_steps.document_position };
+    let error = match s.path_live_with(s.viewport, PathRepaint::Reverse(&mut previous)) {
         Ok(repainted) if repainted || s.matching_stored_path().is_some() => {
             s.push_path_checkpoint(previous);
             if repainted {
@@ -579,11 +597,7 @@ fn edit_path(s: &mut Session, p: &Value) -> Result<Value> {
 
     s.finish_path()?;
     set_tool(s, Tool::Path)?;
-    s.tool.brush = paint.brush;
-    s.tool.values = paint.values;
-    s.tool.enabled = paint.enabled;
-    s.tool.mask_value = paint.mask_value;
-    s.tool.mask_image = paint.mask_image;
+    s.set_path_paint(paint);
     s.tool.path = PathState { editing: Some((eid, index)), ..state_of(&shape) };
     s.path_steps = Default::default();
     s.target = StackTarget::Effect(eid);
@@ -740,15 +754,20 @@ impl Session {
 
     /// The stored paths of path sublayer `eid` (None if it isn't one).
     pub fn paths(&self, eid: LayerId) -> Option<&[PathShape]> {
-        match self.doc.project.effect(eid) {
-            Some((_, Effect { kind: EffectKind::Path(shapes), .. })) => Some(shapes),
-            _ => None,
-        }
+        document_paths(&self.doc, eid)
+    }
+
+    fn set_path_paint(&mut self, paint: PathPaint) {
+        self.tool.brush = paint.brush;
+        self.tool.values = paint.values;
+        self.tool.enabled = paint.enabled;
+        self.tool.mask_value = paint.mask_value;
+        self.tool.mask_image = paint.mask_image;
     }
 
     /// The Path tool's curve with the current brush and material, as painted from `camera`.
-    fn path_shape(&self, camera: OrbitCamera, viewport: Vec2, hidden_materials: BTreeSet<usize>) -> PathShape {
-        let (t, path) = (&self.tool, &self.tool.path);
+    fn path_shape(&self, path: &PathState, camera: OrbitCamera, viewport: Vec2, hidden_materials: BTreeSet<usize>) -> PathShape {
+        let t = &self.tool;
         let paint = PathPaint {
             brush: t.brush.clone(),
             values: t.values.clone(),
@@ -800,7 +819,7 @@ impl Session {
             self.tool.path.editing = None;
         }
 
-        let shape = self.path_shape(self.camera, viewport, hidden_materials);
+        let shape = self.path_shape(&self.tool.path, self.camera, viewport, hidden_materials);
         let editing = self.tool.path.editing;
         let label =
             editing.map_or(NEW_PATH_LABEL.to_string(), |(_, i)| crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(i + 1).to_string()));
@@ -847,7 +866,7 @@ impl Session {
     fn same_as_stored(&self, stored: &PathShape) -> bool {
         // JSON round trips can change float representation without changing the paint settings
         read_paint(stored).is_ok_and(|paint| {
-            let current = self.path_shape(paint.camera, Vec2::from_array(stored.viewport), paint.hidden_materials.clone());
+            let current = self.path_shape(&self.tool.path, paint.camera, Vec2::from_array(stored.viewport), paint.hidden_materials.clone());
 
             // Normalised like the current flags: a short, long or all-smooth stored list must not count as a change
             let stored_corners = state_of(stored).corner_flags();
@@ -916,33 +935,57 @@ impl Session {
             return Ok(false);
         }
 
-        let shape = self.path_shape(self.camera, viewport, self.path_visibility(Some(&stored)));
-        let (painted, before) = self.repaint_path(eid, index, shape)?;
+        let shape = self.path_shape(&self.tool.path, self.camera, viewport, self.path_visibility(Some(&stored)));
+
+        // A stored Reverse starts from the last point edit, even if it arrived before the next preview pass
+        let pending = match &repaint {
+            PathRepaint::Reverse(previous) if self.path_draft.is_none() && !previous.curve.same_curve(&state_of(&stored)) => {
+                let shape = self.path_shape(&previous.curve, self.camera, viewport, self.path_visibility(Some(&stored)));
+                Some(self.repaint_path(eid, index, shape)?.1)
+            }
+            _ => None,
+        };
+        let (painted, before) = match self.repaint_path(eid, index, shape) {
+            Ok(painted) => painted,
+            Err(error) => {
+                if let Some(original) = pending {
+                    let discarded = std::mem::replace(&mut self.doc, original);
+                    self.path_cache = None;
+                    self.invalidate_changed(&discarded);
+                }
+                return Err(error);
+            }
+        };
         match (&mut self.path_draft, repaint) {
             (Some(draft), _) => draft.painted = painted,
             (None, PathRepaint::History(snapshot)) => *snapshot = Some(before),
             (None, repaint) => {
                 // Keep checkpoints for this path; an unrelated document change clears them
                 let mut steps = std::mem::take(&mut self.path_steps);
-                let is_reverse = matches!(repaint, PathRepaint::Reverse);
-                let label = if is_reverse {
-                    "Reverse path direction".to_owned()
+                let edit_label = crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(index + 1).to_string());
+                let merge_edit = steps.document_position > 0 && self.tool.path.edited && self.undo.back().is_some_and(|(previous, _)| *previous == edit_label);
+                if let PathRepaint::Reverse(previous) = repaint {
+                    if let Some(original) = pending {
+                        self.push_step(&edit_label, original, merge_edit);
+                        if !merge_edit {
+                            steps.record_painted_points(&stored);
+                        }
+                        previous.document_position = steps.document_position;
+                    }
+                    self.push_step("Reverse path direction", before, false);
+                    steps.document_position += 1;
                 } else {
-                    crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(index + 1).to_string())
-                };
-                let merge = !is_reverse
-                    && steps.document_position > 0
-                    && self.tool.path.edited
-                    && self.undo.back().is_some_and(|(previous, _)| *previous == label);
-                let checkpointed = is_reverse || steps.undo.back().is_some_and(|step| step.document_position == steps.document_position);
-                self.push_step(&label, before, merge);
-                self.tool.path.edited = true;
-
-                // An edit without a point checkpoint (e.g. brush settings) is undone through document history
-                if !merge && !checkpointed {
-                    steps = PathHistory::default();
+                    self.push_step(&edit_label, before, merge_edit);
+                    if !merge_edit {
+                        if steps.undo.back().is_some_and(|step| step.document_position == steps.document_position) {
+                            steps.record_painted_points(&stored);
+                        } else {
+                            // An edit without a point checkpoint is undone through document history
+                            steps = PathHistory { document_position: 1, ..PathHistory::default() };
+                        }
+                    }
                 }
-                steps.document_position += usize::from(!merge);
+                self.tool.path.edited = true;
                 steps.document_end = None;
                 steps.redo.clear();
                 self.path_steps = steps;
@@ -954,7 +997,7 @@ impl Session {
     /// Paint a new path's first preview where [`Session::commit_path`] would add it, keeping the document before it for apply and cancel
     fn start_path_draft(&mut self, viewport: Vec2) -> Result<bool> {
         let base = self.doc.clone();
-        let shape = self.path_shape(self.camera, viewport, self.path_visibility(None));
+        let shape = self.path_shape(&self.tool.path, self.camera, viewport, self.path_visibility(None));
         let placed = self.path_effect().and_then(|eid| {
             let index = self.paths(eid).map_or(0, <[_]>::len);
             self.put_path(eid, index, shape).map(|painted| ((eid, index), painted))
@@ -1177,13 +1220,41 @@ impl Session {
         let available = if back { self.undo.len() } else { self.redo.len() };
         let mut target = checkpoint.document_position;
         let moved = document_steps_between(back, position, target).min(available);
+        // Redo can enter a grouped row on an intermediate point, even one with the final curve
+        let at_group_end = !back && !from.iter().take(index).any(|later| later.document_position == target && !later.matches(&checkpoint.curve, target));
+        let destination = if moved > 0 && (back || at_group_end) {
+            let step = if back { self.undo.iter().rev().nth(moved - 1) } else { self.redo.iter().rev().nth(moved - 1) };
+            step.map(|(_, doc)| doc)
+        } else if moved == 0 && at_group_end {
+            self.path_steps.document_end.as_ref()
+        } else {
+            None
+        };
+        let saved = self.tool.path.editing.and_then(|(effect, index)| {
+            let doc = destination?;
+            let shape = document_paths(doc, effect)?.get(index)?;
+            checkpoint.curve.same_curve(&state_of(shape)).then(|| (effect, index, shape.clone()))
+        });
+
         let path = &mut self.tool.path;
         let previous = std::mem::replace(path, PathState { editing: path.editing, edited: path.edited, ..checkpoint.curve.clone() });
         let mut before = None;
-        if let Err(error) = self.path_live_with(self.viewport, PathRepaint::History(&mut before)) {
-            self.tool.path = previous;
-            return Err(error);
-        }
+        let repainted = if let Some((effect, index, shape)) = saved {
+            // Validate the saved placement through the normal fallible repaint before moving history
+            read_paint(&shape).and_then(|paint| {
+                before = Some(self.repaint_path(effect, index, shape)?.1);
+                Ok(Some(paint))
+            })
+        } else {
+            self.path_live_with(self.viewport, PathRepaint::History(&mut before)).map(|_| None)
+        };
+        let paint = match repainted {
+            Ok(paint) => paint,
+            Err(error) => {
+                self.tool.path = previous;
+                return Err(error);
+            }
+        };
 
         // A point-only action can bring unpainted points into the document on its first Undo
         let mut previous_position = position;
@@ -1201,6 +1272,7 @@ impl Session {
             previous_position = 1;
         }
 
+        let mut restored = None;
         if moved > 0 {
             // The live repaint validates the other paths before moving any document snapshots
             let end = self.path_steps.document_end.take();
@@ -1216,11 +1288,21 @@ impl Session {
                     before = snapshot;
                 }
             }
-            if !back {
+            if paint.is_some() {
+                restored = Some(before);
+            } else if !back {
                 self.path_steps.document_end = Some(before);
             }
+        } else if paint.is_some() {
+            restored = self.path_steps.document_end.take();
         } else if back && position > 0 && self.path_steps.document_end.is_none() {
             self.path_steps.document_end = before;
+        }
+        if let (Some(mut saved), Some(paint)) = (restored, paint) {
+            saved.project.next_id = saved.project.next_id.max(self.doc.project.next_id);
+            let replayed = std::mem::replace(&mut self.doc, saved);
+            self.invalidate_changed(&replayed);
+            self.set_path_paint(paint);
         }
 
         if self.tool.path.points.is_empty() {
