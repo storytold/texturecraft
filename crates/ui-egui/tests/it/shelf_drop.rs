@@ -4,7 +4,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use texturecraft_engine::Tool;
-use texturecraft_engine::core::{Channel, LayerKind, ProceduralKind, Projection, Source};
+use texturecraft_engine::core::{Channel, EffectKind, LayerKind, ProceduralKind, Projection, Source};
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_engine::materials::MATERIALS;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -184,6 +184,38 @@ fn a_procedural_drop_asks_for_a_channel_and_keeps_the_pattern_on_that_set() {
     let LayerKind::Fill(fill) = &layer.kind else { panic!("expected a fill layer") };
     assert!(matches!(fill.sources.get(&Channel::Roughness), Some(Source::Procedural { pattern, .. }) if pattern.kind == ProceduralKind::Checker));
     assert!(matches!(&fill.projection, Projection::Planar { placed: Some(frame), .. } if frame.size[0] == frame.size[1]));
+}
+
+#[test]
+fn a_procedural_mask_uses_the_preview_frame_in_a_non_square_view() {
+    let mut harness = sample_app();
+    harness.state_mut().ui.prefs.language = "en".into();
+    let position = point_over(&harness, Some(1));
+    let rect = harness.state().viewport_rect;
+    assert_ne!(rect.width(), rect.height(), "the preview and placement must agree with a non-unit viewport aspect ratio");
+    let point = position - rect.min;
+    let view = Vec2::new(rect.width(), rect.height());
+    let preview = texturecraft_engine::decal_cmds::preview_procedural_decal(&harness.state().session, Vec2::new(point.x, point.y), view).unwrap();
+    let before = stack_sizes(&harness);
+
+    drop_asset(&mut harness, Asset::Procedural(ProceduralKind::Checker), position);
+    harness.run_steps(2);
+    assert!(menu_open(&harness, position));
+    let distance = |node: &egui_kittest::Node<'_>| node.rect().distance_to_pos(position);
+    harness.get_all_by_label("Mask").min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap().click();
+    harness.run_steps(2);
+
+    let app = harness.state();
+    assert_eq!(app.session.ts(), 1);
+    assert_eq!(stack_sizes(&harness), [before[0], before[1] + 1]);
+    let layer = app.session.selected_layer().and_then(|id| app.session.doc.project.layer(id).ok()).unwrap();
+    let mask = layer.mask.as_ref().unwrap();
+    let [effect] = mask.effects.as_slice() else { panic!("expected one mask effect") };
+    let EffectKind::Fill { source: Source::Procedural { pattern, .. }, projection, .. } = &effect.kind else {
+        panic!("expected a procedural mask fill");
+    };
+    assert_eq!(pattern.kind, ProceduralKind::Checker);
+    assert_eq!(projection.frame(), Some(&preview), "the placed mask uses the frame shown under the pointer");
 }
 
 /// Whether the drop menu is open at `position` (its Mask item near there; the item spans the menu's width, so its
