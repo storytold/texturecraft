@@ -456,8 +456,7 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
     if let Some(found) = effect_row(app, row) {
         if base == "ui.addAbove" {
             let Some(layer) = app.session.doc.project.layers.get(&found.owner) else { return };
-            let Some(add) = stack_effect_items(Some(layer), !found.in_mask, true).into_iter().find(|item| item.command == variant && item.enabled)
-            else {
+            let Some(add) = stack_effect_items(Some(layer), !found.in_mask, true).into_iter().find(|item| item.command == variant && item.enabled) else {
                 return;
             };
             let owner = found.owner;
