@@ -57,6 +57,8 @@ pub(crate) struct ChannelsDialog {
 pub(crate) struct ChannelPick {
     /// The set the dialog was opened on, which `poll` reads after the dialog has closed
     ts: usize,
+    /// The mesh the set belonged to when the dialog opened
+    mesh_id: u64,
     ticked: Vec<ChannelTick>,
     all_sets: bool,
 }
@@ -85,7 +87,7 @@ impl ChannelsDialog {
 
     /// The answer Apply gives with the ticks as they stand
     fn pick(&self) -> ChannelPick {
-        ChannelPick { ts: self.ts, ticked: self.ticked.clone(), all_sets: self.all_sets }
+        ChannelPick { ts: self.ts, mesh_id: self.mesh_id, ticked: self.ticked.clone(), all_sets: self.all_sets }
     }
 }
 
@@ -107,7 +109,7 @@ impl StackDialog for ChannelsDialog {
                 true
             });
         match (shown.accepted, shown.closed) {
-            (Some(ticked), _) => Some(DialogResult::Ok(ChannelPick { ts: self.ts, ticked, all_sets: self.all_sets })),
+            (Some(ticked), _) => Some(DialogResult::Ok(ChannelPick { ts: self.ts, mesh_id: self.mesh_id, ticked, all_sets: self.all_sets })),
             (None, Some(_)) => Some(DialogResult::Cancel),
             (None, None) => None,
         }
@@ -175,6 +177,10 @@ pub(crate) fn poll(app: &mut TextureCraftApp, ctx: &egui::Context) {
         app.framework_dialogs.cancel::<ChannelsDialog>(ctx);
     }
     let Some(DialogResult::Ok(pick)) = app.framework_dialogs.take::<ChannelsDialog>() else { return };
+    if pick.mesh_id != app.session.mesh_id {
+        return;
+    }
+
     let Some(set) = app.session.doc.project.texture_sets.get(pick.ts) else { return };
     let (add, remove) = pick.edits(set);
     if add.is_empty() && remove.is_empty() {

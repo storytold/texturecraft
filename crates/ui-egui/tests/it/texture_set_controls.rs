@@ -86,3 +86,30 @@ fn applying_none_in_base_removes_metallic_and_preserves_the_other_channels() {
     harness.state_mut().run("edit.undo", Value::Null).unwrap();
     assert_eq!(harness.state().session.doc.project.texture_sets[0].channel_list(), before_apply);
 }
+
+#[test]
+fn confirming_channels_does_not_edit_a_project_replaced_in_the_same_pass() {
+    let mut harness = tiled_project();
+    let ctx = harness.ctx.clone();
+    menus::invoke(harness.state_mut(), &ctx, "ui.view.textureSetSettings");
+    harness.run_steps(SETTLE_FRAMES);
+    click_widget(&mut harness, Role::Button, "Add or remove channels");
+    let none = harness.get_by_role_and_label(Role::Group, "Base").get_by_role_and_label(Role::Button, "None").rect().center();
+    click_at(&mut harness, none);
+    let previous_project = harness.state().session.project_id;
+
+    let (requests, receiver) = mpsc::channel();
+    harness.state_mut().control = Some(ControlChannel::new(receiver));
+    let (confirm, confirmed) = ControlRequest::new("ui.dialog.confirm", json!({"dialog": "top"}));
+    let (replace, replaced) = ControlRequest::new("command.run", json!({"id": "project.new", "params": {"mesh": "plane", "resolution": 128}}));
+    requests.send(confirm).unwrap();
+    requests.send(replace).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert_eq!(confirmed.try_recv().unwrap()["ok"], true);
+    assert_eq!(replaced.try_recv().unwrap()["ok"], true);
+    let session = &harness.state().session;
+    assert_ne!(session.project_id, previous_project);
+    assert!(session.doc.project.texture_sets[0].has_channel(Channel::Metallic));
+    assert_eq!(session.undo_label(), None);
+}
