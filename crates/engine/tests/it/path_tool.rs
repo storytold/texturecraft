@@ -816,6 +816,34 @@ fn reversing_a_path_repaints_the_stroke_from_its_other_end() {
 }
 
 #[test]
+fn each_stored_path_reversal_can_be_undone_after_applying_the_edit() {
+    let mut s = session(wall());
+    execute(&mut s, "tool.brush", &json!({"spacing": 300})).unwrap();
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.5, 0.5], [0.8, 0.5]], "commit": true}));
+    let before = s.paths(effect).unwrap()[0].clone();
+
+    execute(&mut s, "path.reverse", &Value::Null).unwrap();
+    let reversed = s.paths(effect).unwrap()[0].clone();
+    assert_ne!(reversed.points, before.points);
+    execute(&mut s, "path.reverse", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], before);
+    execute(&mut s, "tool.path", &json!({"commit": true})).unwrap();
+    assert_eq!(s.tool.path.editing, None);
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    s.update();
+    assert_eq!(s.paths(effect).unwrap()[0], reversed);
+    assert!(red_uv(&s, 0.8, 0.5));
+    assert!(!red_uv(&s, 0.2, 0.5));
+
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    s.update();
+    assert_eq!(s.paths(effect).unwrap()[0], before);
+    assert!(red_uv(&s, 0.2, 0.5));
+    assert!(!red_uv(&s, 0.8, 0.5));
+}
+
+#[test]
 fn reversing_live_points_back_to_the_stored_curve_needs_only_a_point_checkpoint() {
     let mut s = session(wall());
     let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
