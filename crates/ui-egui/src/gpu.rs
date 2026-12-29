@@ -1847,11 +1847,12 @@ impl GpuLink {
             let resolution = baked.map_or(0, |baked| baked.resolution);
             let neutral = preview.is_some() && have.is_none();
             let scales = &cache.composite.block_scales;
+            let layout = (cache.size, extent, gpu_view);
 
             // A streamed map and its committed map share the same pixels. Their origin
             // does not change the view, while layout and rendering route can.
             if let Some(AuxKey::Mesh(previous)) = self.aux.get_mut(&texture_set)
-                && previous.matches(map, have, resolution, scales, (cache.size, extent, gpu_view), neutral)
+                && previous.matches(map, have, resolution, scales, layout, neutral)
             {
                 let adopted = previous.from_preview && preview.is_none();
                 previous.from_preview = preview.is_some();
@@ -1866,6 +1867,15 @@ impl GpuLink {
                     continue;
                 }
                 self.aux_given_up.remove(&texture_set);
+            } else if preview.is_none()
+                && !self.aux.contains_key(&texture_set)
+                && let Some(AuxKey::Mesh(retried)) = self.aux_retried.get(&texture_set)
+                && retried.from_preview
+                && retried.matches(map, have, resolution, scales, layout, neutral)
+            {
+                // A pending first preview failure removed the cache entry in this sync
+                // Give the committed draw its own retry for the same view
+                self.aux_retried.remove(&texture_set);
             }
 
             if gpu_view {
@@ -2320,7 +2330,7 @@ pub(crate) mod tests {
         let map = BakedMap::Normal;
         let view = Some(AuxView::MeshMap(map));
         let draws_map = |scene: &SceneSync| scene.aux_views.iter().any(|(texture_set, _)| *texture_set == 0);
-        for drain_failure_in_preview in [false, true] {
+        for (retry_preview, drain_second_failure) in [(false, false), (true, false), (true, true)] {
             let mut session = Session::new_project("Bake retry", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
             let mut link = link();
             link.real_gpu = true;
@@ -2332,10 +2342,12 @@ pub(crate) mod tests {
 
             assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)));
             link.aux_failed.lock().unwrap().insert(0);
-            assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the preview retries once");
-            link.aux_failed.lock().unwrap().insert(0);
-            if drain_failure_in_preview {
-                assert!(!draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the preview has exhausted its retry");
+            if retry_preview {
+                assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the preview retries once");
+                link.aux_failed.lock().unwrap().insert(0);
+                if drain_second_failure {
+                    assert!(!draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the preview has exhausted its retry");
+                }
             }
 
             let committed = session.bake_preview_baked(0).unwrap().clone();
