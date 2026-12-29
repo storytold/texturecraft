@@ -373,13 +373,13 @@ mod tests {
 
         // The second set has a gap between its two planes
         let mut mesh = primitives::plane(1.0, 1);
-        let mut pair = primitives::udim_plane();
+        let mut pair = primitives::udim_plane().unwrap();
         let right = pair.uvs.len() / 2;
         for uv in &mut pair.uvs[right..] {
             uv.x += 1.0;
         }
 
-        mesh.append(&pair);
+        mesh.append(&pair).unwrap();
         let mut session = Session::new_project("u", mesh, "test", None, 256).unwrap();
         execute(&mut session, "textureSet.select", &json!({"ts": 1})).unwrap();
         execute(&mut session, "textureSet.tile.resolution", &json!({"tile": 1003, "resolution": 128})).unwrap();
@@ -402,7 +402,7 @@ mod tests {
     fn the_2d_eyedropper_defers_only_uncovered_picks_that_need_a_seam_map() {
         use texturecraft_geom::glam::Vec2;
 
-        let mut session = Session::new_project("seams", primitives::crate_scene(), "builtin:crate", None, 256).unwrap();
+        let mut session = Session::new_project("seams", primitives::crate_scene().unwrap(), "builtin:crate", None, 256).unwrap();
         let cache = &session.caches[0];
         let texel = |covered| {
             let index = (0..cache.gbuf.tri.len()).find(|&i| cache.gbuf.covered(i) == covered).unwrap() as u32;
