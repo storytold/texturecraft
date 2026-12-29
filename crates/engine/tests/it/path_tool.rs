@@ -844,6 +844,69 @@ fn each_stored_path_reversal_can_be_undone_after_applying_the_edit() {
 }
 
 #[test]
+fn undoing_a_stored_reversal_before_apply_keeps_one_document_redo() {
+    let mut s = session(wall());
+    execute(&mut s, "tool.brush", &json!({"spacing": 300})).unwrap();
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
+    let before = s.paths(effect).unwrap()[0].clone();
+    let history = s.history_labels();
+
+    execute(&mut s, "path.reverse", &Value::Null).unwrap();
+    let reversed = s.paths(effect).unwrap()[0].clone();
+    assert_eq!(s.history_undo_steps(1), 1, "one call reaches the preceding document row");
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], before);
+    assert_eq!(s.tool.path.editing, Some((effect, 0)));
+    assert_eq!(s.tool.path.selected, Some(0));
+    assert_eq!(s.history_labels(), history);
+    assert_eq!(s.redo_labels().len(), 1);
+    assert_eq!(s.history_redo_steps(1), 1, "the active editor and History share the same Redo");
+
+    execute(&mut s, "tool.path", &json!({"commit": true})).unwrap();
+    assert_eq!(s.history_labels(), history);
+    execute(&mut s, "edit.redo", &Value::Null).unwrap();
+    s.update();
+    assert_eq!(s.paths(effect).unwrap()[0], reversed);
+    assert!(red_uv(&s, 0.8, 0.5));
+    assert!(!red_uv(&s, 0.2, 0.5));
+    assert_eq!(s.history_labels().len(), history.len() + 1);
+    assert!(!s.can_redo());
+}
+
+#[test]
+fn ordinary_point_edits_after_a_reversal_remain_one_document_step() {
+    let mut s = session(wall());
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.5, 0.5], [0.8, 0.5]], "commit": true}));
+    let original = s.paths(effect).unwrap()[0].clone();
+    let history = s.history_labels().len();
+
+    execute(&mut s, "path.reverse", &Value::Null).unwrap();
+    let reversed = s.paths(effect).unwrap()[0].clone();
+    for y in [0.6, 0.7] {
+        assert!(s.move_path_point(1, Vec3::new(0.5, y, 0.0), true));
+        s.path_live().unwrap();
+    }
+    let moved = s.paths(effect).unwrap()[0].clone();
+    assert_eq!(s.history_labels().len(), history + 2);
+    assert_eq!(s.history_undo_steps(1), 2, "reach the Reverse entry after undoing both point edits");
+
+    for _ in 0..2 {
+        execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    }
+    assert_eq!(s.paths(effect).unwrap()[0], reversed);
+    assert_eq!(s.history_labels().len(), history + 1);
+    assert_eq!(s.redo_labels().len(), 1);
+    execute(&mut s, "tool.path", &json!({"commit": true})).unwrap();
+
+    execute(&mut s, "edit.redo", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], moved);
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], reversed);
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], original);
+}
+
+#[test]
 fn reversing_live_points_back_to_the_stored_curve_needs_only_a_point_checkpoint() {
     let mut s = session(wall());
     let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
