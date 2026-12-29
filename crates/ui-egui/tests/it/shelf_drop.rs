@@ -271,6 +271,8 @@ fn a_procedural_mask_uses_the_preview_frame_in_a_non_square_view() {
 
     harness.run_steps(2);
     assert!(menu_open(&harness, position));
+    assert_eq!(stack_sizes(&harness), before, "release waits for the user's choice");
+    assert_eq!(harness.state().session.history_labels().len(), history_before);
     let distance = |node: &egui_kittest::Node<'_>| node.rect().distance_to_pos(position);
     harness.get_all_by_label("Mask").min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap().click();
     harness.run_steps(2);
@@ -286,6 +288,7 @@ fn a_procedural_mask_uses_the_preview_frame_in_a_non_square_view() {
     };
     assert_eq!(pattern.kind, ProceduralKind::Checker);
     assert_eq!(projection.frame(), Some(&preview), "the placed mask uses the frame shown under the pointer");
+    assert_eq!(app.session.history_labels().len(), history_before + 1, "placing the decal adds one undo step");
 }
 
 /// Whether the drop menu is open at `position` (its Mask item near there; the item spans the menu's width, so its

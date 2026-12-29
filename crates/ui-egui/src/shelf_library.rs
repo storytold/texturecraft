@@ -129,6 +129,7 @@ pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Mat
                 Text::new(hint).shade(Shade::Muted).show(ui);
                 return;
             }
+            let drag_ctx = ui.ctx().clone();
             // Only a primary click applies a row, as in production: a right or middle press picks nothing
             let out = List::new(title)
                 .select(SelectMode::Single)
@@ -136,7 +137,8 @@ pub(crate) fn saved(app: &mut TextureCraftApp, ui: &mut Ui, matcher: Option<&Mat
                 .primary_picks(true)
                 .selection(Bind::given(Selection::new(Vec::new(), None, None)))
                 .drag_payload(move |drag: &ListDrag<PathBuf>| {
-                    Some(ShelfDrag { asset: asset_of(&drag.grabbed, masks), label: saved_material_name(&drag.grabbed).to_owned() })
+                    let asset = asset_of(&drag.grabbed, masks);
+                    Some(ShelfDrag::new(&drag_ctx, drag.list, asset, saved_material_name(&drag.grabbed).to_owned()))
                 })
                 .show_items(ui, &keyed(&order, |path: &PathBuf| path.clone()), &mut |key, item| {
                     let hover = if masks {

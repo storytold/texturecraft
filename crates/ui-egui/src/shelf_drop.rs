@@ -138,7 +138,10 @@ pub(crate) fn show_decal_preview(app: &TextureCraftApp, ui: &Ui, response: &egui
     if !response.rect.contains(pointer) || !matches!(&payload.asset, Asset::Texture(_) | Asset::Procedural(_)) {
         return;
     }
-    crate::decal_drop::show_decal_footprint(app, ui, response, &payload.asset);
+    // Craft keeps the payload through drop delivery after the source window's button is up
+    if ui.ctx().input_for(payload.source_viewport, |input| input.pointer.primary_down()) {
+        crate::decal_drop::show_decal_footprint(app, ui, response, &payload.asset);
+    }
 }
 
 /// The commands a shelf asset dropped `position` of the row of `layer` runs, in order: a material goes inside a folder

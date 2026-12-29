@@ -13,6 +13,7 @@ use craft::ui::layout::RowAlign;
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::patterns::presets::{PresetBrowser, PresetEvent, PresetFns, PresetListStyle, PresetRow, PresetRowMenu, PresetSource, PresetState};
 use craft::ui::runtime::env::Env;
+use craft::ui::runtime::windows::WindowHost;
 use craft::ui::sections::Panel;
 use craft::ui::text::TextField;
 use craft::ui::tile_grid::{CaptionPlace, TileZoom};
@@ -86,6 +87,16 @@ impl Asset {
 pub struct ShelfDrag {
     pub asset: Asset,
     pub label: String,
+    /// The window whose primary press started the shelf drag.
+    pub(crate) source_viewport: egui::ViewportId,
+}
+
+impl ShelfDrag {
+    pub(crate) fn new(ctx: &egui::Context, list: egui::Id, asset: Asset, label: String) -> Self {
+        let windows = WindowHost::of(ctx);
+        let source_viewport = windows.viewport_of(list).unwrap_or_else(|| windows.current());
+        Self { asset, label, source_viewport }
+    }
 }
 
 /// Apply `asset` the way a shelf click does: a simple material becomes the brush's material (no
@@ -433,9 +444,9 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
             .caption_place(CaptionPlace::Below)
             .current(current)
             .drags(true)
-            .drag_payload(|drag: &ListDrag<ShelfKey>| {
+            .drag_payload(move |drag: &ListDrag<ShelfKey>| {
                 let entry = drag.grabbed.dragged()?;
-                Some(ShelfDrag { asset: entry.asset()?, label: entry.label().to_owned() })
+                Some(ShelfDrag::new(&ctx, drag.list, entry.asset()?, entry.label().to_owned()))
             })
             .drag_picture(move |drag: &ListDrag<ShelfKey>| {
                 let key = drag_pictures.get(&drag.grabbed)?;
