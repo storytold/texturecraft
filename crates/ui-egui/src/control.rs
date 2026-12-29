@@ -754,7 +754,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
 
             let command_params = params.get("params").unwrap_or(&Value::Null);
             let before = app.session.camera;
-            match texturecraft_engine::execute(&mut app.session, id, command_params) {
+            match crate::projection_gizmo::run_placement_command(app, ctx, id, |app| texturecraft_engine::execute(&mut app.session, id, command_params)) {
                 Ok(value) => {
                     if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
                         app.thumbs.refresh_saved_files();

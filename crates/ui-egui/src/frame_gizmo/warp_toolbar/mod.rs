@@ -27,6 +27,7 @@ pub use warp_toolbar_settings::WarpToolbarSettings;
 use crate::TextureCraftApp;
 use crate::i18n::tr;
 use crate::move_on_model::MoveOnModel;
+use crate::projection_gizmo::run_placement_command;
 use texturecraft_engine::core::Projection;
 pub(crate) use warp_target::WarpTarget;
 use warp_toolbar_settings::{ANGLE_STEPS, GRID_STEPS, MANIPULATOR_SIZES};
@@ -84,12 +85,14 @@ pub(crate) fn placement_controls(app: &mut TextureCraftApp, ui: &mut Ui) -> bool
             let mut params = target.target();
             params["axis"] = json!(axis);
             params["mirrored"] = json!(!mirrored);
-            app.run("layer.fill.mirrorAxis", params);
+            let id = "layer.fill.mirrorAxis";
+            let _ = run_placement_command(app, ui.ctx(), id, |app| app.run(id, params).ok_or(()));
         }
     }
     let reset = IconButton::new(IconId::new("arrow_counter_clockwise")).label(word("Reset placement")).tooltip(word("Reset placement")).show(ui);
     if reset.response.clicked() {
-        app.run("layer.fill.resetPlacement", target.target());
+        let id = "layer.fill.resetPlacement";
+        let _ = run_placement_command(app, ui.ctx(), id, |app| app.run(id, target.target()).ok_or(()));
     }
     true
 }

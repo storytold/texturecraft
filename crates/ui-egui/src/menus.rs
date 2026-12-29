@@ -325,7 +325,7 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
 
     // An undo ends a held gizmo drag first, so the drag's step is not undone half-made
     if matches!(id, "edit.undo" | "edit.redo") {
-        crate::projection_gizmo::end_drag_before_undo(app, ctx);
+        crate::projection_gizmo::end_drag(app, ctx);
     }
 
     // On the desktop Open asks once a file is picked (`windows::open_path`), so the question names what replaces the project

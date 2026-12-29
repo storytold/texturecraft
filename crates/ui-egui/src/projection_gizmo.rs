@@ -21,6 +21,7 @@ use serde_json::json;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
+use crate::move_on_model::MoveOnModel;
 
 pub(crate) use gizmo::Gizmo;
 pub(crate) use shown_gizmo::show;
@@ -345,14 +346,35 @@ fn restores(reason: CancelReason) -> bool {
     !reason.document_moved() && !matches!(reason, CancelReason::Blur | CancelReason::Unchanged)
 }
 
-/// Ends a drag on the gizmo before an Undo or Redo runs, so no later step of the drag merges into the step the Undo
-/// lands on; the drag keeps its edits (`CancelReason::HostChanged`). Does nothing with no drag held.
-// PLAN: chrome-w6's Undo and Redo route calls this before it undoes; `app.scene_canvas: Option<egui::Id>` is assumed
-// (viewport-w6 writes it beside `scene_space`, hub-state declares it)
-pub(crate) fn end_drag_before_undo(app: &TextureCraftApp, ctx: &egui::Context) {
-    if let Some(canvas) = app.scene_canvas
-        && ToolHost::controls_pressing(ctx, canvas)
-    {
+fn controls_pressing(app: &TextureCraftApp, ctx: &egui::Context) -> bool {
+    app.scene_canvas.is_some_and(|canvas| ToolHost::controls_pressing(ctx, canvas))
+}
+
+/// Ends a gizmo drag with `HostChanged`, keeping the edits already made as one undo step.
+pub(crate) fn end_drag(app: &TextureCraftApp, ctx: &egui::Context) {
+    if controls_pressing(app, ctx) {
         cancel_press_of(ctx, handles_id());
     }
+}
+
+/// Mirror and reset replace placement that a held handle would otherwise write back on its next update.
+pub(crate) fn run_placement_command<T, E>(
+    app: &mut TextureCraftApp,
+    ctx: &egui::Context,
+    id: &str,
+    run: impl FnOnce(&mut TextureCraftApp) -> Result<T, E>,
+) -> Result<T, E> {
+    let before = if matches!(id, "layer.fill.mirrorAxis" | "layer.fill.resetPlacement") && controls_pressing(app, ctx) {
+        MoveOnModel::selected(app).and_then(|target| target.projection_editor(app).map(|(projection, _)| (target, projection.clone())))
+    } else {
+        None
+    };
+
+    let result = run(app)?;
+    if let Some((target, before)) = before
+        && target.projection_editor(app).is_some_and(|(projection, _)| projection != &before)
+    {
+        end_drag(app, ctx);
+    }
+    Ok(result)
 }
