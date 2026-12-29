@@ -7402,6 +7402,7 @@ dependencies = [
  "texturecraft-automation",
  "texturecraft-engine",
  "texturecraft-render",
+ "unicode-segmentation",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

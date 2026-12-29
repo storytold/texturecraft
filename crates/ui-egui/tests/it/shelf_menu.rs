@@ -134,13 +134,14 @@ fn pick_from_menu(harness: &mut Harness<'_, TextureCraftApp>, tile: &str, row: &
 
 #[test]
 fn asset_menu_keeps_description_values_in_separate_columns_and_offers_close() {
+    const ASPHALT_PATH: &str = "/Starter assets/Materials/Stone & Masonry/";
     let mut harness = shelf(MATERIALS_TYPE);
     harness.state_mut().ui.prefs.language = "en".into();
     right_click(&mut harness, "Asphalt");
 
     let name = harness.get_by_role_and_label(egui::Role::Label, "Asphalt").rect();
     let usage = harness.get_by_role_and_label(egui::Role::Label, "material").rect();
-    let path = harness.get_by_role_and_label(egui::Role::Label, "/Starter assets/Materials/Stone & Masonry/").rect();
+    let path = harness.get_by_role_and_label(egui::Role::Label, ASPHALT_PATH).rect();
     let category = harness.get_by_role_and_label(egui::Role::Label, "Category").rect();
     let category_value = harness.get_by_role_and_label(egui::Role::Label, "Stone & Masonry").rect();
     let close = harness.get_by_role_and_label(egui::Role::MenuItem, "Close").rect();
@@ -151,6 +152,32 @@ fn asset_menu_keeps_description_values_in_separate_columns_and_offers_close() {
     assert!(category_value.left() - category.right() >= 12.0, "the Category label keeps the reference gap before its value");
     assert!(usage.center().y - name.center().y >= 23.0, "information lines keep the reference row spacing");
     assert!(harness.query_by_label("Name Asphalt").is_none(), "the name and value do not run together");
+
+    let mut paint: Vec<_> = harness.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+    let visible = loop {
+        let (shape, clip, transform) = paint.pop().expect("the full accessible path has visible, unclipped text in its row");
+        match shape {
+            egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
+            egui::Shape::PaintChunk(children) => {
+                paint.extend(children.iter().map(|child| {
+                    (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)
+                }));
+            }
+            egui::Shape::Text(text) => {
+                let bounds = transform * text.visual_bounding_rect();
+                if bounds.is_positive() && path.expand(1.0).contains_rect(bounds) && clip.contains_rect(bounds) && bounds.right() < close.right() {
+                    assert_eq!(text.galley.rows.len(), 1, "the path paints on one line");
+                    break text.galley.rows[0].row.text();
+                }
+            }
+            _ => {}
+        }
+    };
+    if visible != ASPHALT_PATH {
+        let (prefix, suffix) = visible.split_once('…').expect("a shortened path has a middle ellipsis");
+        assert!(!prefix.is_empty() && !suffix.is_empty() && ASPHALT_PATH.starts_with(prefix) && ASPHALT_PATH.ends_with(suffix));
+        assert!(prefix.chars().count().abs_diff(suffix.chars().count()) <= 1, "the elision keeps a balanced prefix and suffix: {visible}");
+    }
 }
 
 #[test]

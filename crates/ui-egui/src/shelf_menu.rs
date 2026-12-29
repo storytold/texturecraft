@@ -9,9 +9,11 @@ use craft::ui::display::{Divider, Elide, Text};
 use craft::ui::layout::RowAlign;
 use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::primitives::Span;
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -70,6 +72,51 @@ fn owned_name(entry: &ShelfEntry) -> Option<&str> {
     }
 }
 
+/// Keep equal amounts of the start and end of a long path, measured in the displayed type.
+fn balanced_path(path: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(path) <= width {
+        return path.to_owned();
+    }
+    let ellipsis = "…";
+    if measure(ellipsis) > width {
+        return String::new();
+    }
+
+    let boundaries: Vec<_> = path.grapheme_indices(true).map(|(offset, _)| offset).chain(std::iter::once(path.len())).collect();
+    let count = boundaries.len() - 1;
+    let mut start = 1;
+    let mut end = count;
+    let mut shown = ellipsis.to_owned();
+    while start < end {
+        let kept = start + (end - start) / 2;
+        let prefix = &path[..boundaries[kept.div_ceil(2)]];
+        let suffix = &path[boundaries[count - kept / 2]..];
+        let candidate = format!("{prefix}{ellipsis}{suffix}");
+        if measure(&candidate) <= width {
+            shown = candidate;
+            start = kept + 1;
+        } else {
+            end = kept;
+        }
+    }
+    shown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_elision_keeps_both_ends_at_grapheme_boundaries() {
+        let path = "/cafe\u{301}/👩‍🎨/石材/";
+        let measure = |text: &str| text.graphemes(true).count() as f32;
+        assert_eq!(balanced_path(path, measure(path), measure), path);
+        assert_eq!(balanced_path(path, 9.0, measure), "/caf…/石材/");
+        assert_eq!(balanced_path(path, 10.0, measure), "/cafe\u{301}…/石材/");
+        assert_eq!(balanced_path(path, 0.0, measure), "");
+    }
+}
+
 /// The row menu of the tile `key`: the info block, then the rows that act on the asset, recording what was picked in `ran`.
 pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &RefCell<Vec<MenuAction>>) {
     let Some(entry) = entry_of(app, key) else { return };
@@ -105,8 +152,14 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
             .align(RowAlign::Start)
             .show(ui, |ui, _| {
                 let _ = Text::new(*label).sample(label_sample).show(ui);
-                let elide = if *label == tr("Path") { Elide::Path } else { Elide::End };
-                let _ = Text::new(value.clone()).elide(elide).sizing(Sizing::RoleWidthAtMost(LeastWidth::Points(MAX_INFO_VALUE_WIDTH))).show(ui);
+                let text = if *label == tr("Path") {
+                    let width = ui.available_width().min(f32::from(MAX_INFO_VALUE_WIDTH));
+                    let shown = balanced_path(value, width, |text| Text::new(text.to_owned()).measure_in(ui, Proposal::Ideal).x);
+                    Text::styled(vec![Span::new(shown)]).label(value.clone())
+                } else {
+                    Text::new(value.clone())
+                };
+                let _ = text.elide(Elide::End).sizing(Sizing::RoleWidthAtMost(LeastWidth::Points(MAX_INFO_VALUE_WIDTH))).show(ui);
             });
     }
     let _ = Divider::horizontal().show(ui);
