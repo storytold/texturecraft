@@ -17,14 +17,9 @@ const TILE_1002_QUAD: &str = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 1.1 0.1\nvt
 
 /// The app with New project opened from the menu, tall enough to show the whole form
 fn harness() -> Harness<'static, TextureCraftApp> {
-    harness_at(egui::vec2(1600.0, 2400.0), 1.0)
-}
-
-fn harness_at(size: egui::Vec2, pixels_per_point: f32) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::Session::new_project("Open", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
     let mut h = Harness::builder()
-        .with_size(size)
-        .with_pixels_per_point(pixels_per_point)
+        .with_size(egui::vec2(1600.0, 2400.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.prefs.language = "en".into();
@@ -181,7 +176,16 @@ fn new_project_mesh_row_and_footer_follow_the_requested_layout() {
 fn the_empty_mesh_filename_paints_all_its_text_before_select() {
     const EMPTY: &str = "No file selected";
     for (size, density) in [(egui::vec2(960.0, 720.0), 1.0), (egui::vec2(900.0, 1200.0), 1.25)] {
-        let h = harness_at(size, density);
+        let mesh = texturecraft_engine::geom::primitives::builtin("cube").unwrap();
+        let session = texturecraft_engine::Session::new_project("Open", mesh, "builtin:cube", None, 128).unwrap();
+        let mut h = Harness::builder()
+            .with_size(size)
+            .with_pixels_per_point(density)
+            .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+            .build_eframe(|cc| TextureCraftApp::new(cc, session));
+        h.state_mut().ui.prefs.language = "en".into();
+        h.run_steps(2);
+        new_project(&mut h);
         let select = h.get_by_role_and_label(Role::Button, "Select...").rect();
         let placeholder = h.get_by_label(EMPTY).rect();
         assert!(placeholder.right() <= select.left());
