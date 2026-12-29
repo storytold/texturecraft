@@ -288,6 +288,36 @@ fn save_in_the_prompt_goes_on_once_the_dialog_has_saved() {
 }
 
 #[test]
+fn an_automation_opacity_edit_prompts_on_close_until_saved() {
+    let temp = TempDir::new("save-automation-opacity");
+    let file = temp.join("opacity.tcraft");
+    let mut h = harness(false);
+    assert!(!h.state().session.modified, "the project starts clean");
+    h.state_mut().session.path = Some(file.display().to_string());
+    let previous_opacity = h.state().session.doc.project.display.env_opacity;
+    let opacity = if previous_opacity == 0.0 { 1.0 } else { 0.0 };
+    let reply = control(&mut h, "command.run", &json!({"id": "display.set", "params": {"opacity": opacity}}));
+    assert_eq!(reply["ok"], true, "display.set: {reply}");
+    assert_eq!(h.state().session.doc.project.display.env_opacity, opacity);
+
+    request_close(&mut h);
+    assert_eq!(h.state().ui.windows.unsaved, Some(Unsaved::Quit));
+    h.get_by_role_and_label(egui::Role::Button, "Cancel").click();
+    h.run_steps(2);
+    assert!(h.state().ui.windows.unsaved.is_none());
+    assert!(h.state().session.modified, "Cancel leaves the opacity change unsaved");
+    assert!(!file.exists());
+
+    invoke(&mut h, "file.save");
+    wait_for(&mut h, |h| file.exists() && !h.state().session.modified);
+    let saved = texturecraft_engine::formats::load_project(&file).unwrap();
+    assert_eq!(saved.project.display.env_opacity, opacity);
+
+    request_close(&mut h);
+    assert!(h.state().ui.windows.unsaved.is_none(), "the saved edit does not hold the next close");
+}
+
+#[test]
 fn a_background_save_preserves_edits_made_while_the_file_is_written() {
     let temp = TempDir::new("save-edits");
     let file = temp.join("project.tcraft");
