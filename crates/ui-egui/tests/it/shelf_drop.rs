@@ -203,6 +203,26 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
 }
 
 #[test]
+fn a_decal_drop_menu_closes_when_a_project_with_the_same_view_replaces_it() {
+    let mut harness = sample_app();
+    harness.state_mut().ui.prefs.language = "en".into();
+    let position = point_over(&harness, Some(1));
+    drop_asset(&mut harness, Asset::Procedural(ProceduralKind::Checker), position);
+    harness.run_steps(2);
+    assert!(menu_open(&harness, position));
+
+    let app = harness.state_mut();
+    let old_project = app.session.project_id;
+    let camera = app.session.camera;
+    app.run("project.new", serde_json::json!({"mesh": "material_ball", "resolution": 256, "name": "Replacement"})).unwrap();
+    assert_ne!(app.session.project_id, old_project);
+    app.session.camera = camera;
+    harness.run_steps(2);
+
+    assert!(!menu_open(&harness, position), "the old drop cannot place a decal into the replacement project");
+}
+
+#[test]
 fn a_pending_image_drop_does_not_drag_the_selected_decal() {
     let mut harness = sample_app();
     let image = import_white_image(&mut harness);
