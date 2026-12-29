@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use egui::{ColorImage, PointerButton, Pos2, Response, Ui, pos2};
+use egui::{ColorImage, Event, PointerButton, Pos2, Response, Ui, pos2};
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::paint::BrushSettings;
 
@@ -12,6 +12,7 @@ use crate::preview_image::stroke_strip_with_length;
 pub(crate) struct TestStroke {
     points: Arc<Vec<(Pos2, f32)>>,
     revision: u64,
+    sampled_frame: Option<u64>,
 }
 
 /// Keep the whole gesture while bounding storage and resampling work for long drags.
@@ -23,22 +24,57 @@ impl TestStroke {
         let gesture = PreviewPointer::read(ui, response);
         let clicked = response.clicked_by(PointerButton::Primary);
         let pressure = (gesture.held || clicked).then(|| preview_pressure(ui)).flatten();
-        let origin = ui.input(|input| input.pointer.press_origin());
-        let pointer = response.interact_pointer_pos();
+        let to_layer = ui.ctx().layer_transform_from_global(response.layer_id);
+        let local = |point| to_layer.map_or(point, |transform| transform * point);
+        let capture = gesture.started || gesture.held || gesture.finished;
+        let frame = ui.ctx().cumulative_frame_nr();
+        let mut points = Vec::new();
+        if capture {
+            ui.input(|input| {
+                let events = &input.raw.events;
+                // Ignore hover from before a new press and stop before any post-release hover.
+                let mut start = 0;
+                if gesture.started {
+                    let press = events.iter().enumerate().rev().find_map(|(index, event)| match *event {
+                        Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => Some((index, pos)),
+                        _ => None,
+                    });
+                    if let Some((index, point)) = press {
+                        points.push(local(point));
+                        start = index + 1;
+                    } else if let Some(point) = input.pointer.press_origin() {
+                        points.push(local(point));
+                    }
+                }
+                for event in &events[start..] {
+                    match *event {
+                        Event::PointerMoved(point) => points.push(local(point)),
+                        Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, .. } => {
+                            points.push(local(pos));
+                            break;
+                        }
+                        Event::PointerGone | Event::WindowFocused(false) => break,
+                        _ => {}
+                    }
+                }
+            });
+            if points.is_empty() {
+                points.extend(response.interact_pointer_pos());
+            }
+        }
 
         ui.data_mut(|data| {
             let stroke = data.get_temp_mut_or_default::<Self>(response.id);
+            if !capture || stroke.sampled_frame == Some(frame) {
+                return stroke.clone();
+            }
+            stroke.sampled_frame = Some(frame);
             if gesture.started {
                 stroke.clear();
-                if let Some(origin) = origin.or(pointer) {
-                    stroke.sample(response.rect, origin, pressure.unwrap_or(1.0));
-                }
             }
-            if (gesture.started || gesture.held || gesture.finished)
-                && let Some(pointer) = pointer
-            {
-                let pressure = pressure.or_else(|| stroke.points.last().map(|(_, pressure)| *pressure)).unwrap_or(1.0);
-                stroke.sample(response.rect, pointer, pressure);
+            let pressure = pressure.or_else(|| stroke.points.last().map(|(_, pressure)| *pressure)).unwrap_or(1.0);
+            for point in points {
+                stroke.sample(response.rect, point, pressure);
             }
             stroke.clone()
         })

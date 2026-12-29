@@ -1,4 +1,4 @@
-use egui::{EventFilter, Key, Modifiers, PointerButton, Response, Ui, Vec2, vec2};
+use egui::{Event, EventFilter, Key, Modifiers, PointerButton, Pos2, Response, Ui, Vec2, vec2};
 use texturecraft_engine::geom::glam::{Quat, Vec3};
 
 use super::PreviewPointer;
@@ -11,10 +11,36 @@ const KEY_STEP_RADIANS: f32 = std::f32::consts::PI / 12.0;
 /// Update the studio light of one preview surface, leaving the painted material alone.
 pub(crate) fn update(ui: &Ui, response: &Response, reset: bool) -> [f32; 3] {
     let gesture = PreviewPointer::read(ui, response);
-    let mut delta = Vec2::ZERO;
-    if gesture.held && response.dragged_by(PointerButton::Primary) {
-        delta = response.drag_delta() * RADIANS_PER_POINT;
+    let dragging = gesture.held && response.dragged_by(PointerButton::Primary);
+    let position = if dragging { response.interact_pointer_pos() } else { None };
+    let previous = ui.data_mut(|data| {
+        let id = response.id.with("light_drag_position");
+        let previous = data.get_temp::<Pos2>(id);
+        if let Some(position) = position {
+            data.insert_temp(id, position);
+        } else {
+            data.remove::<Pos2>(id);
+        }
+        previous
+    });
+    let mut delta = if dragging { response.drag_delta() } else { Vec2::ZERO };
+    if gesture.finished
+        && response.drag_stopped_by(PointerButton::Primary)
+        && let Some(previous) = previous
+    {
+        // Egui's drag delta is zero on release; later hover events do not belong to the drag.
+        let release = ui.input(|input| {
+            input.raw.events.iter().find_map(|event| match *event {
+                Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, .. } => Some(pos),
+                _ => None,
+            })
+        });
+        if let Some(release) = release {
+            let release = ui.ctx().layer_transform_from_global(response.layer_id).map_or(release, |transform| transform * release);
+            delta = release - previous;
+        }
     }
+    delta *= RADIANS_PER_POINT;
     let captured_drag = gesture.held && response.drag_started_by(PointerButton::Primary);
     let captured_click = (gesture.started || gesture.finished) && response.clicked_by(PointerButton::Primary);
     if captured_drag || captured_click {

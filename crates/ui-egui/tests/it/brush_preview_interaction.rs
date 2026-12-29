@@ -86,6 +86,55 @@ fn a_test_stroke_changes_the_preview_without_painting_the_model() {
 }
 
 #[test]
+fn a_test_stroke_keeps_a_round_trip_within_one_input_frame() {
+    let mut h = harness();
+    let stroke = h.get_by_role_and_label(Role::Image, "Test stroke").rect();
+    let start = stroke.center() - vec2(stroke.width() * 0.3, 0.0);
+    let turn = stroke.center() + vec2(stroke.width() * 0.3, 0.0);
+    let project = h.state().session.doc.project.clone();
+    let history = h.state().session.history_labels();
+
+    button(&mut h, start, PointerButton::Primary, true);
+    let first_texture = stroke_texture(&h, stroke);
+    h.input_mut().events.extend([Event::PointerMoved(turn), Event::PointerMoved(start)]);
+    h.step();
+
+    assert_ne!(stroke_texture(&h, stroke), first_texture, "intermediate points change the preview even though the pointer returns to the start");
+    button(&mut h, start, PointerButton::Primary, false);
+    assert_eq!(h.state().session.doc.project, project);
+    assert_eq!(h.state().session.history_labels(), history);
+    assert!(!h.state().session.stroke_active());
+}
+
+#[test]
+fn preview_light_uses_the_last_move_batched_with_release() {
+    let mut h = harness();
+    let control = h.get_by_role_and_label(Role::Button, "Preview light").rect();
+    let start = control.center();
+    let middle = start + vec2(20.0, 0.0);
+    let end = middle + vec2(20.0, 0.0);
+    let project = h.state().session.doc.project.clone();
+    let history = h.state().session.history_labels();
+
+    button(&mut h, start, PointerButton::Primary, true);
+    h.hover_at(middle);
+    h.step();
+    let before_release = sphere(&h, control);
+
+    let release = Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE };
+    h.input_mut().events.extend([Event::PointerMoved(end), release]);
+    h.step();
+
+    let released = sphere(&h, control);
+    assert_ne!(released, before_release, "the final movement turns the light before ending the drag");
+    h.hover_at(start);
+    h.step();
+    assert_eq!(sphere(&h, control), released, "hover after release leaves the light in place");
+    assert_eq!(h.state().session.doc.project, project);
+    assert_eq!(h.state().session.history_labels(), history);
+}
+
+#[test]
 fn pointer_and_keyboard_turn_the_preview_light_and_reset_reuses_the_original_light() {
     let mut h = harness();
     let control = h.get_by_role_and_label(Role::Button, "Preview light").rect();
@@ -194,9 +243,11 @@ fn a_release_and_a_new_press_on_the_light_do_not_restart_the_stroke() {
     let drawn = stroke_texture(&h, stroke);
 
     // Egui reports the old click even though the frame ends with a new press on the light.
-    h.event(Event::PointerButton { pos: stroke.center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    h.hover_at(light.center());
-    h.event(Event::PointerButton { pos: light.center(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.input_mut().events.extend([
+        Event::PointerButton { pos: stroke.center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+        Event::PointerMoved(light.center()),
+        Event::PointerButton { pos: light.center(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+    ]);
     h.step();
     assert_eq!(stroke_texture(&h, stroke), drawn);
 
