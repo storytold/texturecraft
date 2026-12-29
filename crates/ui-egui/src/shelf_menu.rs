@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use craft::behavior::Proposal;
-use craft::ui::contract::{Bind, Gap, LeastHeight, LeastWidth, Props as _, Show, ShowContainer as _, Sizing};
+use craft::ui::contract::{Bind, Gap, LeastHeight, LeastWidth, Pad, PadEdges, Props as _, Show, ShowContainer as _, Sizing};
 use craft::ui::display::{Divider, Elide, Text};
 use craft::ui::layout::RowAlign;
 use craft::ui::layout_components::Row;
@@ -96,11 +96,18 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
         .max_by(|(_, left), (_, right)| left.total_cmp(right))
         .map_or("", |(label, _)| label);
     for (label, value) in shown {
-        Row::new().fill_width().least_height(LeastHeight::Points(INFO_ROW_HEIGHT)).gap(Gap::Section).align(RowAlign::Start).show(ui, |ui, _| {
-            let _ = Text::new(*label).sample(label_sample).show(ui);
-            let elide = if *label == tr("Path") { Elide::Path } else { Elide::End };
-            let _ = Text::new(value.clone()).elide(elide).sizing(Sizing::RoleWidthAtMost(LeastWidth::Points(MAX_INFO_VALUE_WIDTH))).show(ui);
-        });
+        Row::new()
+            .fill_width()
+            .least_height(LeastHeight::Points(INFO_ROW_HEIGHT))
+            .gap(Gap::Section)
+            .pad(Pad::Control)
+            .pad_edges(PadEdges::Inline)
+            .align(RowAlign::Start)
+            .show(ui, |ui, _| {
+                let _ = Text::new(*label).sample(label_sample).show(ui);
+                let elide = if *label == tr("Path") { Elide::Path } else { Elide::End };
+                let _ = Text::new(value.clone()).elide(elide).sizing(Sizing::RoleWidthAtMost(LeastWidth::Points(MAX_INFO_VALUE_WIDTH))).show(ui);
+            });
     }
     let _ = Divider::horizontal().show(ui);
 
