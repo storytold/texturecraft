@@ -8,9 +8,7 @@ use craft::behavior::dock::SplitSize;
 use craft::behavior::{Axis, ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
 use craft::theme::TypeRole;
 use craft::theme::variant::Tone;
-use craft::ui::contract::{
-    CollectionEvent, ColumnSpec, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits, WordSetCx as _,
-};
+use craft::ui::contract::{CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, ShowContainer as _, SizeLimits, WordSetCx as _};
 use craft::ui::display::Text;
 use craft::ui::docking::SplitArea;
 use craft::ui::docking::SplitFramesCx as _;
