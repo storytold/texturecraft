@@ -222,7 +222,8 @@ fn the_empty_mesh_filename_paints_all_its_text_before_select() {
 
 #[test]
 fn mesh_select_stays_inside_a_narrow_new_project_dialog_with_a_long_filename() {
-    let session = texturecraft_engine::Session::new_project("Open", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+    let mesh = texturecraft_engine::geom::primitives::cube(1.0).unwrap();
+    let session = texturecraft_engine::Session::new_project("Open", mesh, "builtin:cube", None, 128).unwrap();
     let mut h = Harness::builder()
         .with_size(egui::vec2(900.0, 1200.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
