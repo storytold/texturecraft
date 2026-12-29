@@ -159,9 +159,9 @@ fn asset_menu_keeps_description_values_in_separate_columns_and_offers_close() {
         match shape {
             egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
             egui::Shape::PaintChunk(children) => {
-                paint.extend(children.iter().map(|child| {
-                    (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)
-                }));
+                paint.extend(
+                    children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+                );
             }
             egui::Shape::Text(text) => {
                 let bounds = transform * text.visual_bounding_rect();
