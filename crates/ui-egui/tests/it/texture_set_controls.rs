@@ -1,8 +1,12 @@
 //! The Texture Sets list menu and the channel manager, from pointer clicks to the resulting fields and project channels.
 
+use std::sync::mpsc;
+
+use craft::automation::{ControlChannel, ControlRequest};
 use egui::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
+use serde_json::{Value, json};
 use texturecraft_engine::Session;
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::geom::primitives;
@@ -53,15 +57,32 @@ fn applying_none_in_base_removes_metallic_and_preserves_the_other_channels() {
     harness.run_steps(SETTLE_FRAMES);
     let before = &harness.state().session.doc.project.texture_sets[0];
     assert!(before.has_channel(Channel::Metallic) && before.has_channel(Channel::Height));
-    let expected: Vec<_> = before.channels.iter().map(|(channel, _)| *channel).filter(|channel| *channel != Channel::Metallic).collect();
+    assert!(!before.has_channel(Channel::BaseWeight) && !before.has_channel(Channel::User7));
 
     click_widget(&mut harness, Role::Button, "Add or remove channels");
     harness.run_steps(4);
+
+    // The open draft has neither channel. None should clear the new Base channel and keep the new User channel
+    let (requests, receiver) = mpsc::channel();
+    harness.state_mut().control = Some(ControlChannel::new(receiver));
+    let (request, reply) =
+        ControlRequest::new("command.run", json!({"id": "textureSet.channels", "params": {"ts": 0, "add": ["baseWeight", "user7"]}}));
+    requests.send(request).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(reply.try_recv().unwrap()["ok"], true);
+
+    let before_apply = harness.state().session.doc.project.texture_sets[0].channel_list();
+    assert!(before_apply.contains(&Channel::BaseWeight) && before_apply.contains(&Channel::User7));
+    let undo_steps = harness.state().session.history_labels().len();
     let none = harness.get_by_role_and_label(Role::Group, "Base").get_by_role_and_label(Role::Button, "None").rect().center();
     click_at(&mut harness, none);
     click_widget(&mut harness, Role::Button, "Apply");
 
-    let after = &harness.state().session.doc.project.texture_sets[0];
-    let actual: Vec<_> = after.channels.iter().map(|(channel, _)| *channel).collect();
+    let expected: Vec<_> = before_apply.iter().copied().filter(|channel| !matches!(*channel, Channel::BaseWeight | Channel::Metallic)).collect();
+    let actual = harness.state().session.doc.project.texture_sets[0].channel_list();
     assert_eq!(actual, expected);
+    assert_eq!(harness.state().session.history_labels().len(), undo_steps + 1);
+
+    harness.state_mut().run("edit.undo", Value::Null).unwrap();
+    assert_eq!(harness.state().session.doc.project.texture_sets[0].channel_list(), before_apply);
 }
