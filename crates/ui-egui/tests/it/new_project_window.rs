@@ -142,12 +142,7 @@ fn new_project_mesh_row_and_footer_follow_the_requested_layout() {
     );
     let baked_maps_explanation = "Import mesh normal maps and baked maps for all materials.";
     assert!(h.get_by_role_and_label(Role::Label, baked_maps_explanation).rect().is_positive(), "the explanation is visible in the form");
-    let baked_maps_info = h.get_by_role_and_label(Role::Button, "Import baked maps information");
-    assert_eq!(
-        baked_maps_info.accesskit_node().description().as_deref(),
-        Some(baked_maps_explanation),
-        "the advanced-form explanation is exposed through the focusable button",
-    );
+    assert!(h.query_by_role_and_label(Role::Button, "Import baked maps information").is_none(), "visible help needs no duplicate focus stop");
     for (label, explanation) in [
         ("Import cameras", "Keep the cameras stored in the mesh file"),
         ("Rebuild mesh UVs", "Generate a fresh UV layout even when the mesh already has UVs. Meshes without UVs are always unwrapped."),

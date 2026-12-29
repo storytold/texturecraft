@@ -6,11 +6,10 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use craft::behavior::IconId;
 use craft::behavior::keyed;
-use craft::ui::buttons::{Button, IconButton};
+use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, LabelScheme, LeastWidth, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec};
+use craft::ui::contract::{Bind, Entry, LabelScheme, LeastWidth, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
 use craft::ui::dialog::DialogTitleAlign;
 use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, HeldAnswer, HeldOk, HoldsOk, StackDialog, dialog_id};
 use craft::ui::display::{Elide, Shade, Text};
@@ -394,7 +393,6 @@ fn baked_maps(ui: &mut Ui, project: &mut NewProject) -> bool {
     Section::new(tr("Import baked maps"))
         .initially_open(true)
         .controls(|ui, _| {
-            IconButton::new(IconId::new("info")).label(tr("Import baked maps information")).tooltip(TooltipSpec::new(explanation)).show(ui);
             // The browser has no file paths to import maps from.
             let add_button = Button::new(tr("Add"));
             if cfg!(target_arch = "wasm32") {

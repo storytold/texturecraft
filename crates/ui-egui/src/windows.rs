@@ -778,6 +778,32 @@ mod tests {
             assert_eq!(dialog.accesskit_node().description().as_deref(), Some(expected.as_str()));
             let [cancel, discard, save] = ["Cancel", "Don't save", "Save"].map(|label| h.get_by_role_and_label(egui::Role::Button, label).rect());
             assert!(cancel.right() <= discard.left() && discard.right() <= save.left(), "Cancel and Don't save stand before Save");
+
+            let buttons = [cancel, discard, save];
+            let mut fills = [None; 3];
+            let mut paint: Vec<_> = h.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+            while let Some((shape, clip, transform)) = paint.pop() {
+                match shape {
+                    egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
+                    egui::Shape::PaintChunk(children) => {
+                        paint.extend(children.iter().map(|child| {
+                            (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)
+                        }));
+                    }
+                    egui::Shape::Rect(face) if face.fill.a() > 0 => {
+                        let bounds = transform * face.rect;
+                        for (fill, button) in fills.iter_mut().zip(buttons) {
+                            if clip.contains(button.center()) && button.expand(2.0).contains_rect(bounds) && bounds.expand(2.0).contains_rect(button) {
+                                *fill = Some(face.fill);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let [Some(cancel_fill), Some(discard_fill), Some(save_fill)] = fills else { panic!("all three actions paint filled faces") };
+            assert_eq!(cancel_fill, discard_fill, "Cancel and Don't save use the same neutral fill");
+            assert_ne!(save_fill, cancel_fill, "Save uses the primary fill");
         }
     }
 
