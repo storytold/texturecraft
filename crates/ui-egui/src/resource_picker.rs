@@ -125,6 +125,17 @@ fn paint_thumb<K: Eq + Hash>(inputs: &PickerRows<'_, K>, cx: &ContentPainterCx, 
 
 /// Shows a tile's picture at the popover size while its row is hovered.
 fn paint_tip(ui: &mut Ui, picture: &TilePicture, thumbs: &Thumbs) {
+    if let Some(key) = picture.thumb_key() {
+        // A content-sized stack can measure Fill with no width, giving the picture only an icon's size
+        let room = ui.available_size();
+        let side = LeastWidth::Popover.points(Env::of(ui).tokens.tokens()).min(room.x).min(room.y);
+        if side > 0.0 {
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(side), Sense::hover());
+            thumbs.picture("", key.hovered()).extent(PictureSize::Fill).show_at(ui, rect);
+        }
+        return;
+    }
+
     Stack::new().width(LeastWidth::Popover).show(ui, |ui, _| match picture {
         TilePicture::Swatch(color) => {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(180.0, 120.0), Sense::hover());
@@ -135,12 +146,7 @@ fn paint_tip(ui: &mut Ui, picture: &TilePicture, thumbs: &Thumbs) {
             ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
             crate::thumbs::paint_alpha(ui.painter(), rect, *alpha, *hardness);
         }
-        TilePicture::Glyph(_) | TilePicture::Import => {}
-        other => {
-            if let Some(key) = other.thumb_key() {
-                thumbs.picture("", key.hovered()).extent(PictureSize::Fill).show(ui);
-            }
-        }
+        _ => {}
     });
 }
 
@@ -454,13 +460,19 @@ mod tests {
         let first = fixture.frame_clipped_shapes();
         let soft_preview = shown(&fixture, &soft_key.hovered()).ok_or("the hover requests Soft round's larger texture")?;
         let soft_preview_bounds = painted_picture(&first, soft_preview).ok_or("the tooltip paints Soft round's larger texture")?;
-        assert!(soft_preview_bounds.width() > soft_tile_bounds.width() && soft_preview_bounds.height() > soft_tile_bounds.height());
+        assert!(
+            soft_preview_bounds.width() > soft_tile_bounds.width() && soft_preview_bounds.height() > soft_tile_bounds.height(),
+            "Soft round must paint larger in the tooltip: tile {soft_tile_bounds:?}, preview {soft_preview_bounds:?}"
+        );
 
         hover_tile(&mut fixture, &hard.label)?;
         let second = fixture.frame_clipped_shapes();
         let hard_preview = shown(&fixture, &hard_key.hovered()).ok_or("the hover requests Hard round's larger texture")?;
         let hard_preview_bounds = painted_picture(&second, hard_preview).ok_or("the tooltip paints Hard round's larger texture")?;
-        assert!(hard_preview_bounds.width() > hard_tile_bounds.width() && hard_preview_bounds.height() > hard_tile_bounds.height());
+        assert!(
+            hard_preview_bounds.width() > hard_tile_bounds.width() && hard_preview_bounds.height() > hard_tile_bounds.height(),
+            "Hard round must paint larger in the tooltip: tile {hard_tile_bounds:?}, preview {hard_preview_bounds:?}"
+        );
         assert!(painted_picture(&second, soft_preview).is_none(), "the previous alpha no longer paints in the tooltip");
         assert!(painted_picture(&second, soft_tile).is_some(), "the previous alpha still paints in its tile");
         assert_eq!(picked.get(), None, "hover does not change selection");
