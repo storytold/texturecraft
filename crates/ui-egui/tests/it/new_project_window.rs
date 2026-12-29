@@ -17,9 +17,14 @@ const TILE_1002_QUAD: &str = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 1.1 0.1\nvt
 
 /// The app with New project opened from the menu, tall enough to show the whole form
 fn harness() -> Harness<'static, TextureCraftApp> {
+    harness_at(egui::vec2(1600.0, 2400.0), 1.0)
+}
+
+fn harness_at(size: egui::Vec2, pixels_per_point: f32) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::Session::new_project("Open", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1600.0, 2400.0))
+        .with_size(size)
+        .with_pixels_per_point(pixels_per_point)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.prefs.language = "en".into();
@@ -170,6 +175,44 @@ fn new_project_mesh_row_and_footer_follow_the_requested_layout() {
     assert_eq!(mesh_units.toggled(), Some(egui::accesskit::Toggled::True), "the mesh unit scale stays selected");
     let custom_units = h.get_by_role_and_label(Role::RadioButton, "Custom unit scale").accesskit_node();
     assert!(custom_units.is_disabled(), "custom unit scale remains unavailable");
+}
+
+#[test]
+fn the_empty_mesh_filename_paints_all_its_text_before_select() {
+    const EMPTY: &str = "No file selected";
+    for (size, density) in [(egui::vec2(960.0, 720.0), 1.0), (egui::vec2(900.0, 1200.0), 1.25)] {
+        let h = harness_at(size, density);
+        let select = h.get_by_role_and_label(Role::Button, "Select...").rect();
+        let placeholder = h.get_by_label(EMPTY).rect();
+        assert!(placeholder.right() <= select.left());
+
+        // The renderer rounds the clip to physical pixels, including at fractional density.
+        let pixels_per_point = h.output().pixels_per_point;
+        let snap = |point: egui::Pos2| {
+            egui::pos2((point.x * pixels_per_point).round() / pixels_per_point, (point.y * pixels_per_point).round() / pixels_per_point)
+        };
+        let mut paint: Vec<_> = h.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+        let visible = loop {
+            let (shape, clip, transform) = paint.pop().expect("the mesh row paints its entire empty filename");
+            match shape {
+                egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
+                egui::Shape::PaintChunk(children) => {
+                    paint.extend(children.iter().map(|child| {
+                        (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)
+                    }));
+                }
+                egui::Shape::Text(text) if text.galley.text() == EMPTY => {
+                    assert_eq!(text.galley.rows.len(), 1, "the placeholder stays on one line at {size:?}");
+                    let bounds = transform * text.visual_bounding_rect();
+                    let scissor = egui::Rect::from_min_max(snap(clip.min), snap(clip.max));
+                    assert!(scissor.contains_rect(bounds), "the filename ink {bounds:?} fits the visible area {scissor:?}");
+                    break bounds;
+                }
+                _ => {}
+            }
+        };
+        assert!(visible.right() <= select.left(), "the last glyph stays clear of the Select button");
+    }
 }
 
 #[test]

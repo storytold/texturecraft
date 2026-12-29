@@ -294,10 +294,10 @@ fn basic_settings(
         info_field(tr("3D mesh").to_owned(), tr("The mesh file to paint. Create is available once one is selected.").to_owned()).show(ui, |ui, _| {
             Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
                 let shown_file = match &project.file {
-                    Some(path) => Text::new(file_name(path)).elide(Elide::Path).tooltip(path.clone()),
+                    Some(path) => Text::new(file_name(path)).elide(Elide::Path).tooltip(path.clone()).sizing(Sizing::RoleWidthAtMost(LeastWidth::Dialog)),
                     None => Text::new(tr("No file selected")).italic().shade(Shade::Muted),
                 };
-                shown_file.sizing(Sizing::RoleWidthAtMost(LeastWidth::Dialog)).show(ui);
+                shown_file.show(ui);
                 pick_mesh |= Button::new(tr("Select...")).show(ui).clicked();
             });
         });
