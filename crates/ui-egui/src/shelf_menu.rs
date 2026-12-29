@@ -102,21 +102,6 @@ fn balanced_path(path: &str, width: f32, measure: impl Fn(&str) -> f32) -> Strin
     shown
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn path_elision_keeps_both_ends_at_grapheme_boundaries() {
-        let path = "/cafe\u{301}/👩‍🎨/石材/";
-        let measure = |text: &str| text.graphemes(true).count() as f32;
-        assert_eq!(balanced_path(path, measure(path), measure), path);
-        assert_eq!(balanced_path(path, 9.0, measure), "/caf…/石材/");
-        assert_eq!(balanced_path(path, 10.0, measure), "/cafe\u{301}…/石材/");
-        assert_eq!(balanced_path(path, 0.0, measure), "");
-    }
-}
-
 /// The row menu of the tile `key`: the info block, then the rows that act on the asset, recording what was picked in `ran`.
 pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &RefCell<Vec<MenuAction>>) {
     let Some(entry) = entry_of(app, key) else { return };
@@ -414,4 +399,19 @@ fn export_brush(app: &mut TextureCraftApp, name: &str) {
 #[cfg(target_arch = "wasm32")]
 fn export_brush(app: &mut TextureCraftApp, _: &str) {
     app.toast(tr("Exporting resources needs the desktop app"), true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_elision_keeps_both_ends_at_grapheme_boundaries() {
+        let path = "/cafe\u{301}/👩‍🎨/石材/";
+        let measure = |text: &str| text.graphemes(true).count() as f32;
+        assert_eq!(balanced_path(path, measure(path), measure), path);
+        assert_eq!(balanced_path(path, 9.0, measure), "/caf…/石材/");
+        assert_eq!(balanced_path(path, 10.0, measure), "/cafe\u{301}…/石材/");
+        assert_eq!(balanced_path(path, 0.0, measure), "");
+    }
 }
