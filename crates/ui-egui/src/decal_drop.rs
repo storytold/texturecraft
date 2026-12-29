@@ -25,6 +25,8 @@ pub struct DecalDrop {
     pub view_position: Vec2,
     /// The 3D view's size in pixels
     pub view_size: Vec2,
+    /// The mesh under the drop point
+    pub mesh_id: u64,
     /// The camera used to pick the drop point
     pub camera: OrbitCamera,
     /// The drop point on screen, where the menu opens
@@ -71,10 +73,10 @@ pub(crate) fn show_decal_footprint(app: &TextureCraftApp, ui: &Ui, response: &Re
 }
 
 /// Shows the waiting drop's menu (`app.decal_drop`) over the 3D view `canvas`. A pick places the decal; Escape, a press
-/// outside, or a change of camera drops it, so saved view pixels are never picked through another camera.
+/// outside, or a change of mesh or camera drops it, so saved view pixels still describe the previewed surface.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, canvas: &Response) {
     let Some(drop) = app.decal_drop.clone() else { return };
-    if drop.camera != app.session.camera {
+    if drop.mesh_id != app.session.mesh_id || drop.camera != app.session.camera {
         app.decal_drop = None;
         return;
     }

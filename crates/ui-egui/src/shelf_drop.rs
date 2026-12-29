@@ -100,6 +100,7 @@ pub(crate) fn drop(app: &mut TextureCraftApp, drop: ShelfDrop, view: AssetZone) 
                 texture_set,
                 view_position: drop.at - rect.min,
                 view_size: rect.size(),
+                mesh_id: app.session.mesh_id,
                 camera: app.session.camera,
                 screen_position: drop.at,
             });

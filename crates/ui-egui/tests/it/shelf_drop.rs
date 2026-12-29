@@ -325,6 +325,56 @@ fn a_decal_drop_menu_closes_when_a_project_with_the_same_view_replaces_it() {
 }
 
 #[test]
+fn a_decal_drop_cannot_place_on_a_reimported_mesh_at_the_same_view_point() {
+    // Moving only the middle vertex keeps the bounds and material identical while changing the surface at the drop.
+    const SURFACE: &str = "v -1 -1 0\nv 1 -1 0\nv 1 1 1\nv -1 1 1\nv 0 0 DEPTH\n\
+                           vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvt 0.5 0.5\n\
+                           f 1/1 2/2 5/5\nf 2/2 3/3 5/5\nf 3/3 4/4 5/5\nf 4/4 1/1 5/5\n";
+    let mesh = |depth| SURFACE.replace("DEPTH", depth);
+    let session = texturecraft_engine::Session::from_mesh_bytes("surface.obj", mesh("0.35").as_bytes(), 128, "Surface").unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(4);
+
+    let rect = harness.state().viewport_rect;
+    let position = rect.center();
+    let point = Vec2::new(rect.width() * 0.5, rect.height() * 0.5);
+    let view = Vec2::new(rect.width(), rect.height());
+    let session = &harness.state().session;
+    let (project, mesh_id, camera) = (session.project_id, session.mesh_id, session.camera);
+    let old_hit = session.pick(point, view).unwrap();
+    assert_eq!(session.texture_set_of_material(old_hit.material), Some(0));
+    drop_asset(&mut harness, Asset::Procedural(ProceduralKind::Checker), position);
+    harness.run_steps(2);
+    assert!(menu_open(&harness, position));
+
+    let file = texturecraft_engine::formats::MeshFile { name: "surface.obj".into(), bytes: mesh("0.65").into_bytes(), warnings: Vec::new() };
+    let session = &mut harness.state_mut().session;
+    session.reimport_mesh(Some(file), false).unwrap();
+    assert_eq!(session.project_id, project);
+    assert_ne!(session.mesh_id, mesh_id);
+    assert_eq!(session.camera, camera);
+    let new_hit = session.pick(point, view).unwrap();
+    assert_eq!(session.texture_set_of_material(new_hit.material), Some(0));
+    assert!(new_hit.pos.distance(old_hit.pos) > 0.05, "the saved pixel now picks a different surface");
+    let history = session.history_labels();
+    let stacks = stack_sizes(&harness);
+    harness.run_steps(2);
+
+    // Try the deferred Mask choice if it survived the reimport.
+    let stale_choice = harness.query_all_by_label("Mask").find(|node| node.rect().distance_to_pos(position) < MENU_REACH).map(|node| node.rect().center());
+    if let Some(choice) = stale_choice {
+        click(&mut harness, choice);
+    }
+    assert_eq!(stack_sizes(&harness), stacks, "the stale drop cannot add a layer to the reimported mesh");
+    assert_eq!(harness.state().session.history_labels(), history);
+    assert!(stale_choice.is_none(), "the old menu must close after the mesh changes");
+}
+
+#[test]
 fn a_pending_image_drop_does_not_drag_the_selected_decal() {
     let mut harness = sample_app();
     let image = import_white_image(&mut harness);

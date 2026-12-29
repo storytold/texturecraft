@@ -1032,6 +1032,7 @@ pub(crate) mod tests {
             texture_set: app.session.ts(),
             view_position: vec2(20.0, 20.0),
             view_size: view.size(),
+            mesh_id: app.session.mesh_id,
             camera: app.session.camera,
             screen_position: view.left_top() + vec2(20.0, 20.0),
         });
