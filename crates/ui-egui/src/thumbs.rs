@@ -809,7 +809,8 @@ mod tests {
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("square alpha"));
 
         for cell in [wide, tall] {
-            let output = context.run_ui(Default::default(), |ui| paint_alpha(&ui.ctx().layer_painter(layer), cell, BrushAlpha::Square, 1.0));
+            let mut output = context.run_ui(Default::default(), |ui| paint_alpha(&ui.ctx().layer_painter(layer), cell, BrushAlpha::Square, 1.0));
+            output.textures_delta.clear();
             let painted = output.shapes.iter().fold(Rect::NOTHING, |bounds, shape| match &shape.shape {
                 egui::Shape::Rect(rect) if rect.fill == Color32::WHITE => bounds.union(rect.rect),
                 _ => bounds,
