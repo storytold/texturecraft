@@ -192,18 +192,19 @@ fn the_empty_mesh_filename_paints_all_its_text_before_select() {
 
         // The renderer rounds the clip to physical pixels, including at fractional density.
         let pixels_per_point = h.output().pixels_per_point;
-        let snap = |point: egui::Pos2| {
-            egui::pos2((point.x * pixels_per_point).round() / pixels_per_point, (point.y * pixels_per_point).round() / pixels_per_point)
-        };
+        let snap =
+            |point: egui::Pos2| egui::pos2((point.x * pixels_per_point).round() / pixels_per_point, (point.y * pixels_per_point).round() / pixels_per_point);
         let mut paint: Vec<_> = h.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
         let visible = loop {
             let (shape, clip, transform) = paint.pop().expect("the mesh row paints its entire empty filename");
             match shape {
                 egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
                 egui::Shape::PaintChunk(children) => {
-                    paint.extend(children.iter().map(|child| {
-                        (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)
-                    }));
+                    paint.extend(
+                        children
+                            .iter()
+                            .map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+                    );
                 }
                 egui::Shape::Text(text) if text.galley.text() == EMPTY => {
                     assert_eq!(text.galley.rows.len(), 1, "the placeholder stays on one line at {size:?}");
