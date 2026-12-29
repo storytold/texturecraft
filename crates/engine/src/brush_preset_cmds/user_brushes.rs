@@ -55,7 +55,6 @@ impl UserBrushes {
             result => result.map_err(failure)?,
         };
         let key = file_key(name);
-        let loaded: std::collections::HashSet<_> = self.list.iter().filter_map(|preset| preset.file.as_ref()).collect();
         for entry in entries {
             let entry = entry.map_err(failure)?;
             let path = entry.path();
@@ -68,9 +67,9 @@ impl UserBrushes {
                 return Ok(true);
             }
 
-            // A named export can live under any filename. Check its reload identity too
-            if !loaded.contains(&path)
-                && entry.file_type().map_err(failure)?.is_file()
+            // A loaded name can be stale. Follow readable links as the library loader does,
+            // while keeping non-file entries out of the content scan.
+            if path.is_file()
                 && let Ok(other) = super::read_preset(&path)
                 && file_key(&super::library_name(&other.name)) == key
             {

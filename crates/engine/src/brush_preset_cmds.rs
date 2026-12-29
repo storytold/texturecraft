@@ -505,6 +505,55 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn import_rechecks_the_name_in_a_loaded_preset_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        std::fs::create_dir(&library).unwrap();
+        let existing = library.join("A.tcbrush");
+
+        let mut target = session();
+        let named = |name: &str, brush: &BrushSettings| serde_json::to_vec(&json!({"name": name, "brush": brush})).unwrap();
+        std::fs::write(&existing, named("Original", &target.tool.brush)).unwrap();
+        assert!(target.load_brush_presets(library.clone()).is_empty());
+        assert_eq!(names(&target), ["Original"]);
+
+        let current = named("Ink pen", &target.tool.brush);
+        std::fs::write(&existing, &current).unwrap();
+        let path = dir.path().join("Ink_pen.tcbrush");
+        run(&mut target, "brush.preset.save", json!({"path": path})).unwrap();
+
+        assert!(run(&mut target, "brush.preset.import", json!({"path": path})).is_err());
+        assert_eq!(std::fs::read(existing).unwrap(), current);
+        assert!(!library.join("Ink_pen.tcbrush").exists());
+        assert!(target.load_brush_presets(library).is_empty());
+        assert_eq!(names(&target), ["Ink pen"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn import_respects_the_name_of_a_preset_link_added_since_loading() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        std::fs::create_dir(&library).unwrap();
+
+        let mut target = session();
+        assert!(target.load_brush_presets(library.clone()).is_empty());
+        let backing = dir.path().join("named-export");
+        let bytes = serde_json::to_vec(&json!({"name": "Ink pen", "brush": target.tool.brush})).unwrap();
+        std::fs::write(&backing, &bytes).unwrap();
+        std::os::unix::fs::symlink(&backing, library.join("A.tcbrush")).unwrap();
+        let path = dir.path().join("Ink_pen.tcbrush");
+        run(&mut target, "brush.preset.save", json!({"path": path})).unwrap();
+
+        assert!(run(&mut target, "brush.preset.import", json!({"path": path})).is_err());
+        assert_eq!(std::fs::read(backing).unwrap(), bytes);
+        assert!(!library.join("Ink_pen.tcbrush").exists());
+        assert!(target.load_brush_presets(library).is_empty());
+        assert_eq!(names(&target), ["Ink pen"]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn imported_brush_survives_reload_with_its_size_and_channels() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("shared.tcbrush");
