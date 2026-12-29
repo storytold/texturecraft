@@ -28,16 +28,20 @@ const LOAD_POLL_INTERVAL: Duration = Duration::from_millis(80);
 
 impl TextureCraftApp {
     /// Validate the request, then read it on a worker. The current session remains in the window.
-    pub(crate) fn start_load(&mut self, params: Value, after: AfterLoad, remaining_paths: VecDeque<PathBuf>) -> bool {
-        self.start_load_with_claim(params, after, remaining_paths, None)
+    pub(crate) fn start_load(&mut self, params: Value, after: AfterLoad, mut remaining_paths: VecDeque<PathBuf>) -> bool {
+        let started = self.start_load_with_claim(params, after, &mut remaining_paths, None);
+        if !started {
+            crate::web_files::recover_dropped_brushes(self, remaining_paths);
+        }
+        started
     }
 
     pub(crate) fn start_recovery_load(&mut self, path: &str, claim: CopyClaim) -> bool {
         let after = AfterLoad::Open { path: path.into() };
-        self.start_load_with_claim(json!({"path": path}), after, VecDeque::new(), Some(claim))
+        self.start_load_with_claim(json!({"path": path}), after, &mut VecDeque::new(), Some(claim))
     }
 
-    fn start_load_with_claim(&mut self, params: Value, after: AfterLoad, remaining_paths: VecDeque<PathBuf>, claim: Option<CopyClaim>) -> bool {
+    fn start_load_with_claim(&mut self, params: Value, after: AfterLoad, remaining_paths: &mut VecDeque<PathBuf>, claim: Option<CopyClaim>) -> bool {
         if self.loading() {
             self.toast(tr("A project is already loading"), true);
             return false;
@@ -81,7 +85,16 @@ impl TextureCraftApp {
             log::warn!("could not start the project loader: {error}");
         }
 
-        self.load_job = Some(LoadJob { file_name, output, finished, after, project_id, saved_data_revision, remaining_paths, cancel_focus_requested: false });
+        self.load_job = Some(LoadJob {
+            file_name,
+            output,
+            finished,
+            after,
+            project_id,
+            saved_data_revision,
+            remaining_paths: std::mem::take(remaining_paths),
+            cancel_focus_requested: false,
+        });
         true
     }
 
@@ -165,6 +178,7 @@ impl TextureCraftApp {
                     self.recovery_failed(path);
                 }
                 self.restore_load_form(job.after, job.project_id);
+                crate::web_files::recover_dropped_brushes(self, job.remaining_paths);
             }
         }
     }

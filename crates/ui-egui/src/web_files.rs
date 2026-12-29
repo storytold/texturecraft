@@ -286,6 +286,17 @@ pub(crate) fn continue_drop(app: &mut TextureCraftApp, mut paths: std::collectio
     crate::import_resources::announce_drop_additions(app, queue_before_drop);
 }
 
+/// Project files and images need the dropped project's destination. Brushes use the application library.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn recover_dropped_brushes(app: &mut TextureCraftApp, paths: std::collections::VecDeque<std::path::PathBuf>) {
+    let (brushes, skipped): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| crate::import_resources::is_brush(path));
+    crate::import_resources::queue_dropped_resources(app, brushes, &mut false);
+    if !skipped.is_empty() {
+        let files: Vec<_> = skipped.iter().map(|path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()).collect();
+        app.toast(trf("Project open did not finish. Drop these files again: {files}", &[("files", &files.join(", "))]), true);
+    }
+}
+
 /// The project's download / suggested file name.
 pub fn project_file_name(app: &TextureCraftApp) -> String {
     format!("{}.{PROJECT_EXT}", sanitize_file_stem(&app.session.doc.project.name))

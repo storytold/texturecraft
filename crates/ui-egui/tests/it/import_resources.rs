@@ -239,6 +239,41 @@ fn a_brush_drop_without_a_project_still_requires_confirmation() {
 }
 
 #[test]
+fn a_failed_project_open_keeps_its_dropped_brush_for_confirmation() {
+    let dir = TempDir::new("drop-brush-after-failed-open");
+    let broken = dir.join("broken.tcraft");
+    std::fs::write(&broken, b"not a project").unwrap();
+    let second = dir.join("Second.tcraft");
+    let second_project = Session::new_project("Second", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+    std::fs::write(&second, second_project.to_project_bytes().unwrap()).unwrap();
+    let image = png(&dir, "project-only.png");
+    let brush = dir.join("Loose.tcbrush");
+    let library = dir.join("library");
+    let mut h = app();
+    let original = h.state().session.project_id;
+    h.state_mut().session.modified = false;
+    h.state_mut().session.load_brush_presets(library.clone());
+    h.state_mut().run("brush.preset.save", json!({"path": brush})).unwrap();
+
+    h.input_mut().dropped_files = [broken, second, image, brush].map(dropped_path::handle).into();
+    let heard = listen(&mut h);
+
+    assert_eq!(h.state().session.project_id, original, "no project from the failed drop opened");
+    assert!(row(&h, "project-only.png").is_none());
+    assert!(resources(&h).is_empty());
+    assert!(heard.live("Drop these files again: Second.tcraft, project-only.png").is_some());
+    assert!(row(&h, "Loose.tcbrush").is_some());
+    assert!(h.state().session.brush_presets.list.is_empty());
+    assert!(!library.join("Loose.tcbrush").exists());
+
+    click(&mut h, "Import");
+    assert_eq!(h.state().session.project_id, original);
+    assert!(resources(&h).is_empty());
+    assert!(h.state().session.brush_presets.find("Loose").is_some());
+    assert!(library.join("Loose.tcbrush").is_file());
+}
+
+#[test]
 fn dropped_images_wait_for_a_usage_and_merge_into_the_open_dialog() {
     let dir = TempDir::new("import-resources-drop");
     let alpha = png(&dir, "brush.PNG");
