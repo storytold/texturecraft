@@ -176,6 +176,26 @@ fn neutral_fill_color_keeps_the_pickers_own_hue_until_brightness_is_raised() {
 }
 
 #[test]
+fn changing_hue_at_gray_keeps_the_exact_fill_until_saturation_changes() {
+    let gray = [0.25; 3];
+    let (mut h, layer) = app_with_fill(json!({"color": gray}));
+    open_picker(&mut h);
+    click(&mut h, Role::CheckBox, "Display units");
+    let depth = undo_depth(&h);
+
+    type_picker_channel(&mut h, "Hue", "30");
+    assert_eq!(base_color(&h, layer), gray);
+    assert_eq!(undo_depth(&h), depth);
+
+    type_picker_channel(&mut h, "Saturation", "100");
+    let [r, g, b] = base_color(&h, layer);
+    assert!(r > g && g > b, "saturation uses the picker hue saved at gray");
+    assert_eq!(undo_depth(&h), depth + 1);
+    undo(&mut h);
+    assert_eq!(base_color(&h, layer), gray);
+}
+
+#[test]
 fn returning_to_a_plain_black_swatch_does_not_restore_a_previous_hue() {
     let (mut h, layer) = app_with_fill(json!({"color": [0.0, 0.0, 0.0]}));
     for color in [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0]] {

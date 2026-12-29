@@ -2,7 +2,7 @@
 //! opens the colour picker (beside the panel or hanging from the bar), with the project's swatches under the picker and
 //! its eyedropper routed through the app's one screen pick
 
-use craft::behavior::{EditEvent, IconId, Mixed};
+use craft::behavior::{CancelReason, EditEvent, GestureId, IconId, Mixed};
 use craft::color_ui::ui::{
     AreaMode, ChannelRow, ChannelRule, ChannelUnit, ColorPicker, ColorPopover, ColorPopoverKind, PickedColor, ScreenPick, ScreenPickGesture, ShownSpace,
 };
@@ -225,7 +225,7 @@ pub(crate) fn color_bar(
             }
             events.push(picked.map(|picked| picked.color.to_linear_rgb()));
         }
-        events.extend(channel_events.into_iter().map(|event: EditEvent<PickedColor>| event.map(|picked| picked.color.to_linear_rgb())));
+        events.extend(channel_events);
         Some(BarPass {
             owner,
             events,
@@ -323,7 +323,7 @@ fn picker_host_controls(
     display_units: &mut bool,
     fixed_tracks: &mut bool,
     ctx: &egui::Context,
-    events: &mut Vec<EditEvent<PickedColor>>,
+    events: &mut Vec<EditEvent<[f32; 3]>>,
     row_values: &mut Option<ModelEcho>,
 ) {
     // Keep generated controls scoped to both the owning bar and this invocation.
@@ -345,7 +345,7 @@ fn picker_host_controls_scoped(
     display_units: &mut bool,
     fixed_tracks: &mut bool,
     ctx: &egui::Context,
-    events: &mut Vec<EditEvent<PickedColor>>,
+    events: &mut Vec<EditEvent<[f32; 3]>>,
     row_values: &mut Option<ModelEcho>,
 ) {
     let previous_model = *selected_model;
@@ -394,7 +394,8 @@ fn picker_host_controls_scoped(
         .data(|data| data.get_temp::<ModelCache>(cache_key))
         .filter(|cache| cache.linear == linear)
         .and_then(|cache| cache.entries.into_iter().find(|(shown, values)| *shown == space && values.model == selected.id()));
-    let mut values = memo.map_or_else(|| selected.from_srgb(color_in_space(Srgba::from_linear_rgb(linear), space)), |(_, values)| values);
+    let values = memo.map_or_else(|| selected.from_srgb(color_in_space(Srgba::from_linear_rgb(linear), space)), |(_, values)| values);
+    let mut current = ModelEcho { values, linear };
     let mut next_units = *display_units;
     for (index, channel) in selected.channels().iter().enumerate() {
         let scale = channel_scale(selected.id(), index, *display_units);
@@ -408,8 +409,8 @@ fn picker_host_controls_scoped(
             rule.track_range = None;
         }
         let unit = if *display_units { ChannelUnit::of(channel.unit) } else { ChannelUnit::None };
-        let track_values = fixed_track_values(selected, values, index, *fixed_tracks);
-        let row = ChannelRow::new(channel.name, Bind::given(f64::from(values.values[index]) / scale), rule)
+        let track_values = fixed_track_values(selected, current.values, index, *fixed_tracks);
+        let row = ChannelRow::new(channel.name, Bind::given(f64::from(current.values.values[index]) / scale), rule)
             .short(channel.label)
             .unit(unit)
             .track(selected.track(index, &track_values));
@@ -422,24 +423,63 @@ fn picker_host_controls_scoped(
         } else {
             row.show(ui)
         };
-        for event in output.into_iter().flat_map(|edit| edit.events) {
-            let model_value = event.map(|value| {
-                let mut next = values;
-                next.values[index] = (value * scale) as f32;
-                next
+        let Some(output) = output else { continue };
+        let gesture_key = owner.with(("picker_channel_origin", selected.id(), matches!(space, ShownSpace::Linear), index));
+        let mut origin = ctx.data(|data| data.get_temp::<(GestureId, ModelEcho)>(gesture_key));
+        for event in output.events {
+            let reference = selected.to_srgb(&current.values.values).to_rgb_array();
+            let mut picked = event.map(|value| {
+                let mut values = current.values;
+                values.values[index] = (value * scale) as f32;
+                // A model coordinate can change without changing its color. Keep the exact bound linear channels.
+                let linear = if selected.to_srgb(&values.values).to_rgb_array() == reference {
+                    current.linear
+                } else {
+                    color_from_model(selected, values, space).to_linear_rgb()
+                };
+                ModelEcho { values, linear }
             });
-            let picked = model_value.map(|next| PickedColor::in_model(color_from_model(selected, next, space), next));
+
+            match &mut picked {
+                EditEvent::Begin { id, before, .. } => origin = before.same().map(|echo| (*id, *echo)),
+                EditEvent::Commit { id, before, .. } => {
+                    if let Some((_, echo)) = origin.take().filter(|(key, _)| *key == *id) {
+                        *before = Mixed::Same(echo);
+                    }
+                }
+                EditEvent::Cancel { id, before, .. } => {
+                    if let Some((_, echo)) = origin.take().filter(|(key, _)| *key == *id)
+                        && before.is_some()
+                    {
+                        *before = Some(Mixed::Same(echo));
+                    }
+                }
+                _ => {}
+            }
+
             let echo = match &picked {
-                EditEvent::Update { value, .. } | EditEvent::Commit { after: value, .. } | EditEvent::Set { after: value, .. } => ModelEcho::from_pick(value),
-                EditEvent::Cancel { before: Some(Mixed::Same(value)), .. } => ModelEcho::from_pick(value),
+                EditEvent::Update { value, .. } | EditEvent::Commit { after: value, .. } | EditEvent::Set { after: value, .. } => Some(*value),
+                EditEvent::Cancel { reason, before, .. } if !matches!(reason, CancelReason::Removed | CancelReason::HostChanged) => {
+                    before.as_ref().and_then(Mixed::same).copied()
+                }
                 _ => None,
             };
+            let latent = matches!(&picked, EditEvent::Set { after, .. } if after.linear == current.linear);
             if let Some(echo) = echo {
-                values = echo.values;
+                current = echo;
                 *row_values = Some(echo);
             }
-            events.push(picked);
+            if !latent {
+                events.push(picked.map(|echo| echo.linear));
+            }
         }
+        ctx.data_mut(|data| {
+            if let Some(origin) = origin {
+                data.insert_temp(gesture_key, origin);
+            } else {
+                data.remove::<(GestureId, ModelEcho)>(gesture_key);
+            }
+        });
     }
     *display_units = next_units;
 }
