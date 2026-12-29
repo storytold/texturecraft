@@ -525,21 +525,26 @@ mod tests {
     #[test]
     fn stacked_texture_settings_fields_use_the_available_width() {
         let harness = harness("material_ball");
-        let label = |name| harness.get_by_role_and_label(egui::Role::Label, name).rect();
-        let select = |name| harness.get_by_role_and_label(egui::Role::ComboBox, name).rect();
-        let description = harness.get_by_role_and_label(egui::Role::TextInput, "Description").rect();
-        let width = select("Width");
-        let height = select("Height");
-        let ao = harness.get_by_role_and_label(egui::Role::ComboBox, "Ambient occlusion mixing");
+        let general = harness.get_by_role_and_label(egui::Role::Group, "GENERAL PROPERTIES");
+        let channels = harness.get_by_role_and_label(egui::Role::Group, "CHANNELS");
+        let description_label = general.get_by_role_and_label(egui::Role::Label, "Description").rect();
+        let size_label = general.get_by_role_and_label(egui::Role::Label, "Size").rect();
+        let description = general.get_by_role_and_label(egui::Role::TextInput, "Description").rect();
+        let width = general.get_by_role_and_label(egui::Role::ComboBox, "Width").rect();
+        // Mesh Maps has a separate Height picker.
+        let height = general.get_by_role_and_label(egui::Role::ComboBox, "Height").rect();
+        let ao_label = channels.get_by_role_and_label(egui::Role::Label, "Ambient occlusion mixing").rect();
+        let ao = channels.get_by_role_and_label(egui::Role::ComboBox, "Ambient occlusion mixing");
+        let normal = channels.get_by_role_and_label(egui::Role::ComboBox, "Normal mixing").rect();
 
-        assert!(label("Description").bottom() <= description.top() + 1.0);
-        assert!(label("Size").bottom() <= width.top() + 1.0);
+        assert!(description_label.bottom() <= description.top() + 1.0);
+        assert!(size_label.bottom() <= width.top() + 1.0);
         assert!((width.center().y - height.center().y).abs() <= 1.0, "the size controls stay together");
         assert!(width.right() < height.left(), "both size selectors have room beside the lock");
         assert!((description.left() - width.left()).abs() <= 2.0 && (description.right() - height.right()).abs() <= 2.0);
 
-        assert!(label("Ambient occlusion mixing").bottom() <= ao.rect().top() + 1.0);
-        assert!(ao.rect().width() > select("Normal mixing").width(), "the stacked selector can use more of the panel");
+        assert!(ao_label.bottom() <= ao.rect().top() + 1.0);
+        assert!(ao.rect().width() > normal.width(), "the stacked selector can use more of the panel");
         assert!(ao.accesskit_node().is_disabled(), "no ambient occlusion map means there is no mixing choice");
     }
 
