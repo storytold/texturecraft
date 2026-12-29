@@ -333,7 +333,6 @@ mod console_label {
 /// The console: one row per event, oldest first, following the newest row
 fn console(ui: &mut Ui, log: &EventLog<'_>) {
     if log.event(0).is_none() {
-        Text::new(tr("No export activity yet").to_owned()).show(ui);
         return;
     }
     let _ = EventList::new(tr("Console")).size(craft::theme::ControlSize::Sm).layout(EventListLayout::Console).show_items(ui, log, &mut |_, icx| {

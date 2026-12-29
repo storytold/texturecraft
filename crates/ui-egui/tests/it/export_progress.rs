@@ -186,12 +186,19 @@ fn the_list_is_a_tree_per_texture_set_with_the_console_beside_it() {
 }
 
 #[test]
-fn the_empty_export_console_explains_that_no_activity_has_started() {
+fn the_export_console_stays_blank_until_its_first_message() {
     let (mut h, dir) = harness("empty-console");
     h.state_mut().ui.export.tab = 2;
     h.run_steps(4);
 
-    assert!(h.query_by_label("No export activity yet").is_some());
+    assert!(h.query_by_role_and_label(egui::Role::Button, "Hide Console").is_some(), "the empty console remains open");
+    for empty_message in ["No export activity yet", "No events.", "No events"] {
+        assert!(h.query_by_label(empty_message).is_none(), "the empty console leaves out {empty_message:?}");
+    }
+
+    h.state_mut().ui.export.console.push(ConsoleLine::Step("First export console message".into()));
+    h.run_steps(4);
+    assert!(h.query_all_by_label_contains("First export console message").next().is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
