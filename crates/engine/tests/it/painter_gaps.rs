@@ -546,7 +546,8 @@ fn a_decal_on_another_texture_set_selects_that_set() {
 /// A drop's channel menu cannot place on a different set after visibility changes the hit.
 #[test]
 fn a_decal_refuses_when_its_drop_point_reaches_a_different_texture_set() {
-    let mut s = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+    let mesh = primitives::builtin("material_ball").unwrap();
+    let mut s = Session::new_project("t", mesh, "builtin:material_ball", None, 256).unwrap();
     s.viewport = Vec2::new(400.0, 400.0);
     s.update();
     let image = s.import_resource_bytes("logo.png", png(8, 8, |_, _| [255, 0, 0, 255])).unwrap();
