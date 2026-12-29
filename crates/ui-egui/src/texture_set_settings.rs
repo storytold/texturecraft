@@ -115,7 +115,10 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
     let description = Field::new(tr("Description"))
         .layout(FieldLayout::Above)
         .show(ui, |ui, _| {
-            let typed = TextField::new(tr("Description"), Bind::given(set.description.clone())).edit_target(("tss_description", ts)).show(ui);
+            let typed = TextField::new(tr("Description"), Bind::given(set.description.clone()))
+                .sizing(Sizing::FillWidth)
+                .edit_target(("tss_description", ts))
+                .show(ui);
             typed.events.into_iter().collect::<Vec<EditEvent<String>>>()
         })
         .inner
@@ -126,7 +129,14 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
 
     if let Some(udim) = tile {
         let label = trf("Size of UV tile {udim}", &[("udim", &udim)]);
-        if let Some(size) = select_row_in(ui, label, set.tile_resolution(udim), sizes, FieldLayout::Beside) {
+        let picked = Field::new(label.clone())
+            .layout(FieldLayout::Above)
+            .show(ui, |ui, _| {
+                Select::new(label.clone(), Bind::given(set.tile_resolution(udim)), sizes).sizing(Sizing::FillWidth).show(ui).value().copied()
+            })
+            .inner
+            .flatten();
+        if let Some(size) = picked {
             edits.push(Edit::Run("textureSet.tile.resolution", json!({"ts": ts, "tile": udim, "resolution": size})));
         }
     } else {
@@ -149,11 +159,12 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
 fn size_pair(ui: &mut Ui, ts: usize, set: &TextureSet, sizes: &[Entry<u32>]) -> Option<Edit> {
     let square = set.resolution == set.height();
     Field::new(tr("Size"))
-        .layout(FieldLayout::Beside)
+        .layout(FieldLayout::Above)
         .show(ui, |ui, _| {
             Row::new()
+                .fill_width()
                 .show(ui, |ui, _| {
-                    let width = Select::new(tr("Width"), Bind::given(set.resolution), sizes).show(ui).value().copied();
+                    let width = Select::new(tr("Width"), Bind::given(set.resolution), sizes).sizing(Sizing::FillWidth).show(ui).value().copied();
 
                     // The lock is the toggle's own kept value, one per set, starting locked on a square set
                     let lock = ToggleButton::new(tr("Lock Size"), Bind::kept().reset(square))
@@ -167,7 +178,8 @@ fn size_pair(ui: &mut Ui, ts: usize, set: &TextureSet, sizes: &[Entry<u32>]) -> 
                         _ => square,
                     };
 
-                    let height = Select::new(tr("Height"), Bind::given(set.height()), sizes).enabled(!locked).show(ui).value().copied();
+                    let height =
+                        Select::new(tr("Height"), Bind::given(set.height()), sizes).sizing(Sizing::FillWidth).enabled(!locked).show(ui).value().copied();
                     match (width, height) {
                         (Some(width), _) => Some(Edit::Resize(width, if locked { width } else { set.height() })),
                         (None, Some(height)) => Some(Edit::Resize(set.resolution, height)),
@@ -260,9 +272,9 @@ fn channels(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) -> 
     let occlusion = AoMixing::ALL.map(|mixing| Entry::new(mixing, tr(if mixing == AoMixing::Multiply { "Multiply" } else { "None" })));
     let label = tr("Ambient occlusion mixing");
     let picked = Field::new(label)
-        .layout(FieldLayout::Beside)
+        .layout(FieldLayout::Above)
         .show(ui, |ui, _| {
-            let select = Select::new(label, Bind::given(set.ao_mixing), &occlusion);
+            let select = Select::new(label, Bind::given(set.ao_mixing), &occlusion).sizing(Sizing::FillWidth);
             let select = if has_occlusion {
                 select
             } else {
@@ -403,20 +415,9 @@ fn paint_map_swatch(cx: &ContentPainterCx<'_>, rect: Rect, channel: DataChannel)
 
 /// One labelled list of `entries`; returns the entry picked this pass
 fn select_row<T: craft::behavior::Value + Copy>(ui: &mut Ui, label: impl Into<craft::ui::runtime::env::Label>, current: T, entries: &[Entry<T>]) -> Option<T> {
-    select_row_in(ui, label, current, entries, FieldLayout::Beside)
-}
-
-/// [`select_row`] with its label placed by `layout`
-fn select_row_in<T: craft::behavior::Value + Copy>(
-    ui: &mut Ui,
-    label: impl Into<craft::ui::runtime::env::Label>,
-    current: T,
-    entries: &[Entry<T>],
-    layout: FieldLayout,
-) -> Option<T> {
     let label = label.into();
     Field::new(label.clone())
-        .layout(layout)
+        .layout(FieldLayout::Beside)
         .show(ui, |ui, _| Select::new(label.clone(), Bind::given(current), entries).show(ui).value().copied())
         .inner
         .flatten()
@@ -523,6 +524,27 @@ mod tests {
         for heading in ["GENERAL PROPERTIES", "CHANNELS", "MESH MAPS"] {
             assert!(harness.query_by_role_and_label(egui::Role::Heading, heading).is_some(), "the settings panel shows {heading}");
         }
+    }
+
+    #[test]
+    fn stacked_texture_settings_fields_use_the_available_width() {
+        let harness = harness("material_ball");
+        let label = |name| harness.get_by_role_and_label(egui::Role::Label, name).rect();
+        let select = |name| harness.get_by_role_and_label(egui::Role::ComboBox, name).rect();
+        let description = harness.get_by_role_and_label(egui::Role::TextInput, "Description").rect();
+        let width = select("Width");
+        let height = select("Height");
+        let ao = harness.get_by_role_and_label(egui::Role::ComboBox, "Ambient occlusion mixing");
+
+        assert!(label("Description").bottom() <= description.top() + 1.0);
+        assert!(label("Size").bottom() <= width.top() + 1.0);
+        assert!((width.center().y - height.center().y).abs() <= 1.0, "the size controls stay together");
+        assert!(width.right() < height.left(), "both size selectors have room beside the lock");
+        assert!((description.left() - width.left()).abs() <= 2.0 && (description.right() - height.right()).abs() <= 2.0);
+
+        assert!(label("Ambient occlusion mixing").bottom() <= ao.rect().top() + 1.0);
+        assert!(ao.rect().width() > select("Normal mixing").width(), "the stacked selector can use more of the panel");
+        assert!(ao.accesskit_node().is_disabled(), "no ambient occlusion map means there is no mixing choice");
     }
 
     #[test]
