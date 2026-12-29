@@ -1138,8 +1138,9 @@ impl Session {
         let over = crate::history_limit::excess_steps(self.undo.len());
         self.undo.drain(..over);
 
-        // A repaint of paths runs strokes on a temporary history, none of which is a step
+        // A committed stroke also lands here directly. Temporary path-painting steps do not end the active edit.
         if !self.painting_paths {
+            self.path_steps = Default::default();
             self.steps_added = self.steps_added.wrapping_add(1);
         }
     }

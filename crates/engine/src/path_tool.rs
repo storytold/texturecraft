@@ -924,18 +924,28 @@ impl Session {
             (None, repaint) => {
                 // Keep checkpoints for this path; an unrelated document change clears them
                 let mut steps = std::mem::take(&mut self.path_steps);
-                let added = self.steps_added();
-                if matches!(repaint, PathRepaint::Reverse) {
-                    self.push_step("Reverse path direction", before, false);
+                let is_reverse = matches!(repaint, PathRepaint::Reverse);
+                let label = if is_reverse {
+                    "Reverse path direction".to_owned()
                 } else {
-                    let label = crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(index + 1).to_string());
-                    self.push_step(&label, before, steps.document_position > 0 && self.tool.path.edited);
+                    crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(index + 1).to_string())
+                };
+                let merge = !is_reverse
+                    && steps.document_position > 0
+                    && self.tool.path.edited
+                    && self.undo.back().is_some_and(|(previous, _)| *previous == label);
+                let checkpointed = is_reverse || steps.undo.back().is_some_and(|step| step.document_position == steps.document_position);
+                self.push_step(&label, before, merge);
+                self.tool.path.edited = true;
+
+                // An edit without a point checkpoint (e.g. brush settings) is undone through document history
+                if !merge && !checkpointed {
+                    steps = PathHistory::default();
                 }
-                steps.document_position += usize::from(self.steps_added() != added);
+                steps.document_position += usize::from(!merge);
                 steps.document_end = None;
                 steps.redo.clear();
                 self.path_steps = steps;
-                self.tool.path.edited = true;
             }
         }
         Ok(true)
@@ -1165,7 +1175,7 @@ impl Session {
         }
 
         let available = if back { self.undo.len() } else { self.redo.len() };
-        let target = checkpoint.document_position;
+        let mut target = checkpoint.document_position;
         let moved = document_steps_between(back, position, target).min(available);
         let path = &mut self.tool.path;
         let previous = std::mem::replace(path, PathState { editing: path.editing, edited: path.edited, ..checkpoint.curve.clone() });
@@ -1173,6 +1183,22 @@ impl Session {
         if let Err(error) = self.path_live_with(self.viewport, PathRepaint::History(&mut before)) {
             self.tool.path = previous;
             return Err(error);
+        }
+
+        // A point-only action can bring unpainted points into the document on its first Undo
+        let mut previous_position = position;
+        if position == 0
+            && target == 0
+            && let Some((_, index)) = self.tool.path.editing
+            && let Some(snapshot) = before.take()
+        {
+            let steps = std::mem::take(&mut self.path_steps);
+            let label = crate::session::history_label(crate::session::EDIT_PATH_TEMPLATE, &(index + 1).to_string());
+            self.push_step(&label, snapshot, false);
+            self.path_steps = steps;
+            self.tool.path.edited = true;
+            target = 1;
+            previous_position = 1;
         }
 
         if moved > 0 {
@@ -1204,7 +1230,7 @@ impl Session {
             history.document_position = target;
             let (from, to) = if back { (&mut history.undo, &mut history.redo) } else { (&mut history.redo, &mut history.undo) };
             from.truncate(index);
-            to.push_back(PathCheckpoint { curve: previous, document_position: position });
+            to.push_back(PathCheckpoint { curve: previous, document_position: previous_position });
         }
 
         Ok(true)

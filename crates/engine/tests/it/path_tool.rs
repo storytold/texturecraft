@@ -907,6 +907,51 @@ fn ordinary_point_edits_after_a_reversal_remain_one_document_step() {
 }
 
 #[test]
+fn a_brush_settings_edit_after_reverse_keeps_its_own_history_step() {
+    let mut s = session(wall());
+    execute(&mut s, "tool.brush", &json!({"size": 8})).unwrap();
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
+    let original = s.paths(effect).unwrap()[0].clone();
+    execute(&mut s, "path.reverse", &Value::Null).unwrap();
+    let reversed = s.paths(effect).unwrap()[0].clone();
+
+    execute(&mut s, "tool.brush", &json!({"size": 24})).unwrap();
+    assert!(s.path_live().unwrap());
+    assert_ne!(s.paths(effect).unwrap()[0].paint, reversed.paint);
+
+    let steps = s.history_undo_steps(1);
+    assert_eq!(steps, 1);
+    execute(&mut s, "edit.undo", &json!({"steps": steps})).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], reversed);
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], original);
+}
+
+#[test]
+fn a_paint_stroke_after_reverse_is_undone_before_the_reversal() {
+    let mut s = session(wall());
+    let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
+    let original = s.paths(effect).unwrap()[0].clone();
+    execute(&mut s, "path.reverse", &Value::Null).unwrap();
+    let reversed = s.paths(effect).unwrap()[0].clone();
+    let before_stroke = s.doc.pixels.layers.clone();
+    let owner = s.doc.project.effect(effect).unwrap().0;
+
+    execute(&mut s, "tool.select", &json!({"tool": "paint"})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": owner.0, "target": "content"})).unwrap();
+    s.begin_stroke_uv(Vec2::new(0.5, 0.2), 1.0).unwrap();
+    s.end_stroke().unwrap();
+    assert_ne!(s.doc.pixels.layers, before_stroke);
+
+    execute(&mut s, "tool.select", &json!({"tool": "path"})).unwrap();
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.doc.pixels.layers, before_stroke);
+    assert_eq!(s.paths(effect).unwrap()[0], reversed);
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], original);
+}
+
+#[test]
 fn reversing_live_points_back_to_the_stored_curve_needs_only_a_point_checkpoint() {
     let mut s = session(wall());
     let effect = edit_stored_path(&mut s, &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true}));
@@ -937,6 +982,13 @@ fn reversing_live_points_back_to_the_stored_curve_needs_only_a_point_checkpoint(
     s.redo().unwrap();
     assert_eq!(s.tool.path.points, points);
     assert_eq!(s.tool.path.selected, Some(1));
+
+    s.undo().unwrap();
+    assert_eq!(s.history_labels().len(), history.len() + 1, "undo now repaints the stored curve");
+    execute(&mut s, "tool.path", &json!({"commit": true})).unwrap();
+    assert_ne!(s.paths(effect).unwrap()[0], stored);
+    s.undo().unwrap();
+    assert_eq!(s.paths(effect).unwrap()[0], stored);
 }
 
 #[test]
