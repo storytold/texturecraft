@@ -332,10 +332,7 @@ fn a_failed_background_save_keeps_the_project_and_its_path() {
     assert!(h.state().session.modified);
     assert_eq!(h.state().session.path.as_deref(), file.to_str());
     assert!(texturecraft_ui_egui::menus::enabled(h.state(), "file.saveAs"));
-    assert!(
-        super::notices(&h).into_iter().any(|(text, error)| error && text.starts_with("Could not save project:")),
-        "the failed save opens an error notice"
-    );
+    assert!(super::notices(&h).into_iter().any(|(text, error)| error && text.starts_with("Could not save project:")), "the failed save opens an error notice");
 }
 
 #[test]
