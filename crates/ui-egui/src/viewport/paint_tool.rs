@@ -71,7 +71,7 @@ pub(crate) struct ViewportToolState {
     pub(crate) uv_chords: crate::uv_view::UvViewChords,
     /// The pointer at the previous sample of the gesture: a navigation drag moves by the travel since it.
     last: Option<Pos2>,
-    /// The click a press of a pick binding (texture set, focus) makes if it is released where it began, with its press.
+    /// A pending pick and its press position, committed when released within click slop.
     pick_click: Option<(PickClick, Pos2)>,
     /// The layer label last announced while the layer pick hold was down.
     announced: Option<String>,
@@ -93,13 +93,15 @@ fn uv_middle_zooms(bindings: &crate::keymap::Bindings, button: PointerButton, mo
     button == PointerButton::Middle && bindings.platform().is_mac() && super::navigate::chord(bindings, button, mods) == Some(NavMove::Zoom)
 }
 
-/// A click a mouse binding makes on the model: the pick runs when the press is released where it began.
+/// A click on the model: the pick runs when the press is released where it began.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PickClick {
     /// Select the texture set under the pointer.
     TextureSet,
     /// Focus the camera on the point under the pointer.
     Focus,
+    /// Place the armed symmetry planes or axes on the model.
+    SymmetryPlane,
 }
 
 /// The gesture a press began.
@@ -521,7 +523,7 @@ fn begin_stroke(app: &mut TextureCraftApp, target: ViewTarget, view: Option<&Can
     ToolAction::Claimed
 }
 
-/// Runs the click of a pick binding at viewport pixel `at` of the 3D view.
+/// Runs a pick at viewport pixel `at` of the 3D view.
 fn click_on_model(app: &mut TextureCraftApp, click: PickClick, at: Vec2) {
     let viewport = app.session.viewport;
     match click {
@@ -535,6 +537,7 @@ fn click_on_model(app: &mut TextureCraftApp, click: PickClick, at: Vec2) {
         PickClick::Focus => {
             app.run("viewport.focusAt", json!({"x": at.x, "y": at.y, "viewport": [viewport.x, viewport.y]}));
         }
+        PickClick::SymmetryPlane => plane_pick::place(app, at),
     }
 }
 
@@ -670,9 +673,16 @@ impl CanvasTool for ViewportTool<'_> {
             return ToolAction::Claimed;
         }
 
-        // A waiting symmetry plane pick, then the symmetry handles
-        if primary && plane_pick::armed(app) && (target == ViewTarget::Uv || plane_pick::press(app, pointer.pos, pointer.mods)) {
-            return ToolAction::Done;
+        // The armed picker owns a primary press in either view, except a 3D camera gesture
+        if primary && plane_pick::armed(app) {
+            if target == ViewTarget::Uv {
+                return ToolAction::Done;
+            }
+            if super::navigation_chord(&app.bindings, pointer.button, pointer.mods).is_none() {
+                app.viewport_tool.pick_click = Some((PickClick::SymmetryPlane, pointer.pos));
+                app.viewport_tool.gesture = Some(Gesture::Click);
+                return ToolAction::Claimed;
+            }
         }
 
         // The size and flow drags change the brush before a symmetry handle or any camera chord takes the press (the
@@ -787,7 +797,10 @@ impl CanvasTool for ViewportTool<'_> {
                 handles.drag(app, rect, pointer.pos);
                 app.viewport_tool.symmetry = handles;
             }
-            Gesture::Click => {}
+            Gesture::Click => {
+                // A drag back to the starting point still must not place a symmetry plane
+                app.viewport_tool.pick_click = app.viewport_tool.pick_click.filter(|(click, _)| *click != PickClick::SymmetryPlane);
+            }
             Gesture::Delegated => {
                 with_delegate(app, target, space.as_ref(), |tool| tool.drag(pointer, cx));
             }
@@ -800,7 +813,7 @@ impl CanvasTool for ViewportTool<'_> {
         let view = space.as_ref().map(|space| &space.view);
         let app: &mut TextureCraftApp = self.app.get_mut();
         app.viewport_tool.last = None;
-        // A press of a pick binding released where it began is a click on the model
+        // A pending pick released where it began is a click on the model
         if let Some((click, start)) = app.viewport_tool.pick_click.take()
             && (pointer.pos - start).length() <= cx.slop
         {

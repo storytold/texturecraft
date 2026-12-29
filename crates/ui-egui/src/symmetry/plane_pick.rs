@@ -1,10 +1,9 @@
-//! Placing the symmetry planes by clicking the model: the next press sets the offsets so the planes pass through the pressed point
+//! Placing the symmetry planes by clicking the model: the next click sets the offsets so the planes pass through the picked point
 
 use craft::behavior::{Cursor, CursorIcon};
-use craft::keymap::Mods;
 use craft::ui::primitives::{Draw, HAlign, TextRun};
 use craft::ui::style::TypeRole;
-use egui::{Pos2, Rect, pos2, vec2};
+use egui::{Rect, pos2, vec2};
 use texturecraft_engine::geom::glam::{Vec2, Vec3};
 
 use super::movable_axes;
@@ -44,28 +43,17 @@ pub(crate) fn armed(app: &mut TextureCraftApp) -> bool {
     active
 }
 
-/// A click at `pos` (screen points) while picking: on the model it places the planes there and ends picking; off the
-/// model picking stays on. Returns whether picking owns the click, so nothing paints under it. A camera gesture
-/// leaves the planes where they are and is not owned by picking. The tool calls it for a primary-button release with no
-/// drag only, so a press that turns into a drag picks nothing
-pub(crate) fn press(app: &mut TextureCraftApp, pos: Pos2, mods: Mods) -> bool {
+/// Place the planes on a completed click at viewport pixel `at`. A miss leaves the picker armed.
+pub(crate) fn place(app: &mut TextureCraftApp, at: Vec2) {
     if !armed(app) {
-        return false;
-    }
-    // A press that is a camera gesture under the user's mouse bindings navigates instead of placing the planes
-    if crate::viewport::navigation_chord(&app.bindings, craft::behavior::PointerButton::Primary, mods).is_some() {
-        return false;
+        return;
     }
 
-    let view = app.viewport_rect;
-    let local = Vec2::new(pos.x - view.left(), pos.y - view.top());
-    if let Some(hit) = app.session.pick(local, app.session.viewport) {
+    if let Some(hit) = app.session.pick(at, app.session.viewport) {
         let offset = offsets_through(&app.session.tool.brush.symmetry, app.session.mesh.bounds(), hit.pos);
         app.run("tool.brush", serde_json::json!({"symmetryOffset": offset}));
         app.picking_symmetry_plane = false;
     }
-
-    true
 }
 
 /// The pointer while picking

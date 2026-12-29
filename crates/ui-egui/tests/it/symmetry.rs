@@ -398,6 +398,19 @@ fn pick_point_puts_the_planes_through_the_clicked_point_without_painting() {
     assert!(harness.state().picking_symmetry_plane);
 
     let (at, hit) = point_on_model(&harness);
+    let before = harness.state().session.tool.brush.symmetry.offset;
+    hold_drag(&mut harness, at, at + egui::vec2(DRAG_DISTANCE, 0.0));
+    assert!(harness.state().picking_symmetry_plane, "dragging leaves Pick point armed");
+    assert_eq!(harness.state().session.tool.brush.symmetry.offset, before, "holding the drag does not place either plane");
+    assert!(!harness.state().session.stroke_active(), "the held drag does not start painting");
+
+    harness.hover_at(at);
+    harness.run_steps(2);
+    release(&mut harness, at);
+    assert!(harness.state().picking_symmetry_plane, "returning to the press position does not turn a drag into a click");
+    assert_eq!(harness.state().session.tool.brush.symmetry.offset, before, "releasing the drag does not place either plane");
+    assert_eq!(harness.state().session.history_labels(), history, "the drag paints nothing");
+
     click_at(&mut harness, at);
 
     let center = model_center(&harness);
