@@ -112,7 +112,8 @@ fn mask_export_writes_a_16_bit_gray_png() {
 
 #[test]
 fn mask_export_writes_the_format_named_by_each_suffix() {
-    let (mut s, layer) = session_with_mask(primitives::material_ball(), "builtin:material_ball", 128, 0.25);
+    let mesh = primitives::builtin("material_ball").expect("built-in material ball");
+    let (mut s, layer) = session_with_mask(mesh, "builtin:material_ball", 128, 0.25);
     let dir = temp_dir("formats");
     for format in FileFormat::ALL {
         let path = dir.join(format!("my mask.{}", format.extension()));
@@ -143,7 +144,8 @@ fn mask_export_writes_the_format_named_by_each_suffix() {
 
 #[test]
 fn invalid_formats_leave_the_destination_untouched() {
-    let (mut s, layer) = session_with_mask(primitives::material_ball(), "builtin:material_ball", 128, 0.5);
+    let mesh = primitives::builtin("material_ball").expect("built-in material ball");
+    let (mut s, layer) = session_with_mask(mesh, "builtin:material_ball", 128, 0.5);
     let dir = temp_dir("invalid-format");
     let path = dir.join("keep.png");
     std::fs::write(&path, b"keep this file").unwrap();
