@@ -171,13 +171,11 @@ impl Session {
             Ok(())
         };
 
-        let result = self.edit(label, |session| {
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| install(session, &mut replaced))) {
-                Ok(result) => result,
-                Err(panic) => {
-                    restore(session, &mut replaced);
-                    std::panic::resume_unwind(panic);
-                }
+        let result = self.edit(label, |session| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| install(session, &mut replaced))) {
+            Ok(result) => result,
+            Err(panic) => {
+                restore(session, &mut replaced);
+                std::panic::resume_unwind(panic);
             }
         });
         if let Err(error) = result {
