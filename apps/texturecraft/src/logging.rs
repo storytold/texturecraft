@@ -11,10 +11,14 @@ pub fn install() -> Option<&'static AppLogger> {
     craft::platform::logs::install(NAMES)
 }
 
-/// Attach the retained startup records to this launch's own settings directory.
-pub fn attach(logger: Option<&AppLogger>, directory: Option<&Path>) {
-    let (Some(logger), Some(directory)) = (logger, directory) else { return };
-    let (logs, result) = attach_file(logger, directory);
+/// Attach the retained startup records to this launch's settings directory for a persistent launch.
+pub fn attach(logger: Option<&AppLogger>, scripted: bool, directory: impl FnOnce() -> Option<PathBuf>) {
+    if scripted {
+        return;
+    }
+
+    let (Some(logger), Some(directory)) = (logger, directory()) else { return };
+    let (logs, result) = attach_file(logger, &directory);
     match result {
         Ok(path) => log::info!("TextureCraft {}, log file {}", texturecraft_engine::VERSION, path.display()),
         Err(error) => log::warn!("no log file: {error}"),
@@ -42,6 +46,19 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_scripted_launch_does_not_open_profile_log_sinks() {
+        let logger = AppLogger::new(NAMES, Filter::parse(&NAMES.default_filter()), false);
+        let mut looked_up_profile = false;
+
+        attach(Some(&logger), true, || {
+            looked_up_profile = true;
+            None
+        });
+
+        assert!(!looked_up_profile, "scripted launches never select a profile for either log sink");
     }
 
     #[test]
