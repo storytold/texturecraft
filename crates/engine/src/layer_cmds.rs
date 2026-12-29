@@ -162,7 +162,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Mirror fill projection",
             [],
             None,
-            "{effect?: content or mask fill effect id | layer?, axis: x|y|z} — toggle a local 3D projector scale sign (planar, tri-planar, spherical or cylindrical)",
+            "{effect?: content or mask fill effect id | layer?, axis: x|y|z, mirrored: bool} — set a local 3D mirror state (planar, tri-planar, spherical or cylindrical)",
             has_layer,
             fill_mirror_axis
         ),
@@ -1315,22 +1315,24 @@ fn fill_mirror_axis(session: &mut Session, params: &Value) -> Result<Value> {
         Some("z") => 2,
         _ => return Err(bad(FILL_MIRROR_AXIS, "`axis` must be x, y or z")),
     };
+    let mirrored = boolp(params, "mirrored").ok_or_else(|| bad(FILL_MIRROR_AXIS, "`mirrored` must be a boolean"))?;
     let target = fill_target(session, params, FILL_MIRROR_AXIS)?;
     let (projection, _) = placement_mut(session, target)?;
-    if !matches!(projection, Projection::Planar { .. } | Projection::Triplanar { .. } | Projection::Spherical { .. } | Projection::Cylindrical { .. }) {
-        return Err(bad(FILL_MIRROR_AXIS, "the fill needs a planar, tri-planar, spherical or cylindrical projection"));
+    let mut next = projection.clone();
+    let projector = match &mut next {
+        Projection::Planar { projector, .. }
+        | Projection::Triplanar { projector, .. }
+        | Projection::Spherical { projector, .. }
+        | Projection::Cylindrical { projector, .. } => projector,
+        _ => return Err(bad(FILL_MIRROR_AXIS, "the fill needs a planar, tri-planar, spherical or cylindrical projection")),
+    };
+    let scale = &mut projector.scale[axis];
+    if scale.is_sign_negative() == mirrored {
+        return Ok(Value::Null);
     }
-
+    *scale = -*scale;
     session.edit("Mirror fill projection", |session| {
-        let (projection, _) = placement_mut(session, target)?;
-        let projector = match projection {
-            Projection::Planar { projector, .. }
-            | Projection::Triplanar { projector, .. }
-            | Projection::Spherical { projector, .. }
-            | Projection::Cylindrical { projector, .. } => projector,
-            _ => return Err(bad(FILL_MIRROR_AXIS, "the fill needs a planar, tri-planar, spherical or cylindrical projection")),
-        };
-        projector.scale[axis] = -projector.scale[axis];
+        *placement_mut(session, target)?.0 = next;
         Ok(())
     })?;
     Ok(Value::Null)

@@ -997,7 +997,7 @@ fn refusing_to_mirror_a_warp_preserves_an_active_box_fill() {
     assert!(filled > 0, "the box fills triangles while it is dragged");
     assert_eq!(s.history_labels().len(), depth, "an active drag has no history step yet");
 
-    let refused = execute(&mut s, "layer.fill.mirrorAxis", &json!({"layer": warp.0, "axis": "x"})).unwrap_err();
+    let refused = execute(&mut s, "layer.fill.mirrorAxis", &json!({"layer": warp.0, "axis": "x", "mirrored": true})).unwrap_err();
 
     assert_eq!(refused.to_string(), "`layer.fill.mirrorAxis`: the fill needs a planar, tri-planar, spherical or cylindrical projection");
     assert_eq!(s.history_labels().len(), depth, "refusing the mirror does not commit the drag");

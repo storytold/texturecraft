@@ -340,6 +340,14 @@ fn panic_hunt_frames_and_transforms() {
         for value in &hostile_values {
             let mut params = target.clone();
             params["axis"] = value.clone();
+            params["mirrored"] = json!(true);
+            hunt_refused_changes_nothing(&mut s, "layer.fill.mirrorAxis", &params);
+        }
+        let mut params = target.clone();
+        params["axis"] = json!("x");
+        hunt_refused_changes_nothing(&mut s, "layer.fill.mirrorAxis", &params);
+        for value in &hostile_values {
+            params["mirrored"] = value.clone();
             hunt_refused_changes_nothing(&mut s, "layer.fill.mirrorAxis", &params);
         }
     }

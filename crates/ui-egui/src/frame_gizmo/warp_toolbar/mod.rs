@@ -79,9 +79,11 @@ pub(crate) fn placement_controls(app: &mut TextureCraftApp, ui: &mut Ui) -> bool
     };
 
     for ((axis, label), scale) in [("x", "Mirror X"), ("y", "Mirror Y"), ("z", "Mirror Z")].into_iter().zip(scale) {
-        if ui.add(egui::Button::new(word(label)).selected(scale.is_sign_negative())).clicked() {
+        let mirrored = scale.is_sign_negative();
+        if ui.add(egui::Button::new(word(label)).selected(mirrored)).clicked() {
             let mut params = target.target();
             params["axis"] = json!(axis);
+            params["mirrored"] = json!(!mirrored);
             app.run("layer.fill.mirrorAxis", params);
         }
     }

@@ -151,6 +151,7 @@ fn mirror_and_reset_edit_only_the_placement_of_layers_and_mask_fills() {
             for (axis, signed) in [("x", [-2, 3, 4]), ("y", [2, -3, 4]), ("z", [2, 3, -4])] {
                 let steps = session.history_labels().len();
                 params["axis"] = json!(axis);
+                params["mirrored"] = json!(true);
                 execute(&mut session, "layer.fill.mirrorAxis", &params).unwrap();
                 let mirrored = placement(&session, mask);
                 let projector = match &mirrored.0 {
@@ -165,7 +166,14 @@ fn mirror_and_reset_edit_only_the_placement_of_layers_and_mask_fills() {
                 assert_eq!(mirrored.1, before.1);
 
                 execute(&mut session, "layer.fill.mirrorAxis", &params).unwrap();
+                assert_eq!(placement(&session, mask), mirrored, "resending the same mirror request leaves the projection alone");
+                assert_eq!(session.history_labels().len(), steps + 1, "resending the request does not record another edit");
+
+                params["mirrored"] = json!(false);
+                execute(&mut session, "layer.fill.mirrorAxis", &params).unwrap();
+                execute(&mut session, "layer.fill.mirrorAxis", &params).unwrap();
                 assert_eq!(placement(&session, mask), before);
+                assert_eq!(session.history_labels().len(), steps + 2, "clearing the mirror records one edit too");
             }
 
             let steps = session.history_labels().len();
