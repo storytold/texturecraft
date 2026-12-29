@@ -5,7 +5,7 @@ use texturecraft_formats::DecodedImage;
 
 use crate::Result;
 use crate::resource_cmds::read_image_file;
-use crate::resource_update_cmds::file_source;
+use crate::resource_update_cmds::{file_matches, file_source};
 
 /// A resource's new bytes, their decoded pixels and the file they came from
 pub(crate) struct ReloadedFile {
@@ -24,6 +24,11 @@ impl ReloadedFile {
     }
 
     pub(crate) fn read_changed(cmd: &str, name: &str, previous: &ResourceSource, stored: &[u8], decoded: bool, budget: u64) -> Result<Option<Self>> {
+        // An unchanged image already in the cache needs no allocated file read
+        if decoded && stored.len() as u64 > budget && file_matches(cmd, previous.path.as_ref(), stored)? {
+            return Ok(None);
+        }
+
         let mut source = file_source(&previous.path);
         let bytes = read_image_file(cmd, &previous.path, budget)?;
         let unchanged = bytes == stored;
@@ -88,6 +93,22 @@ mod tests {
         assert!(
             ReloadedFile::read_changed("resource.update", "image.png", &source, &bytes, true, budget).unwrap().is_none(),
             "an already-decoded unchanged image remains a no-op"
+        );
+
+        let small_budget = bytes.len() as u64 - 1;
+        assert!(
+            ReloadedFile::read_changed("resource.update", "image.png", &source, &bytes, true, small_budget).unwrap().is_none(),
+            "the cached image stays a no-op below the budget needed to read its file into memory"
+        );
+        assert!(
+            ReloadedFile::read_changed("resource.update", "image.png", &source, &bytes, false, small_budget).is_err(),
+            "rebuilding a missing cache still requires a budgeted read"
+        );
+        let changed = texturecraft_formats::gray16_png(4, 4, [0.75; 16].into_iter()).unwrap();
+        std::fs::write(&path, &changed).unwrap();
+        assert!(
+            ReloadedFile::read_changed("resource.update", "image.png", &source, &bytes, true, changed.len() as u64 - 1).is_err(),
+            "a changed file still requires a budgeted read"
         );
 
         std::fs::remove_file(path).unwrap();

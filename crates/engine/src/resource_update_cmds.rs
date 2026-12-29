@@ -220,7 +220,7 @@ fn compare_with_file(
     }
 
     // A newer time alone is not a change: the file may have been saved again unchanged
-    let status = match file_matches(path, stored) {
+    let status = match file_matches("resource.status", path, stored) {
         Ok(true) => ResourceStatus::UpToDate,
         Ok(false) => ResourceStatus::Outdated,
         Err(error) => return (ResourceStatus::Missing, Some(error.to_string())),
@@ -238,14 +238,13 @@ fn compare_with_file(
 
 /// Compare without allocating a second copy of the resource. A file of the stored length is read to its end to detect I/O errors and growth.
 #[cfg(not(target_arch = "wasm32"))]
-fn file_matches(path: &std::path::Path, stored: &[u8]) -> Result<bool> {
+pub(crate) fn file_matches(cmd: &str, path: &std::path::Path, stored: &[u8]) -> Result<bool> {
     use std::io::{ErrorKind, Read};
 
-    const CMD: &str = "resource.status";
     const CHUNK_BYTES: usize = 32 * 1024;
-    let read_error = |error| bad(CMD, format!("cannot read {}: {error}", path.display()));
-    let grew = || bad(CMD, format!("{} grew while it was compared", path.display()));
-    let mut file = crate::resource_cmds::open_resource_file(CMD, path)?;
+    let read_error = |error| bad(cmd, format!("cannot read {}: {error}", path.display()));
+    let grew = || bad(cmd, format!("{} grew while it was compared", path.display()));
+    let mut file = crate::resource_cmds::open_resource_file(cmd, path)?;
     let len = file.metadata().map_err(read_error)?.len();
 
     // Another length is another file: nothing to read (growth only matters to a file that may match)
