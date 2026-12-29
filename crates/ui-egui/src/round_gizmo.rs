@@ -714,10 +714,7 @@ pub(crate) mod tests {
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut harness, layer) = fill_app("spherical");
         let other = harness.state_mut().run("layer.add.fill", json!({})).unwrap()["layer"].as_u64().unwrap();
-        harness
-            .state_mut()
-            .run("layer.fill.projection", json!({"layer": other, "projection": "spherical", "offset": [0.1, 0.0, 0.0]}))
-            .unwrap();
+        harness.state_mut().run("layer.fill.projection", json!({"layer": other, "projection": "spherical", "offset": [0.1, 0.0, 0.0]})).unwrap();
         harness.state_mut().run("layer.select", json!({"layer": layer.0})).unwrap();
         harness.run_steps(2);
         let center = gizmo(&harness).center;
