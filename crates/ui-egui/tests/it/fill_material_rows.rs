@@ -82,6 +82,16 @@ fn open_picker(harness: &mut Harness<'_, TextureCraftApp>) {
     assert!(picker_open(harness), "a click on the well opens the picker");
 }
 
+fn type_picker_channel(harness: &mut Harness<'_, TextureCraftApp>, channel: &str, value: &str) {
+    harness.get_by_role_and_label(Role::SpinButton, channel).click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.event(egui::Event::Text(value.into()));
+    harness.run_steps(1);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
 #[test]
 fn picker_channel_selectors_are_named_by_their_visible_labels() {
     let (mut harness, _) = app_with_fill(json!({}));
@@ -101,13 +111,7 @@ fn picker_units_round_trip_a_hue_edit_and_fixed_tracks_leave_the_fill_and_undo_a
     click(&mut harness, Role::CheckBox, "Display units");
     assert_eq!(hue(&harness), Some(180.0), "the same hue in degrees");
 
-    harness.get_by_role_and_label(Role::SpinButton, "Hue").click();
-    harness.run_steps(2);
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    harness.event(egui::Event::Text("90".into()));
-    harness.run_steps(1);
-    harness.key_press(egui::Key::Enter);
-    harness.run_steps(SETTLE_FRAMES);
+    type_picker_channel(&mut harness, "Hue", "90");
     let paint = base_color(&harness, layer);
     let depth = undo_depth(&harness);
     assert_ne!(paint, [0.0, 1.0, 1.0], "the hue edit changes the fill");
@@ -124,6 +128,66 @@ fn picker_units_round_trip_a_hue_edit_and_fixed_tracks_leave_the_fill_and_undo_a
         assert_eq!(base_color(&harness, layer), paint, "the preview leaves the fill untouched");
         assert_eq!(undo_depth(&harness), depth, "the preview adds no undo step");
     }
+}
+
+#[test]
+fn a_dark_project_swatch_replaces_the_editors_stale_hue_even_with_the_same_hex_code() {
+    const DARK: f32 = 1.0 / 8192.0;
+    let green = [0.0, DARK, 0.0];
+    let (mut h, layer) = app_with_fill(json!({"color": [0.0, 0.0, DARK]}));
+    h.state_mut().run("swatch.add", json!({"color": green})).unwrap();
+    open_picker(&mut h);
+    click(&mut h, Role::CheckBox, "Display units");
+    type_picker_channel(&mut h, "Hue", "30");
+
+    let orange = base_color(&h, layer);
+    assert!(orange[0] > orange[1] && orange[1] > orange[2]);
+    assert_eq!(Srgba::from_linear_rgb(orange).to_rgba(), Srgba::from_linear_rgb(green).to_rgba());
+
+    click_label(&mut h, "#000000");
+    assert_eq!(base_color(&h, layer), green);
+    let depth = undo_depth(&h);
+    type_picker_channel(&mut h, "Brightness", "100");
+
+    let [r, g, b] = base_color(&h, layer);
+    assert!(r < 1e-6 && g > 0.999 && b < 1e-6, "the green swatch supplies the hue, got {r}, {g}, {b}");
+    assert_eq!(undo_depth(&h), depth + 1);
+    undo(&mut h);
+    assert_eq!(base_color(&h, layer), green, "undo restores the selected dark swatch");
+}
+
+#[test]
+fn neutral_fill_color_keeps_the_pickers_own_hue_until_brightness_is_raised() {
+    let (mut h, layer) = app_with_fill(json!({"color": [0.0, 0.0, 0.0]}));
+    open_picker(&mut h);
+    click(&mut h, Role::CheckBox, "Display units");
+    type_picker_channel(&mut h, "Hue", "30");
+    type_picker_channel(&mut h, "Saturation", "100");
+    assert_eq!(base_color(&h, layer), [0.0, 0.0, 0.0]);
+
+    type_picker_channel(&mut h, "Brightness", "100");
+    let [r, g, b] = base_color(&h, layer);
+    assert!(r > 0.999 && (0.2..0.23).contains(&g) && b < 1e-6, "the stored model hue produces orange, got {r}, {g}, {b}");
+}
+
+#[test]
+fn returning_to_a_plain_black_swatch_does_not_restore_a_previous_hue() {
+    let (mut h, layer) = app_with_fill(json!({"color": [0.0, 0.0, 0.0]}));
+    for color in [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0]] {
+        h.state_mut().run("swatch.add", json!({"color": color})).unwrap();
+    }
+    open_picker(&mut h);
+    click(&mut h, Role::CheckBox, "Display units");
+    type_picker_channel(&mut h, "Hue", "30");
+    type_picker_channel(&mut h, "Saturation", "100");
+
+    click_label(&mut h, "#00FF00");
+    assert_eq!(base_color(&h, layer), [0.0, 1.0, 0.0]);
+    click_label(&mut h, "#000000");
+    assert_eq!(base_color(&h, layer), [0.0, 0.0, 0.0]);
+
+    type_picker_channel(&mut h, "Brightness", "100");
+    assert_eq!(base_color(&h, layer), [1.0, 1.0, 1.0], "a newly chosen black swatch brings no cached hue or saturation");
 }
 
 /// Clicks the open picker's screen-pick button, which arms the bar's pick

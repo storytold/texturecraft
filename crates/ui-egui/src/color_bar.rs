@@ -59,6 +59,26 @@ enum SwatchEdit {
     ClearProject,
 }
 
+/// Model coordinates from an edit, paired with the precise colour sent back to the host.
+#[derive(Clone, Copy)]
+struct ModelEcho {
+    values: ModelValues,
+    linear: [f32; 3],
+}
+
+impl ModelEcho {
+    fn from_pick(picked: &PickedColor) -> Option<Self> {
+        picked.model.map(|values| Self { values, linear: picked.color.to_linear_rgb() })
+    }
+}
+
+/// Model coordinates that still describe this bar's current bound colour.
+#[derive(Clone)]
+struct ModelCache {
+    linear: [f32; 3],
+    entries: Vec<(ShownSpace, ModelValues)>,
+}
+
 /// What one run of the bar's body saw; the app is changed from it after the body, so a measuring run changes nothing
 struct BarPass {
     /// The bar's persistent id: the owner of its eyedropper pick
@@ -70,6 +90,8 @@ struct BarPass {
     eyedropper: bool,
     space: Option<ShownSpace>,
     model: Option<&'static str>,
+    model_echo: Option<ModelEcho>,
+    model_reset: bool,
     swatch: Option<SwatchEdit>,
     /// The window closed while its eyedropper pick waited: the pick ends with it
     cancel_pick: bool,
@@ -160,7 +182,7 @@ pub(crate) fn color_bar(
                 picker_host_controls(
                     ui,
                     owner,
-                    shown,
+                    linear,
                     space,
                     &models,
                     &mut picker_model,
@@ -190,21 +212,32 @@ pub(crate) fn color_bar(
         }
         let mut events = Vec::new();
         let mut output_values = None;
+        let mut model_reset = false;
         for picked in out.events {
             let value = match &picked {
                 EditEvent::Update { value, .. } | EditEvent::Commit { after: value, .. } | EditEvent::Set { after: value, .. } => Some(value),
                 EditEvent::Cancel { before: Some(Mixed::Same(value)), .. } => Some(value),
                 _ => None,
             };
-            output_values = value.and_then(|picked| picked.model).filter(|values| values.model == picker_model).or(output_values);
+            if let Some(value) = value {
+                model_reset = value.model.is_none();
+                output_values = ModelEcho::from_pick(value).filter(|echo| echo.values.model == picker_model);
+            }
             events.push(picked.map(|picked| picked.color.to_linear_rgb()));
         }
         events.extend(channel_events.into_iter().map(|event: EditEvent<PickedColor>| event.map(|picked| picked.color.to_linear_rgb())));
-        let values = row_values.or(output_values);
-        if let Some(values) = values {
-            ctx.data_mut(|data| data.insert_temp(owner.with(("picker_model_values", picker_model)), values));
-        }
-        Some(BarPass { owner, events, screen_pick: out.screen_pick, eyedropper, space: out.space, model: Some(picker_model), swatch, cancel_pick })
+        Some(BarPass {
+            owner,
+            events,
+            screen_pick: out.screen_pick,
+            eyedropper,
+            space: out.space,
+            model: Some(picker_model),
+            model_echo: row_values.or(output_values),
+            model_reset: row_values.is_none() && model_reset,
+            swatch,
+            cancel_pick,
+        })
     });
     let pass = body.inner.flatten()?;
 
@@ -251,22 +284,38 @@ pub(crate) fn color_bar(
     let committed = pass.events.iter().any(|event| matches!(event, EditEvent::Commit { .. } | EditEvent::Set { .. }));
     let cancelled = pass.events.iter().any(|event| matches!(event, EditEvent::Cancel { .. }));
     // A cancel back to the stored colour has nothing to undo
-    let mut result = one_step(&merged(&ctx, &pass.events)).filter(|(color, _)| *color != linear || committed).map(|(color, merge)| ColorEdit {
+    let result = one_step(&merged(&ctx, &pass.events)).filter(|(color, _)| *color != linear || committed).map(|(color, merge)| ColorEdit {
         color,
         merge,
         end: committed || cancelled,
     });
-    for own_step in [applied, sampled.map(Srgba::to_linear_rgb), take_picked(app, pass.owner)].into_iter().flatten() {
-        result = Some(ColorEdit { color: own_step, merge: false, end: true });
-    }
-    result
+    let own_step = take_picked(app, pass.owner).or(sampled.map(Srgba::to_linear_rgb)).or(applied);
+    let settled = result.map_or(linear, |edit| edit.color);
+    let cache_key = pass.owner.with("picker_model_values");
+    ctx.data_mut(|data| {
+        if own_step.is_some() || pass.model_reset {
+            data.remove::<ModelCache>(cache_key);
+            return;
+        }
+
+        let current = data.get_temp::<ModelCache>(cache_key).filter(|cache| cache.linear == linear && cache.linear == settled);
+        if let Some(echo) = pass.model_echo.filter(|echo| echo.linear == settled) {
+            let mut cache = current.unwrap_or_else(|| ModelCache { linear: settled, entries: Vec::new() });
+            cache.entries.retain(|(shown, values)| *shown != space || values.model != echo.values.model);
+            cache.entries.push((space, echo.values));
+            data.insert_temp(cache_key, cache);
+        } else if current.is_none() {
+            data.remove::<ModelCache>(cache_key);
+        }
+    });
+    own_step.map(|color| ColorEdit { color, merge: false, end: true }).or(result)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn picker_host_controls(
     ui: &mut Ui,
     owner: Id,
-    shown: Srgba,
+    linear: [f32; 3],
     space: ShownSpace,
     models: &[&'static dyn ColorModel],
     selected_model: &mut &'static str,
@@ -275,12 +324,12 @@ fn picker_host_controls(
     fixed_tracks: &mut bool,
     ctx: &egui::Context,
     events: &mut Vec<EditEvent<PickedColor>>,
-    row_values: &mut Option<ModelValues>,
+    row_values: &mut Option<ModelEcho>,
 ) {
     // Keep generated controls scoped to both the owning bar and this invocation.
     let controls_id = ui.next_auto_id();
     ui.push_id((owner, controls_id), |ui| {
-        picker_host_controls_scoped(ui, owner, shown, space, models, selected_model, mode, display_units, fixed_tracks, ctx, events, row_values);
+        picker_host_controls_scoped(ui, owner, linear, space, models, selected_model, mode, display_units, fixed_tracks, ctx, events, row_values);
     });
 }
 
@@ -288,7 +337,7 @@ fn picker_host_controls(
 fn picker_host_controls_scoped(
     ui: &mut Ui,
     owner: Id,
-    shown: Srgba,
+    linear: [f32; 3],
     space: ShownSpace,
     models: &[&'static dyn ColorModel],
     selected_model: &mut &'static str,
@@ -297,7 +346,7 @@ fn picker_host_controls_scoped(
     fixed_tracks: &mut bool,
     ctx: &egui::Context,
     events: &mut Vec<EditEvent<PickedColor>>,
-    row_values: &mut Option<ModelValues>,
+    row_values: &mut Option<ModelEcho>,
 ) {
     let previous_model = *selected_model;
     let selected = models.iter().copied().find(|model| model.id() == *selected_model).unwrap_or(models[0]);
@@ -339,11 +388,13 @@ fn picker_host_controls_scoped(
     ui.separator();
     ui.label(tr("Channels"));
 
-    let cache_key = owner.with(("picker_model_values", selected.id()));
-    let mut values = ctx
-        .data(|data| data.get_temp::<ModelValues>(cache_key))
-        .filter(|values| values.model == selected.id() && close_color(color_from_model(selected, *values, space), shown))
-        .unwrap_or_else(|| selected.from_srgb(color_in_space(shown, space)));
+    // A different linear colour can have the same hex code but a very different hue.
+    let cache_key = owner.with("picker_model_values");
+    let memo = ctx
+        .data(|data| data.get_temp::<ModelCache>(cache_key))
+        .filter(|cache| cache.linear == linear)
+        .and_then(|cache| cache.entries.into_iter().find(|(shown, values)| *shown == space && values.model == selected.id()));
+    let mut values = memo.map_or_else(|| selected.from_srgb(color_in_space(Srgba::from_linear_rgb(linear), space)), |(_, values)| values);
     let mut next_units = *display_units;
     for (index, channel) in selected.channels().iter().enumerate() {
         let scale = channel_scale(selected.id(), index, *display_units);
@@ -378,16 +429,14 @@ fn picker_host_controls_scoped(
                 next
             });
             let picked = model_value.map(|next| PickedColor::in_model(color_from_model(selected, next, space), next));
-            match &picked {
-                EditEvent::Update { value, .. } | EditEvent::Commit { after: value, .. } | EditEvent::Set { after: value, .. } => {
-                    values = value.model.unwrap_or(values);
-                    *row_values = Some(values);
-                }
-                EditEvent::Cancel { before: Some(Mixed::Same(value)), .. } => {
-                    values = value.model.unwrap_or(values);
-                    *row_values = Some(values);
-                }
-                _ => {}
+            let echo = match &picked {
+                EditEvent::Update { value, .. } | EditEvent::Commit { after: value, .. } | EditEvent::Set { after: value, .. } => ModelEcho::from_pick(value),
+                EditEvent::Cancel { before: Some(Mixed::Same(value)), .. } => ModelEcho::from_pick(value),
+                _ => None,
+            };
+            if let Some(echo) = echo {
+                values = echo.values;
+                *row_values = Some(echo);
             }
             events.push(picked);
         }
@@ -426,10 +475,6 @@ fn fixed_track_values(model: &dyn ColorModel, current: ModelValues, channel: usi
         ("hsb", 1) => ModelValues::new("hsb", &[0.0, 0.0, 100.0]),
         _ => current,
     }
-}
-
-fn close_color(left: Srgba, right: Srgba) -> bool {
-    left.to_rgba().0 == right.to_rgba().0
 }
 
 /// The encoded bound colour in the coordinate space shown by the picker rows.
@@ -515,6 +560,10 @@ mod picker_host_tests {
     use super::*;
     use craft::theme::{HsbModel, RgbModel};
 
+    fn close_encoded_color(left: Srgba, right: Srgba) -> bool {
+        left.to_rgb_array().into_iter().zip(right.to_rgb_array()).all(|(left, right)| (left - right).abs() < 1e-6)
+    }
+
     #[test]
     fn normalized_rgb_and_hsb_values_round_trip_through_display_units() {
         for (model, scales) in [(&RgbModel as &dyn ColorModel, [255.0, 255.0, 255.0]), (&HsbModel as &dyn ColorModel, [360.0, 100.0, 100.0])] {
@@ -550,7 +599,7 @@ mod picker_host_tests {
         let stored = Srgba::from_linear_rgb([0.18, 0.5, 0.82]);
         let values = model.from_srgb(color_in_space(stored, ShownSpace::Linear));
 
-        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), stored));
+        assert!(close_encoded_color(color_from_model(model, values, ShownSpace::Linear), stored));
     }
 
     #[test]
@@ -559,6 +608,6 @@ mod picker_host_tests {
         let linear = [0.12_f32, 0.48, 0.9];
         let values = ModelValues::new("rgb", &linear.map(|value| value * 255.0));
 
-        assert!(close_color(color_from_model(model, values, ShownSpace::Linear), Srgba::from_linear_rgb(linear)));
+        assert!(close_encoded_color(color_from_model(model, values, ShownSpace::Linear), Srgba::from_linear_rgb(linear)));
     }
 }
