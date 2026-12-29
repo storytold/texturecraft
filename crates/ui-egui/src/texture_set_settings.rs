@@ -115,10 +115,8 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
     let description = Field::new(tr("Description"))
         .layout(FieldLayout::Above)
         .show(ui, |ui, _| {
-            let typed = TextField::new(tr("Description"), Bind::given(set.description.clone()))
-                .sizing(Sizing::FillWidth)
-                .edit_target(("tss_description", ts))
-                .show(ui);
+            let typed =
+                TextField::new(tr("Description"), Bind::given(set.description.clone())).sizing(Sizing::FillWidth).edit_target(("tss_description", ts)).show(ui);
             typed.events.into_iter().collect::<Vec<EditEvent<String>>>()
         })
         .inner
@@ -131,9 +129,7 @@ fn general(ui: &mut Ui, ts: usize, set: &TextureSet, tile: Option<u32>, sizes: &
         let label = trf("Size of UV tile {udim}", &[("udim", &udim)]);
         let picked = Field::new(label.clone())
             .layout(FieldLayout::Above)
-            .show(ui, |ui, _| {
-                Select::new(label.clone(), Bind::given(set.tile_resolution(udim)), sizes).sizing(Sizing::FillWidth).show(ui).value().copied()
-            })
+            .show(ui, |ui, _| Select::new(label.clone(), Bind::given(set.tile_resolution(udim)), sizes).sizing(Sizing::FillWidth).show(ui).value().copied())
             .inner
             .flatten();
         if let Some(size) = picked {
