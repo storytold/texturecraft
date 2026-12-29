@@ -183,6 +183,37 @@ fn saving_a_copy_cannot_replace_the_projects_archive() {
     assert_eq!(texturecraft_engine::file_cmds::open_path(original.to_str().unwrap()).unwrap().project().name, "Edited project");
 }
 
+#[cfg(unix)]
+#[test]
+fn saving_a_copy_rejects_the_missing_referent_of_the_open_archive() {
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("original.tcraft");
+    let links = directory.path().join("links");
+    std::fs::create_dir(&links).unwrap();
+    let alias = directory.path().join("active.tcraft");
+    std::os::unix::fs::symlink("links/second.tcraft", &alias).unwrap();
+    std::os::unix::fs::symlink("../original.tcraft", links.join("second.tcraft")).unwrap();
+
+    execute(&mut session(), "file.saveAs", &json!({"path": original})).unwrap();
+    let mut session = texturecraft_engine::file_cmds::open_path(alias.to_str().unwrap()).unwrap();
+    assert_eq!(session.path.as_deref(), alias.to_str());
+    execute(&mut session, "project.rename", &json!({"name": "Unsaved edit"})).unwrap();
+    std::fs::remove_file(&original).unwrap();
+
+    let error = execute(&mut session, "file.saveCopy", &json!({"path": original.with_extension("")})).unwrap_err();
+    assert!(error.to_string().contains("Choose a different file"), "{error}");
+    assert!(!original.exists());
+    assert!(std::fs::symlink_metadata(&alias).unwrap().is_symlink());
+
+    let copy = directory.path().join("copy.tcraft");
+    execute(&mut session, "file.saveCopy", &json!({"path": copy})).unwrap();
+    let reopened = texturecraft_engine::file_cmds::open_path(copy.to_str().unwrap()).unwrap();
+    assert_eq!(reopened.project().name, "Unsaved edit");
+    assert_eq!(session.path.as_deref(), alias.to_str());
+    assert!(session.modified);
+    assert!(!original.exists());
+}
+
 #[test]
 fn generator_offset_works_alongside_curvature_mode_and_sizes() {
     let mut s = session();

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -77,9 +79,30 @@ impl SaveTask {
 }
 
 fn same_archive(current: &Path, target: &Path) -> bool {
-    current == target
-        || matches!((archive_location(current), archive_location(target)), (Some(current), Some(target)) if current == target)
-        || same_file_identity(current, target)
+    if current == target || same_file_identity(current, target) {
+        return true;
+    }
+
+    let (Some(current), Some(target)) = (archive_location(current), archive_location(target)) else { return false };
+    current == target || archive_referent(current).as_ref() == Some(&target)
+}
+
+// The active archive may have been opened through a file link. Follow its relative links
+// even if the final file is missing, so a copy cannot take over the archive's location.
+fn archive_referent(mut location: PathBuf) -> Option<PathBuf> {
+    let mut followed = HashSet::new();
+    loop {
+        let link = match std::fs::read_link(&location) {
+            Ok(link) => link,
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => return Some(location),
+            Err(_) => return None,
+        };
+        let next = archive_location(&location.parent()?.join(link))?;
+        if !followed.insert(location) {
+            return None;
+        }
+        location = next;
+    }
 }
 
 // Resolve the directory independently so replacing the archive cannot change its location
@@ -117,6 +140,19 @@ mod tests {
         assert!(!original.exists());
         assert!(same_archive(&original, &alias));
         assert!(!same_archive(&original, &directory.path().join("copy.tcraft")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cyclic_active_archive_link_does_not_match_a_distinct_copy() {
+        let directory = tempfile::tempdir().unwrap();
+        let active = directory.path().join("active.tcraft");
+        let second = directory.path().join("second.tcraft");
+        std::os::unix::fs::symlink("second.tcraft", &active).unwrap();
+        std::os::unix::fs::symlink("active.tcraft", &second).unwrap();
+
+        assert!(same_archive(&active, &active));
+        assert!(!same_archive(&active, &directory.path().join("copy.tcraft")));
     }
 
     #[test]
