@@ -309,22 +309,49 @@ pub(crate) fn show<K: Value + Eq + Hash + MemoProps + Send + Sync + 'static>(
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::Arc;
 
     use craft::ui::contract::{Role, tooltip};
+    use craft::ui::primitives::{CachedTexture, Revision};
     use craft::ui::testing::{Fixture, pointer};
     use egui::{Key, Modifiers, Shape, vec2};
-    use texturecraft_engine::paint::BrushAlpha;
+    use texturecraft_engine::paint::{BrushAlpha, alphas};
 
     use super::*;
     use crate::picker_group::PickerGroup;
     use crate::resource_picker_item::ResourcePickerItem;
 
-    fn hover(fixture: &mut Fixture, label: &str) -> Result<Vec<Shape>, String> {
+    fn hover_tile(fixture: &mut Fixture, label: &str) -> Result<(), String> {
         let tile = fixture.by_label(label).ok_or_else(|| format!("the picker should show {label}"))?;
         fixture.frame(vec![pointer::moved(tile.center())]).advance(tooltip::DELAY).settle();
+        Ok(())
+    }
+
+    fn hover(fixture: &mut Fixture, label: &str) -> Result<Vec<Shape>, String> {
+        hover_tile(fixture, label)?;
         Ok(fixture.frame_shapes())
+    }
+
+    // Packed pictures can use the same texture ID. The UV rect identifies each picture's own atlas cell.
+    fn painted_picture(shapes: &[(Rect, Shape)], texture: CachedTexture) -> Option<Rect> {
+        let uv = texture.uv();
+        shapes
+            .iter()
+            .filter_map(|(clip, shape)| {
+                let Shape::Mesh(mesh) = shape else { return None };
+                if mesh.texture_id != texture.id {
+                    return None;
+                }
+                let drawn_uv = mesh.vertices.iter().fold(Rect::NOTHING, |bounds, vertex| bounds.union(Rect::from_min_max(vertex.uv, vertex.uv)));
+                if drawn_uv != uv {
+                    return None;
+                }
+                let visible = clip.intersect(mesh.calc_bounds());
+                visible.is_positive().then_some(visible)
+            })
+            .max_by(|a, b| a.area().total_cmp(&b.area()))
     }
 
     #[test]
@@ -381,6 +408,68 @@ mod tests {
         fixture.key(Key::Enter, Modifiers::NONE).settle();
 
         assert_eq!(picked.get(), Some(1));
+        assert!(fixture.by_role(Role::DIALOG).is_empty(), "Enter closes the picker");
+        Ok(())
+    }
+
+    #[test]
+    fn hovering_real_library_alphas_draws_each_larger_thumbnail_before_a_keyboard_pick() -> Result<(), String> {
+        let soft = alphas::find("round_soft").ok_or("the library Soft round alpha")?;
+        let hard = alphas::find("round_hard").ok_or("the library Hard round alpha")?;
+        let items = [(1_u32, soft), (2, hard)]
+            .into_iter()
+            .map(|(id, alpha)| ResourcePickerItem { id, label: alpha.label.clone(), caption: None, picture: TilePicture::Alpha(alpha) })
+            .collect();
+        let tabs = [PickerTab { icon: IconId::new("contrast"), name: "Alphas", groups: vec![PickerGroup { header: None, items }] }];
+        let thumbs = Rc::new(RefCell::new(None::<Thumbs>));
+        let render_thumbs = Rc::clone(&thumbs);
+        let picked = Rc::new(Cell::new(None));
+        let seen = Rc::clone(&picked);
+        let mut fixture = Fixture::new(move |ui| {
+            let mut thumbs = render_thumbs.borrow_mut();
+            let thumbs = thumbs.get_or_insert_with(|| Thumbs::new(ui.ctx(), Arc::default()));
+            let out = show(ui, "Library alpha", Bind::given(None), &tabs, thumbs, |picker| picker);
+            if let Some(id) = out.picked {
+                seen.set(Some(id));
+            }
+        });
+        fixture.room(vec2(1000.0, 740.0)).settle();
+        let field = fixture.by_role(Role::COMBO_BOX).first().copied().ok_or("the picker field")?;
+        fixture.click(&field).settle();
+
+        let soft_key = TilePicture::Alpha(soft).thumb_key().ok_or("Soft round's thumbnail key")?;
+        let hard_key = TilePicture::Alpha(hard).thumb_key().ok_or("Hard round's thumbnail key")?;
+        let shown = |fixture: &Fixture, key: &crate::thumbs::AppThumbKey| {
+            // Read the store directly so the assertion cannot cause a thumbnail request.
+            thumbs.borrow().as_ref()?.pictures.cache().state(fixture.ctx(), key, Revision::default()).shown()
+        };
+        let before = fixture.frame_clipped_shapes();
+        let soft_tile = shown(&fixture, &soft_key).ok_or("Soft round's tile texture")?;
+        let hard_tile = shown(&fixture, &hard_key).ok_or("Hard round's tile texture")?;
+        let soft_tile_bounds = painted_picture(&before, soft_tile).ok_or("Soft round's tile is painted")?;
+        let hard_tile_bounds = painted_picture(&before, hard_tile).ok_or("Hard round's tile is painted")?;
+        assert!(shown(&fixture, &soft_key.hovered()).is_none() && shown(&fixture, &hard_key.hovered()).is_none());
+
+        hover_tile(&mut fixture, &soft.label)?;
+        let first = fixture.frame_clipped_shapes();
+        let soft_preview = shown(&fixture, &soft_key.hovered()).ok_or("the hover requests Soft round's larger texture")?;
+        let soft_preview_bounds = painted_picture(&first, soft_preview).ok_or("the tooltip paints Soft round's larger texture")?;
+        assert!(soft_preview_bounds.width() > soft_tile_bounds.width() && soft_preview_bounds.height() > soft_tile_bounds.height());
+
+        hover_tile(&mut fixture, &hard.label)?;
+        let second = fixture.frame_clipped_shapes();
+        let hard_preview = shown(&fixture, &hard_key.hovered()).ok_or("the hover requests Hard round's larger texture")?;
+        let hard_preview_bounds = painted_picture(&second, hard_preview).ok_or("the tooltip paints Hard round's larger texture")?;
+        assert!(hard_preview_bounds.width() > hard_tile_bounds.width() && hard_preview_bounds.height() > hard_tile_bounds.height());
+        assert!(painted_picture(&second, soft_preview).is_none(), "the previous alpha no longer paints in the tooltip");
+        assert!(painted_picture(&second, soft_tile).is_some(), "the previous alpha still paints in its tile");
+        assert_eq!(picked.get(), None, "hover does not change selection");
+
+        fixture.type_text(hard.label.as_str()).settle();
+        assert!(fixture.by_label(&soft.label).is_none(), "the filter leaves just Hard round");
+        fixture.key(Key::ArrowDown, Modifiers::NONE).idle(2);
+        fixture.key(Key::Enter, Modifiers::NONE).settle();
+        assert_eq!(picked.get(), Some(2));
         assert!(fixture.by_role(Role::DIALOG).is_empty(), "Enter closes the picker");
         Ok(())
     }
