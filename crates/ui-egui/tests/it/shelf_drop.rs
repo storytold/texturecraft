@@ -112,9 +112,9 @@ fn has_visible_dashes(harness: &Harness<'_, TextureCraftApp>, a: Pos2, b: Pos2) 
         match shape {
             egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
             egui::Shape::PaintChunk(children) => {
-                paint.extend(children.iter().map(|child| {
-                    (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)
-                }));
+                paint.extend(
+                    children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+                );
             }
             egui::Shape::LineSegment { points, stroke } if stroke.width > 0.0 && stroke.color.a() > 0 => {
                 let [from, to] = points.map(|point| transform * point);
