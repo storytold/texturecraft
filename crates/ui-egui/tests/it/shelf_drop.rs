@@ -57,6 +57,11 @@ fn drop_material(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
 
 /// Drag the shelf tile of `asset` to `position` and release it there, through the pointer events of a user
 pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asset, position: Pos2) {
+    drag_asset_over(harness, asset, position);
+    release_asset(harness, position);
+}
+
+fn drag_asset_over(harness: &mut Harness<'_, TextureCraftApp>, asset: Asset, position: Pos2) {
     let (tab, label) = match &asset {
         Asset::Material(id) => {
             let material = MATERIALS.iter().find(|material| material.id == *id).expect("a built-in material");
@@ -80,10 +85,60 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
     harness.run_steps(1);
     harness.hover_at(position);
     harness.run_steps(2);
+}
 
+fn release_asset(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
     harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(2);
     harness.state_mut().ui.shelf_filter.clear();
+}
+
+/// Check the actual painted segments along one projected edge, combining overlapping halo and ink.
+fn has_visible_dashes(harness: &Harness<'_, TextureCraftApp>, a: Pos2, b: Pos2) -> bool {
+    let length = a.distance(b);
+    if length < 12.0 {
+        return false;
+    }
+    let direction = (b - a) / length;
+    let distance_on_edge = |point: Pos2| {
+        let offset = point - a;
+        let distance = offset.dot(direction);
+        ((-0.5..=length + 0.5).contains(&distance) && (offset - distance * direction).length() <= 0.5).then_some(distance)
+    };
+
+    let mut paint: Vec<_> = harness.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+    let mut intervals = Vec::new();
+    while let Some((shape, clip, transform)) = paint.pop() {
+        match shape {
+            egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
+            egui::Shape::PaintChunk(children) => {
+                paint.extend(children.iter().map(|child| {
+                    (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)
+                }));
+            }
+            egui::Shape::LineSegment { points, stroke } if stroke.width > 0.0 && stroke.color.a() > 0 => {
+                let [from, to] = points.map(|point| transform * point);
+                if clip.contains(from)
+                    && clip.contains(to)
+                    && let (Some(from), Some(to)) = (distance_on_edge(from), distance_on_edge(to))
+                {
+                    intervals.push((from.min(to), from.max(to)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    intervals.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let Some((_, first_end)) = intervals.first().copied() else { return false };
+    let mut end = first_end;
+    for (from, to) in intervals.into_iter().skip(1) {
+        if from > end + 1.0 {
+            return true;
+        }
+        end = end.max(to);
+    }
+    false
 }
 
 /// Top-level layer count of each texture set
@@ -197,8 +252,23 @@ fn a_procedural_mask_uses_the_preview_frame_in_a_non_square_view() {
     let view = Vec2::new(rect.width(), rect.height());
     let preview = texturecraft_engine::decal_cmds::preview_procedural_decal(&harness.state().session, Vec2::new(point.x, point.y), view).unwrap();
     let before = stack_sizes(&harness);
+    let history_before = harness.state().session.history_labels().len();
 
-    drop_asset(&mut harness, Asset::Procedural(ProceduralKind::Checker), position);
+    let camera = harness.state().session.camera;
+    let [a, b, c, d] = texturecraft_engine::compose::pattern::decal_corners(&preview).unwrap().map(|point| {
+        let ndc = camera.project(point, view.x / view.y.max(1.0)).unwrap();
+        rect.min + egui::vec2((ndc.x + 1.0) * rect.width() * 0.5, (1.0 - ndc.y) * rect.height() * 0.5)
+    });
+    let edges = [(a, b), (b, c), (c, d), (d, a)];
+    let dashed_edges = |harness: &Harness<'_, TextureCraftApp>| edges.iter().filter(|&&(a, b)| has_visible_dashes(harness, a, b)).count();
+    assert_eq!(dashed_edges(&harness), 0, "the frame only paints during the drag");
+    drag_asset_over(&mut harness, Asset::Procedural(ProceduralKind::Checker), position);
+    assert!(dashed_edges(&harness) >= 2, "the held drag paints a dashed outline along the projected frame");
+    assert_eq!(stack_sizes(&harness), before, "the held drag only previews placement");
+    assert_eq!(harness.state().session.history_labels().len(), history_before);
+    release_asset(&mut harness, position);
+    assert_eq!(dashed_edges(&harness), 0, "releasing the drag removes its preview");
+
     harness.run_steps(2);
     assert!(menu_open(&harness, position));
     let distance = |node: &egui_kittest::Node<'_>| node.rect().distance_to_pos(position);
