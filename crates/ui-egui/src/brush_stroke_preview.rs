@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Weak};
 
-use egui::{Color32, ColorImage, Context, Event, Id, Painter, PointerButton, Rect, Response, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use egui::{Color32, ColorImage, Context, Event, Id, Painter, PointerButton, Pos2, Rect, Response, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::paint::BrushSettings;
 
@@ -18,26 +18,40 @@ struct PreviewPointer {
     started: bool,
     held: bool,
     finished: bool,
+    /// The primary press in global coordinates, used when the drag is captured.
+    origin: Option<Pos2>,
+}
+
+#[derive(Clone, Copy)]
+struct PreviewCapture {
+    frame: u64,
+    held: bool,
+    origin: Pos2,
 }
 
 impl PreviewPointer {
     fn read(ui: &Ui, response: &Response) -> Self {
         let id = response.id.with("preview_pointer");
-        let (focused, interrupted, pressed, down) = ui.input(|input| {
+        let (focused, interrupted, press, down) = ui.input(|input| {
             // A frame can end focused after a loss. Start only from a new press after focus returned
             let events = &input.raw.events;
             let loss = events.iter().rposition(|event| matches!(event, Event::WindowFocused(false)));
-            let pressed = match loss {
-                None => input.pointer.primary_pressed(),
-                Some(index) => events[index + 1..]
-                    .iter()
-                    .skip_while(|event| !matches!(event, Event::WindowFocused(true)))
-                    .any(|event| matches!(event, Event::PointerButton { button: PointerButton::Primary, pressed: true, .. })),
+            let events = match loss {
+                None => events.as_slice(),
+                Some(index) => {
+                    let later = &events[index + 1..];
+                    later.iter().position(|event| matches!(event, Event::WindowFocused(true))).map_or(&[][..], |regain| &later[regain + 1..])
+                }
             };
-            (input.focused, loss.is_some(), pressed, input.pointer.primary_down())
+            let press = events.iter().rev().find_map(|event| match *event {
+                Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => Some(pos),
+                _ => None,
+            });
+            (input.focused, loss.is_some(), press, input.pointer.primary_down())
         });
+        let pressed = press.is_some();
         if !focused || !response.enabled() || (interrupted && !pressed) {
-            ui.data_mut(|data| data.remove::<(u64, bool)>(id));
+            ui.data_mut(|data| data.remove::<PreviewCapture>(id));
             return Self::default();
         }
 
@@ -47,19 +61,20 @@ impl PreviewPointer {
         let frame = ui.ctx().cumulative_frame_nr();
         ui.data_mut(|data| {
             // A hidden preview misses input. Egui can still report its old capture when it returns
-            let previous = data.get_temp::<(u64, bool)>(id).filter(|(last, _)| !interrupted && frame.saturating_sub(*last) <= 1);
-            let captured = previous.is_some_and(|(_, held)| held);
-            let pending = previous.is_some_and(|(_, held)| !held);
+            let previous = data.get_temp::<PreviewCapture>(id).filter(|last| !interrupted && frame.saturating_sub(last.frame) <= 1);
+            let captured = previous.is_some_and(|last| last.held);
+            let pending = previous.is_some_and(|last| !last.held);
             let started = (pressed || pending) && (held_here || (!down && clicked));
             let held = held_here && (started || captured);
             let finished = captured && !down && (stopped || clicked);
+            let origin = press.or(previous.map(|last| last.origin));
             // Egui can defer reporting the new capture when a release and press share a frame
-            if held || (pressed && down) {
-                data.insert_temp(id, (frame, held));
+            if let Some(origin) = origin.filter(|_| held || (pressed && down)) {
+                data.insert_temp(id, PreviewCapture { frame, held, origin });
             } else {
-                data.remove::<(u64, bool)>(id);
+                data.remove::<PreviewCapture>(id);
             }
-            Self { started, held, finished }
+            Self { started, held, finished, origin }
         })
     }
 }

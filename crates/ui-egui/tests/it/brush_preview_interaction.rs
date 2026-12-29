@@ -135,6 +135,47 @@ fn preview_light_uses_the_last_move_batched_with_release() {
 }
 
 #[test]
+fn preview_light_counts_the_same_drag_with_hover_or_small_moves_batched_differently() {
+    let mut expected = None;
+    for (batch_hover, move_before_drag) in [(false, false), (true, false), (false, true)] {
+        let mut h = harness();
+        let light = |h: &Harness<'_, TextureCraftApp>| h.get_by_role_and_label(Role::Button, "Preview light").value().unwrap();
+        let start = h.get_by_role_and_label(Role::Button, "Preview light").rect().center();
+        let end = start + vec2(24.0, 0.0);
+        let initial = light(&h);
+        let project = h.state().session.doc.project.clone();
+        let history = h.state().session.history_labels();
+
+        if batch_hover {
+            h.hover_at(start - vec2(20.0, 0.0));
+            h.step();
+            h.input_mut().events.extend([
+                Event::PointerMoved(start),
+                Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+                Event::PointerMoved(end),
+            ]);
+            h.step();
+        } else {
+            button(&mut h, start, PointerButton::Primary, true);
+            if move_before_drag {
+                h.hover_at(start + vec2(3.0, 0.0));
+                h.step();
+                assert_eq!(light(&h), initial, "the move is still within the click slop");
+            }
+            h.hover_at(end);
+            h.step();
+        }
+        button(&mut h, end, PointerButton::Primary, false);
+
+        let turned = light(&h);
+        assert_ne!(turned, initial, "the primary drag turns the light");
+        assert_eq!(expected.get_or_insert_with(|| turned.clone()).as_str(), turned.as_str(), "the same drag turns the light by the same amount");
+        assert_eq!(h.state().session.doc.project, project);
+        assert_eq!(h.state().session.history_labels(), history);
+    }
+}
+
+#[test]
 fn pointer_and_keyboard_turn_the_preview_light_and_reset_reuses_the_original_light() {
     let mut h = harness();
     let control = h.get_by_role_and_label(Role::Button, "Preview light").rect();

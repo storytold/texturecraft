@@ -12,6 +12,7 @@ const KEY_STEP_RADIANS: f32 = std::f32::consts::PI / 12.0;
 pub(crate) fn update(ui: &Ui, response: &Response, reset: bool) -> [f32; 3] {
     let gesture = PreviewPointer::read(ui, response);
     let dragging = gesture.held && response.dragged_by(PointerButton::Primary);
+    let captured_drag = gesture.held && response.drag_started_by(PointerButton::Primary);
     let position = if dragging { response.interact_pointer_pos() } else { None };
     let previous = ui.data_mut(|data| {
         let id = response.id.with("light_drag_position");
@@ -24,6 +25,14 @@ pub(crate) fn update(ui: &Ui, response: &Response, reset: bool) -> [f32; 3] {
         previous
     });
     let mut delta = if dragging { response.drag_delta() } else { Vec2::ZERO };
+    let local = |point| ui.ctx().layer_transform_from_global(response.layer_id).map_or(point, |transform| transform * point);
+    if (captured_drag || gesture.started)
+        && let Some(position) = position
+        && let Some(origin) = gesture.origin
+    {
+        // Include travel before drag recognition, starting at the captured press rather than the previous hover
+        delta = position - local(origin);
+    }
     if gesture.finished
         && response.drag_stopped_by(PointerButton::Primary)
         && let Some(previous) = previous
@@ -36,12 +45,10 @@ pub(crate) fn update(ui: &Ui, response: &Response, reset: bool) -> [f32; 3] {
             })
         });
         if let Some(release) = release {
-            let release = ui.ctx().layer_transform_from_global(response.layer_id).map_or(release, |transform| transform * release);
-            delta = release - previous;
+            delta = local(release) - previous;
         }
     }
     delta *= RADIANS_PER_POINT;
-    let captured_drag = gesture.held && response.drag_started_by(PointerButton::Primary);
     let captured_click = (gesture.started || gesture.finished) && response.clicked_by(PointerButton::Primary);
     if captured_drag || captured_click {
         response.request_focus();
