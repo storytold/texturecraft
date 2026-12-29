@@ -1145,7 +1145,29 @@ impl Session {
         self.tool.tool == Tool::Path && self.path_steps.in_direction(back).iter().any(|step| !step.matches(&self.tool.path, position))
     }
 
-    /// Undo calls needed to move back through document history, including pending path operations.
+    /// Prepare a History row jump. A row older than this stored edit needs its saved document
+    /// snapshot, so leave point previews behind instead of painting them as new steps during the jump.
+    pub(crate) fn prepare_history_undo(&mut self, document_steps: usize) -> usize {
+        let document_steps = document_steps.min(self.undo.len());
+        if self.tool.tool == Tool::Path
+            && self.tool.path.editing.is_some()
+            && self.path_draft.is_none()
+            && !self.quick_mask.editing
+            && document_steps > self.path_steps.document_position
+        {
+            // Generic Undo must save the row's durable end for Redo, not an intermediate preview
+            if let Some(end) = self.path_steps.document_end.take() {
+                self.path_cache = None;
+                self.restore_path_document(end);
+            }
+            self.stop_path_edit();
+            return document_steps;
+        }
+
+        self.history_undo_steps(document_steps)
+    }
+
+    /// Point-wise Undo calls needed to move back through document history, including pending path operations.
     /// With zero document steps, only an uncommitted draft is canceled; stored edits stay applied.
     pub fn history_undo_steps(&self, document_steps: usize) -> usize {
         if document_steps == 0 && self.path_draft.is_none() {
@@ -1298,10 +1320,8 @@ impl Session {
         } else if back && position > 0 && self.path_steps.document_end.is_none() {
             self.path_steps.document_end = before;
         }
-        if let (Some(mut saved), Some(paint)) = (restored, paint) {
-            saved.project.next_id = saved.project.next_id.max(self.doc.project.next_id);
-            let replayed = std::mem::replace(&mut self.doc, saved);
-            self.invalidate_changed(&replayed);
+        if let (Some(saved), Some(paint)) = (restored, paint) {
+            self.restore_path_document(saved);
             self.set_path_paint(paint);
         }
 
@@ -1316,6 +1336,13 @@ impl Session {
         }
 
         Ok(true)
+    }
+
+    /// Restore a saved document row after previewing a point within it.
+    fn restore_path_document(&mut self, mut saved: Document) {
+        saved.project.next_id = saved.project.next_id.max(self.doc.project.next_id);
+        let preview = std::mem::replace(&mut self.doc, saved);
+        self.invalidate_changed(&preview);
     }
 
     /// Apply a new path being placed (as Enter would) and end the edit of a stored one, e.g. before the active texture set changes
@@ -2296,6 +2323,135 @@ mod tests {
             session.quick_mask.editing = false;
             if back { session.undo() } else { session.redo() }.unwrap();
         }
+    }
+
+    /// Leave a stored curve unchanged until Reverse, with or without a distinct interim point edit.
+    fn reverse_after_net_zero_points(distinct_point_edits: bool) -> (Session, LayerId, PixelStore, Vec3) {
+        let mut session = Session::new_project("t", texturecraft_geom::primitives::plane(1.0, 1), "builtin:test", None, 128).unwrap();
+        let opened_pixels = session.doc.pixels.clone();
+        let path = execute(&mut session, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true})).unwrap();
+        let effect = LayerId(path["committed"]["effect"].as_u64().unwrap());
+        execute(&mut session, "path.edit", &json!({"effect": effect.0, "index": 0})).unwrap();
+        let original = session.paths(effect).unwrap()[0].clone();
+        let point = session.tool.path.points[0];
+        let interim = point + Vec3::new(0.0, 0.2, 0.0);
+        assert!(session.move_path_point(0, interim, true));
+        assert!(session.move_path_point(0, point, distinct_point_edits));
+        assert_eq!(session.paths(effect).unwrap()[0], original, "neither motion was painted");
+
+        execute(&mut session, "path.reverse", &Value::Null).unwrap();
+        assert_ne!(session.paths(effect).unwrap()[0].points, original.points);
+        assert_eq!(session.history_labels(), ["Path", "Reverse path direction"]);
+        (session, effect, opened_pixels, interim)
+    }
+
+    #[test]
+    fn history_jump_before_path_keeps_reverse_redo_after_net_zero_points() {
+        let default_cap = crate::history_limit::DEFAULT_HISTORY_STEPS as usize;
+        for (cap, distinct_point_edits) in [(default_cap, true), (2, true), (default_cap, false)] {
+            let (mut session, effect, opened_pixels, _) = reverse_after_net_zero_points(distinct_point_edits);
+            // Each scenario has two document rows. Apply the same cap to point history without changing the global preference
+            let excess = session.path_steps.undo.len().saturating_sub(cap);
+            session.path_steps.undo.drain(..excess);
+            assert_eq!(session.path_steps.undo.len(), (2 + usize::from(distinct_point_edits)).min(cap));
+
+            let reversed = session.paths(effect).unwrap()[0].clone();
+            let reversed_pixels = session.doc.pixels.clone();
+            let undone = execute(&mut session, "edit.undo", &json!({"historySteps": 2})).unwrap();
+            assert_eq!(undone["steps"], 2);
+            assert!(session.history_labels().is_empty(), "the selected row predates the Path");
+            assert!(session.paths(effect).is_none());
+            assert_eq!(session.doc.pixels.layers, opened_pixels.layers);
+            assert_eq!(session.doc.pixels.masks, opened_pixels.masks);
+            assert_eq!(session.redo_labels(), ["Path", "Reverse path direction"], "a History jump never adds an Edit row");
+
+            execute(&mut session, "edit.redo", &json!({"steps": 2})).unwrap();
+            assert_eq!(session.history_labels(), ["Path", "Reverse path direction"]);
+            assert_eq!(session.paths(effect).unwrap()[0], reversed);
+            assert_eq!(session.doc.pixels.layers, reversed_pixels.layers);
+            assert_eq!(session.doc.pixels.masks, reversed_pixels.masks);
+            assert!(!session.can_redo());
+        }
+    }
+
+    #[test]
+    fn ordinary_point_undo_still_reaches_the_interim_curve_after_net_zero_points() {
+        let (mut session, effect, _, interim) = reverse_after_net_zero_points(true);
+        execute(&mut session, "edit.undo", &json!({"historySteps": 1})).unwrap();
+        assert_eq!(session.tool.path.editing, Some((effect, 0)), "the preceding row stays in the editor");
+        assert_eq!(session.redo_labels(), ["Reverse path direction"]);
+
+        execute(&mut session, "edit.undo", &Value::Null).unwrap();
+        let painted = session.paths(effect).unwrap()[0].clone();
+        assert_eq!(session.tool.path.points[0], interim);
+        assert_eq!(painted.points[0], interim.to_array());
+        let history = session.history_labels();
+        assert_eq!(history.len(), 2, "the interim curve is a real Edit after point-wise Undo");
+        execute(&mut session, "tool.path", &json!({"commit": true})).unwrap();
+        assert_eq!(session.history_labels(), history);
+        assert_eq!(session.paths(effect).unwrap()[0], painted);
+    }
+
+    #[test]
+    fn history_jump_from_an_intermediate_point_keeps_the_groups_durable_redo() {
+        let (mut session, effect, opened_pixels, _) = reverse_after_net_zero_points(false);
+        let reversed = session.paths(effect).unwrap()[0].clone();
+        let reversed_pixels = session.doc.pixels.clone();
+        for y in [0.6, 0.7] {
+            assert!(session.move_path_point(0, Vec3::new(0.8, y, 0.0), true));
+            assert!(session.path_live().unwrap());
+        }
+        execute(&mut session, "tool.brush", &json!({"size": 24})).unwrap();
+        assert!(session.path_live().unwrap());
+        let edited = session.paths(effect).unwrap()[0].clone();
+        let edited_pixels = session.doc.pixels.clone();
+        let history = session.history_labels();
+
+        execute(&mut session, "edit.undo", &Value::Null).unwrap();
+        assert_ne!(session.paths(effect).unwrap()[0].points, edited.points);
+        assert_eq!(session.history_labels(), history, "a point Undo stays within the grouped row");
+        assert!(session.path_steps.document_end.is_some());
+
+        execute(&mut session, "edit.undo", &json!({"historySteps": 3})).unwrap();
+        assert!(session.history_labels().is_empty());
+        assert_eq!(session.doc.pixels.layers, opened_pixels.layers);
+        assert_eq!(session.redo_labels(), history);
+
+        execute(&mut session, "edit.redo", &json!({"steps": 2})).unwrap();
+        assert_eq!(session.paths(effect).unwrap()[0], reversed);
+        assert_eq!(session.doc.pixels.layers, reversed_pixels.layers);
+        execute(&mut session, "edit.redo", &Value::Null).unwrap();
+        assert_eq!(session.paths(effect).unwrap()[0], edited);
+        assert_eq!(session.doc.pixels.layers, edited_pixels.layers);
+        assert_eq!(session.doc.pixels.masks, edited_pixels.masks);
+    }
+
+    #[test]
+    fn history_undo_validates_rows_and_cancels_a_new_path_preview() {
+        let mut session = Session::new_project("t", texturecraft_geom::primitives::plane(1.0, 1), "builtin:test", None, 128).unwrap();
+        execute(&mut session, "layer.add.paint", &Value::Null).unwrap();
+        let history = session.history_labels();
+        let pixels = session.doc.pixels.clone();
+        let draft = json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]]});
+        execute(&mut session, "tool.path", &draft).unwrap();
+        let curve = session.tool.path.clone();
+        assert!(session.path_draft.is_some());
+
+        for params in [json!({"historySteps": 1, "steps": 1}), json!({"historySteps": -1}), json!({"historySteps": null})] {
+            assert!(execute(&mut session, "edit.undo", &params).is_err());
+            assert_eq!(session.tool.path, curve);
+            assert_eq!(session.history_labels(), history);
+        }
+
+        execute(&mut session, "edit.undo", &json!({"historySteps": 0})).unwrap();
+        assert!(session.path_draft.is_none());
+        assert_eq!(session.history_labels(), history, "selecting the current row dismisses only the draft");
+        assert_eq!(session.doc.pixels.layers, pixels.layers);
+
+        execute(&mut session, "tool.path", &draft).unwrap();
+        execute(&mut session, "edit.undo", &json!({"historySteps": 1})).unwrap();
+        assert!(session.path_draft.is_none() && session.history_labels().is_empty());
+        assert_eq!(session.redo_labels(), history, "only the applied layer has a redo row");
     }
 
     #[test]

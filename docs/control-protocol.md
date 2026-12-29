@@ -175,6 +175,9 @@ settings still load as stored. Restore Defaults applies to the current catalog e
 `edit.undo {steps?}` and `edit.redo {steps?}` go back or forward several steps at once (as far
 as the history reaches); `edit.history` lists the steps done and the undone ones, next first. Step names are English; a stroke is named by tool and layer (`Paint on Rust`,
 `Clone on Rust`, `Erase mask of Rust`).
+Use `edit.undo {historySteps}` to go back by document rows as the History panel does. Pass a
+nonnegative integer and omit `steps`. A row older than the active stored path edit ends that
+edit without turning point previews into steps.
 Any command takes `merge: true` to fold its edit into the previous undo step when that step has
 the same label: a drag that applies a value on every frame stays one step.
 

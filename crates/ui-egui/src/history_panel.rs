@@ -35,19 +35,20 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
     app.ui.history_follow = Some(key);
 
     // A picked row goes back (or forward) to it: steps to undo, or to redo when negative
-    let mut jump = 0i64;
+    let mut jump = None;
     for event in panel.show(ui).events {
         if let HistoryEvent::Select(HistoryKey::State(row)) = event {
-            let steps = done_count as i64 - row as i64;
-            // Point history is consumed before the document rows shown here
-            jump = if steps >= 0 { app.session.history_undo_steps(steps as usize) as i64 } else { -(app.session.history_redo_steps((-steps) as usize) as i64) };
+            jump = Some(done_count as i64 - row as i64);
         }
     }
 
-    if jump > 0 {
-        app.run("edit.undo", json!({ "steps": jump }));
-    } else if jump < 0 {
-        app.run("edit.redo", json!({ "steps": -jump }));
+    if let Some(rows) = jump {
+        if rows > 0 || (rows == 0 && app.session.history_undo_steps(0) > 0) {
+            app.run("edit.undo", json!({ "historySteps": rows }));
+        } else if rows < 0 {
+            let steps = app.session.history_redo_steps((-rows) as usize);
+            app.run("edit.redo", json!({ "steps": steps }));
+        }
     }
 }
 
