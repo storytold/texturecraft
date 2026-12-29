@@ -523,15 +523,17 @@ fn an_undecodable_saved_resource_is_reported_even_when_its_file_is_unchanged() {
 fn a_rejected_update_restores_all_previously_decoded_images() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = session();
-    let names = ["left.png", "right.png"].map(|name| {
+    let names = ["left.png", "right.png", "uncached.png"].map(|name| {
         let path = dir.path().join(name);
         write_png(&path, 4, RED);
         let imported = import_as_fill(&mut session, &path);
         write_png(&path, 8, GREEN);
         imported
     });
+    session.images.remove(&names[2]);
+    let previous = names.each_ref().map(|name| session.images.get(name).cloned());
 
-    // Make final document validation fail after both replacements have been processed
+    // Make final document validation fail after all replacements have been processed
     let layer = session.doc.project.layers.values_mut().next().unwrap();
     layer.kind = texturecraft_engine::core::LayerKind::Instance { source: layer.id };
     let steps = session.history_labels().len();
@@ -540,8 +542,13 @@ fn a_rejected_update_restores_all_previously_decoded_images() {
 
     assert!(result.unwrap_err().to_string().contains("would draw itself"));
     assert_eq!(session.history_labels().len(), steps);
-    for name in names {
-        assert_eq!(session.images[&name].width, 4);
+    for (name, image) in names.into_iter().zip(previous) {
+        if let Some(image) = image {
+            assert_eq!(image.width, 4);
+            assert!(Arc::ptr_eq(&session.images[&name], &image), "a rejected update reuses the previously decoded {name}");
+        } else {
+            assert!(!session.images.contains_key(&name), "a rejected update leaves an uncached image uncached");
+        }
         assert_eq!(status_of(&mut session, &name), ResourceStatus::Outdated);
     }
 }
