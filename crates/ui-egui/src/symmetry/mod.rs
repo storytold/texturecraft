@@ -108,7 +108,7 @@ pub(crate) fn toolbar_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     // The popover closes itself (Escape, a press outside it and its child popups); the body edits the app. Escape while
     // Pick point waits ends the pick and keeps the popover, as the colour bar does with its eyedropper; the next closes it
     let mut open = app.symmetry_settings_open;
-    let picking = app.picking_symmetry_plane;
+    let picking = plane_pick::armed(app);
     let padding = pad_of(&Env::of(ui).tokens, POPOVER_PAD);
     let content_width = (f32::from(SETTINGS_POPUP_WIDTH) - 2.0 * padding).max(0.0).round() as u16;
     let shown = Popover::new(tr("Symmetry settings"), Bind::bound(&mut open))

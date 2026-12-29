@@ -940,8 +940,9 @@ impl CanvasTool for ViewportTool<'_> {
             cx.paint_marquee(&marquee.look(MarqueeLook::Band));
         }
 
+        let picking_symmetry_plane = plane_pick::armed(app);
         if target == ViewTarget::Scene {
-            if app.picking_symmetry_plane {
+            if picking_symmetry_plane {
                 plane_pick::paint_hint(draw, rect);
             }
             crate::symmetry::view_overlay::overlay(app, draw, rect, &app.viewport_tool.symmetry);
@@ -967,7 +968,7 @@ impl CanvasTool for ViewportTool<'_> {
             if app.picking_focus_distance || app.generator_point_pick.is_some() {
                 return Cursor::System(CursorIcon::Crosshair);
             }
-            if app.picking_symmetry_plane {
+            if plane_pick::active(app) {
                 return plane_pick::cursor();
             }
             if let Some(cursor) = app.viewport_tool.symmetry.cursor() {
@@ -1039,7 +1040,7 @@ impl CanvasTool for ViewportTool<'_> {
             // An Alt press is the view's own (its turn, zoom and pan stand-in)
             ViewTarget::Uv if mods.alt => false,
             ViewTarget::Uv if button == PointerButton::Primary => {
-                tool_acts(&app) || delegate(&app, ViewTarget::Uv).is_some() || waiting_pick(&app) || app.picking_symmetry_plane
+                tool_acts(&app) || delegate(&app, ViewTarget::Uv).is_some() || waiting_pick(&app) || plane_pick::active(&app)
             }
             ViewTarget::Uv => resize_axes(&app.bindings, button, mods).is_some(),
         }

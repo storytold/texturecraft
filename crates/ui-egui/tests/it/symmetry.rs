@@ -432,6 +432,43 @@ fn the_rebound_tool_places_the_plane_and_the_camera_click_does_not() {
 }
 
 #[test]
+fn pick_point_clears_when_the_last_movable_axis_is_removed() {
+    let mut h = app_harness();
+    h.state_mut().run("tool.brush", json!({"symmetryOn": true, "symmetryX": true, "symmetryY": true, "symmetryZ": false, "symmetryRadial": 0})).unwrap();
+    settings_button(&h).click();
+    h.run_steps(2);
+    h.get_by_label("Pick point").click();
+    h.run_steps(2);
+    assert!(h.state().picking_symmetry_plane);
+
+    h.state_mut().run("tool.brush", json!({"symmetryOn": false})).unwrap();
+    h.run_steps(2);
+    assert!(h.state().picking_symmetry_plane, "the master switch leaves the planes configured");
+    h.state_mut().run("tool.brush", json!({"symmetryOn": true})).unwrap();
+    h.run_steps(2);
+
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "X").click();
+    h.run_steps(2);
+    assert!(h.state().picking_symmetry_plane, "Y is still movable");
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Y").click();
+    h.run_steps(2);
+    assert!(h.get_by_label("Pick point").accesskit_node().is_disabled());
+    assert!(!h.state().picking_symmetry_plane, "removing Y ends the pick without a viewport click");
+
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "X").click();
+    h.run_steps(2);
+    assert!(!h.state().picking_symmetry_plane, "adding a plane does not start a new pick");
+    h.get_by_label("Pick point").click();
+    h.run_steps(2);
+    assert!(h.state().picking_symmetry_plane);
+    settings_button(&h).click();
+    h.run_steps(2);
+    h.state_mut().run("tool.brush", json!({"symmetryX": false})).unwrap();
+    h.run_steps(2);
+    assert!(!h.state().picking_symmetry_plane, "command edits also end the pick with the popup closed");
+}
+
+#[test]
 fn escape_cancels_picking_the_symmetry_point() {
     let mut harness = app_harness();
     harness.state_mut().run("tool.brush", json!({"symmetryX": true})).unwrap();

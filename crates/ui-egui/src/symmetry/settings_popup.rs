@@ -204,6 +204,7 @@ fn show_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     // `apply` sends the whole symmetry and does nothing when it matches the session's
     if edits {
         super::apply(app, edited);
+        super::plane_pick::armed(app);
     }
 }
 

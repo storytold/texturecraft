@@ -32,19 +32,16 @@ pub(crate) fn offsets_through(symmetry: &texturecraft_engine::paint::Symmetry, b
     offset
 }
 
-/// Whether picking is on. A pick that can no longer act ends here: outside the Painting mode (the settings popover
-/// lives there) or with no plane or axis that can move
+/// Whether a pending pick still has an axis it can place in the Painting view.
+pub(crate) fn active(app: &TextureCraftApp) -> bool {
+    app.picking_symmetry_plane && app.ui.mode == crate::state::Mode::Painting && movable_axes(&app.session.tool.brush.symmetry).contains(&true)
+}
+
+/// Clear a pending pick that can no longer place a plane or axis.
 pub(crate) fn armed(app: &mut TextureCraftApp) -> bool {
-    if !app.picking_symmetry_plane {
-        return false;
-    }
-
-    if app.ui.mode != crate::state::Mode::Painting || !movable_axes(&app.session.tool.brush.symmetry).contains(&true) {
-        app.picking_symmetry_plane = false;
-        return false;
-    }
-
-    true
+    let active = active(app);
+    app.picking_symmetry_plane = active;
+    active
 }
 
 /// A click at `pos` (screen points) while picking: on the model it places the planes there and ends picking; off the
