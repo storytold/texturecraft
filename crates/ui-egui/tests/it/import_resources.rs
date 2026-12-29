@@ -572,6 +572,38 @@ fn a_project_dropped_with_an_image_waits_for_the_running_bake_decision() {
 }
 
 #[test]
+fn declining_a_dropped_project_before_loading_keeps_only_its_brush() {
+    for (baking, answer) in [(false, "Cancel"), (true, "Keep Baking")] {
+        let dir = TempDir::new("decline-project-with-brush");
+        let path = dir.join("Next.tcraft");
+        let library = dir.join("library");
+        let brush = dir.join("Loose.tcbrush");
+        let image = png(&dir, "project-only.png");
+        let mut h = app();
+        h.state_mut().session.load_brush_presets(library.clone());
+        h.state_mut().run("brush.preset.save", json!({"path": brush})).unwrap();
+        std::fs::write(&path, h.state().session.to_project_bytes().unwrap()).unwrap();
+        h.state_mut().session.modified = !baking;
+        if baking {
+            super::close_unsaved::start_a_long_bake(&mut h);
+        }
+        let original = h.state().session.project_id;
+
+        h.input_mut().dropped_files = [path, image, brush].map(dropped_path::handle).into();
+        h.run_steps(3);
+        h.get_by_label(answer).click();
+        h.run_steps(3);
+
+        assert_eq!(h.state().session.project_id, original);
+        assert!(!h.state().loading());
+        assert_eq!(h.state().bake.is_some(), baking);
+        assert!(row(&h, "Loose.tcbrush").is_some());
+        assert!(row(&h, "project-only.png").is_none());
+        assert!(!library.join("Loose.tcbrush").exists());
+    }
+}
+
+#[test]
 fn a_project_drop_keeps_brushes_on_both_sides_but_only_the_new_projects_images() {
     let dir = TempDir::new("drop-project-brushes");
     let mut h = app();

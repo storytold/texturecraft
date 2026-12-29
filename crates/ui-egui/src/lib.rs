@@ -1847,12 +1847,15 @@ impl eframe::App for TextureCraftApp {
             self.poll_save(ctx);
 
             // Cancel before polling so the close decision sees the original project
+            let closing = ctx.input(|input| input.viewport().close_requested());
             if self.loading()
-                && (crate::framework::take_window_cancel(ctx)
-                    || ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-                    || ctx.input(|input| input.viewport().close_requested()))
+                && (closing || crate::framework::take_window_cancel(ctx) || ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
             {
-                self.cancel_load();
+                if closing {
+                    drop(self.stop_load());
+                } else {
+                    self.cancel_load();
+                }
                 ctx.request_repaint();
             }
 

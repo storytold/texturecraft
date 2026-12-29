@@ -98,14 +98,21 @@ impl TextureCraftApp {
         true
     }
 
-    /// Cancel adoption immediately and let the current read finish on its worker.
+    /// Cancel the project open while keeping independently importable brushes for confirmation.
     pub(crate) fn cancel_load(&mut self) {
-        let Some(job) = self.load_job.take() else { return };
+        let remaining = self.stop_load();
+        crate::web_files::recover_dropped_brushes(self, remaining);
+    }
+
+    /// Cancel adoption immediately and return the unused files while the read finishes on its worker.
+    pub(crate) fn stop_load(&mut self) -> VecDeque<PathBuf> {
+        let Some(job) = self.load_job.take() else { return VecDeque::new() };
 
         drop(job.output);
         self.stopping_load = Some(job.finished);
         self.restore_load_form(job.after, job.project_id);
         self.toast(trf("Canceled loading {name}", &[("name", &job.file_name)]), false);
+        job.remaining_paths
     }
 
     fn restore_load_form(&mut self, after: AfterLoad, project_id: u64) {
@@ -283,6 +290,38 @@ mod tests {
 
         let session = &h.state().session;
         assert_eq!((session.doc.project.name.as_str(), session.revision, session.modified), (name.as_str(), revision, true));
+    }
+
+    #[test]
+    fn canceling_a_load_keeps_only_the_brush_for_explicit_import() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir().unwrap();
+        let brush = dir.path().join("Loose.tcbrush");
+        let image = dir.path().join("project-only.png");
+        let library = dir.path().join("library");
+        let mut h = harness();
+        let project = h.state().session.project_id;
+        h.state_mut().session.load_brush_presets(library.clone());
+        h.state_mut().run("brush.preset.save", json!({"path": brush})).unwrap();
+        let sender = start_held_load(&mut h, open_after());
+        h.state_mut().load_job.as_mut().unwrap().remaining_paths = [image, brush.clone()].into();
+
+        h.get_by_label("Cancel").click();
+        h.run_steps(3);
+        let _ = sender.send(Ok(new_wall()));
+        h.run_steps(3);
+
+        assert_eq!(h.state().session.project_id, project);
+        let window = h.state().ui.windows.import_resources.as_ref().unwrap();
+        assert_eq!(window.rows.len(), 1);
+        assert_eq!(window.rows[0].path, brush);
+        assert!(h.state().session.brush_presets.list.is_empty());
+        assert!(!library.join("Loose.tcbrush").exists());
+
+        h.get_by_role_and_label(egui::Role::Button, "Import").click();
+        h.run_steps(3);
+        assert!(library.join("Loose.tcbrush").is_file());
+        assert_eq!(h.state().session.project_id, project);
     }
 
     #[test]
