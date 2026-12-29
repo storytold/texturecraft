@@ -790,9 +790,9 @@ fn reversing_a_path_repaints_the_stroke_from_its_other_end() {
     let history = s.history_labels().len();
     let revision = s.revision;
     let report = execute(&mut s, "path.reverse", &json!({})).unwrap();
-    s.update();
     assert_eq!(report["reversed"], true);
     assert_ne!(s.revision, revision, "a reversal that happened is a new revision");
+    // Read the composite refreshed by the command, before any separate update.
     assert_eq!(at(&s, [0.8, 0.62]), [true, true], "stamps run from the old last point");
     assert_eq!(at(&s, [0.2, 0.38]), [false, false]);
 
