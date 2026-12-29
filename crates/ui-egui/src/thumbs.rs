@@ -774,7 +774,7 @@ pub fn paint_alpha(p: &Painter, rect: Rect, a: BrushAlpha, hardness: f32) {
             let v = a.sample(lx, ly, hardness, 7);
             if v > 0.02 {
                 let r = Rect::from_min_size(rect.min + egui::vec2(x as f32 * cell, y as f32 * cell), egui::vec2(cell + 0.5, cell + 0.5));
-                p.rect_filled(r, 0.0, Color32::from_white_alpha((v * 255.0) as u8));
+                p.rect_filled(r.intersect(rect), 0.0, Color32::from_white_alpha((v * 255.0) as u8));
             }
         }
     }
@@ -805,9 +805,19 @@ mod tests {
     fn alpha_shape_fits_centered_inside_wide_and_tall_cells() {
         let wide = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 60.0));
         let tall = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(60.0, 100.0));
+        let context = egui::Context::default();
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("square alpha"));
 
-        assert_eq!(alpha_square(wide), Rect::from_min_size(egui::pos2(30.0, 20.0), egui::vec2(60.0, 60.0)));
-        assert_eq!(alpha_square(tall), Rect::from_min_size(egui::pos2(10.0, 40.0), egui::vec2(60.0, 60.0)));
+        for cell in [wide, tall] {
+            let output = context.run_ui(Default::default(), |ui| paint_alpha(&ui.ctx().layer_painter(layer), cell, BrushAlpha::Square, 1.0));
+            let painted = output.shapes.iter().fold(Rect::NOTHING, |bounds, shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == Color32::WHITE => bounds.union(rect.rect),
+                _ => bounds,
+            });
+            let side = cell.width().min(cell.height());
+            let square = Rect::from_center_size(cell.center(), egui::Vec2::splat(side));
+            assert_eq!(painted, square, "the square alpha fills its preview without painting outside it");
+        }
     }
 
     #[test]
