@@ -65,8 +65,7 @@ fn applying_none_in_base_removes_metallic_and_preserves_the_other_channels() {
     // The open draft has neither channel. None should clear the new Base channel and keep the new User channel
     let (requests, receiver) = mpsc::channel();
     harness.state_mut().control = Some(ControlChannel::new(receiver));
-    let (request, reply) =
-        ControlRequest::new("command.run", json!({"id": "textureSet.channels", "params": {"ts": 0, "add": ["baseWeight", "user7"]}}));
+    let (request, reply) = ControlRequest::new("command.run", json!({"id": "textureSet.channels", "params": {"ts": 0, "add": ["baseWeight", "user7"]}}));
     requests.send(request).unwrap();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(reply.try_recv().unwrap()["ok"], true);
