@@ -806,7 +806,7 @@ mod tests {
         let wide = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 60.0));
         let tall = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(60.0, 100.0));
         let context = egui::Context::default();
-        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("square alpha"));
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("square alpha"));
 
         for cell in [wide, tall] {
             let output = context.run_ui(Default::default(), |ui| paint_alpha(&ui.ctx().layer_painter(layer), cell, BrushAlpha::Square, 1.0));
