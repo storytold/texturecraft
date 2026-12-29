@@ -125,6 +125,10 @@ pub(crate) fn effect_icon(kind: &EffectKind) -> IconId {
 pub(crate) fn effect_items(app: &TextureCraftApp, layer: Option<&Layer>, content_thumbnail: bool, force_mask: bool) -> Vec<AddItem> {
     let content = !force_mask
         && layer.is_some_and(|layer| content_thumbnail || (!layer.is_group() && app.session.selected_layer() == Some(layer.id) && super::targets_content(app)));
+    stack_effect_items(layer, content, !force_mask)
+}
+
+fn stack_effect_items(layer: Option<&Layer>, content: bool, include_anchor: bool) -> Vec<AddItem> {
     let target = if content { "content" } else { "mask" };
 
     // Generators, compare masks and colour selections go in masks only
@@ -148,8 +152,8 @@ pub(crate) fn effect_items(app: &TextureCraftApp, layer: Option<&Layer>, content
         item("rect_dashed", n_("Color selection"), n_("Add color selection"), "effect.add.colorSelection", json!({}), mask_only),
     ];
 
-    // An anchor point records layer content, so the mask thumbnail menu leaves it out
-    if !force_mask {
+    // The mask thumbnail keeps its smaller catalog; effect rows can capture their stack at that point
+    if include_anchor {
         items.push(item("anchor", n_("Anchor point"), n_("Add anchor point"), "effect.add.anchor", json!({"target": target}), anywhere));
     }
     items
@@ -389,7 +393,7 @@ fn effect_rows(app: &TextureCraftApp, row: &LayerRowKey<LayerKey>) -> Vec<MenuRo
     let paste = texturecraft_engine::effect_clipboard::clipboard_effect(&app.session).is_some();
     let mut rows = vec![item(app, "Rename effect", UI_RENAME_EFFECT, None, true, false)];
     if let Some(layer) = app.session.doc.project.layers.get(&found.owner) {
-        let entries = effect_items(app, Some(layer), !found.in_mask, found.in_mask)
+        let entries = stack_effect_items(Some(layer), !found.in_mask, true)
             .into_iter()
             .map(|item| MenuRow::Entry(Entry::new(format!("ui.addAbove#{}", item.command), tr(item.long)).enabled(item.enabled)))
             .collect();
@@ -452,7 +456,7 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
     if let Some(found) = effect_row(app, row) {
         if base == "ui.addAbove" {
             let Some(layer) = app.session.doc.project.layers.get(&found.owner) else { return };
-            let Some(add) = effect_items(app, Some(layer), !found.in_mask, found.in_mask).into_iter().find(|item| item.command == variant && item.enabled)
+            let Some(add) = stack_effect_items(Some(layer), !found.in_mask, true).into_iter().find(|item| item.command == variant && item.enabled)
             else {
                 return;
             };

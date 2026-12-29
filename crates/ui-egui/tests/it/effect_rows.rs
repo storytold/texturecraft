@@ -354,6 +354,51 @@ fn effect_row_add_above_menu_opens_and_restores_keyboard_focus() {
 }
 
 #[test]
+fn adding_an_anchor_from_a_mask_effect_row_by_keyboard_keeps_its_stack_position() {
+    let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
+    let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
+    execute(&mut session, "mask.add.black", &json!({"layer": layer.0})).unwrap();
+    let mut add = |name: &str| {
+        id(execute(&mut session, "effect.add.filter", &json!({"layer": layer.0, "target": "mask", "filter": "invert", "name": name})).unwrap(), "effect")
+    };
+    let (lower, upper) = (add("Mask effect A"), add("Mask effect B"));
+    execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": upper})).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation_context| TextureCraftApp::new(creation_context, session));
+    harness.state_mut().ui.dock.focus(texturecraft_ui_egui::docking::Panel::Layers);
+    harness.run_steps(4);
+    let undo_steps = harness.state().session.history_labels().len();
+
+    super::layer_row(&harness, "Mask effect A").focus();
+    harness.run_steps(3);
+    assert!(super::layer_row(&harness, "Mask effect A").is_focused());
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+    harness.run_steps(3);
+    for key in [egui::Key::ArrowDown, egui::Key::ArrowRight, egui::Key::End] {
+        harness.key_press(key);
+        harness.run_steps(3);
+    }
+    assert!(harness.get_by_label("Add anchor point").is_focused());
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+
+    let state = &harness.state().session;
+    let effects = &state.doc.project.layers[&layer].mask.as_ref().unwrap().effects;
+    assert_eq!(effects.len(), 3);
+    assert_eq!((effects[0].id.0, effects[2].id.0), (lower, upper));
+    assert!(matches!(&effects[1].kind, texturecraft_engine::core::EffectKind::Anchor));
+    assert_eq!(state.target, texturecraft_engine::StackTarget::Effect(effects[1].id));
+    assert_eq!(state.history_labels().len(), undo_steps + 1);
+    assert!(state.doc.project.layers[&layer].content_effects.is_empty());
+
+    harness.state_mut().session.undo().unwrap();
+    let effects = &harness.state().session.doc.project.layers[&layer].mask.as_ref().unwrap().effects;
+    assert_eq!(effects.iter().map(|effect| effect.id.0).collect::<Vec<_>>(), [lower, upper]);
+}
+
+#[test]
 fn adding_from_a_mask_thumbnail_inserts_above_its_selected_effect() {
     let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
     let layer = LayerId(id(execute(&mut session, "layer.add.fill", &Value::Null).unwrap(), "layer"));
