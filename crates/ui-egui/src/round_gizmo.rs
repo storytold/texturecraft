@@ -318,6 +318,10 @@ impl Gizmo for RoundGizmo {
         RoundGizmo::shown(app, space.view.rect)
     }
 
+    fn placement_target(&self) -> MoveOnModel {
+        self.target
+    }
+
     /// The centre square, the arrows, the size handles and the rings that are not seen edge on; where rings cross, the one whose centre is nearer
     fn handles(&self) -> Vec<(RoundGrab, HitShape, HitPriority)> {
         let mut handles = vec![(RoundGrab::Slide, center_square(self.center), DOT_RANK)];
@@ -738,6 +742,40 @@ pub(crate) mod tests {
 
         assert_eq!(projector_and_offset(&reset).1, [0.0; 3]);
         assert_eq!(projection(&harness, layer), reset, "the former drag cannot put the offset back");
+    }
+
+    #[test]
+    fn resetting_the_held_projection_survives_selecting_away_and_back_in_one_batch() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("spherical");
+        let other = harness.state_mut().run("layer.add.fill", json!({})).unwrap()["layer"].as_u64().unwrap();
+        run_live_command(&mut harness, "layer.select", json!({"layer": layer.0}));
+        harness.run_steps(2);
+        let center = gizmo(&harness).center;
+        let to = center + vec2(40.0, 0.0);
+        press_and_move(&mut harness, center, to, Modifiers::NONE);
+        let slid = projection(&harness, layer);
+        assert!(round_dragging(&harness));
+        assert_ne!(projector_and_offset(&slid).1, [0.0; 3]);
+
+        // The running app drains control requests in order before the next view can see the intermediate selection
+        run_live_command(&mut harness, "layer.select", json!({"layer": other}));
+        assert_eq!(harness.state().session.selected_layer(), Some(LayerId(other)));
+        run_live_command(&mut harness, "layer.fill.resetPlacement", json!({"layer": layer.0}));
+        let reset = projection(&harness, layer);
+        assert_ne!(reset, slid);
+        assert_eq!(projector_and_offset(&reset).1, [0.0; 3]);
+        run_live_command(&mut harness, "layer.select", json!({"layer": layer.0}));
+        assert_eq!(harness.state().session.selected_layer(), Some(layer));
+
+        let after = to + vec2(20.0, 0.0);
+        harness.event(egui::Event::PointerMoved(after));
+        harness.run_steps(1);
+        assert!(!round_dragging(&harness));
+        assert_eq!(projection(&harness, layer), reset, "continued movement cannot undo the reset");
+        harness.event(egui::Event::PointerButton { pos: after, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        harness.run_steps(2);
+        assert_eq!(projection(&harness, layer), reset, "releasing the old press cannot overwrite its reset");
     }
 
     /// Losing the focus mid-drag (Alt+Tab) ends a projector drag as a release does: one undo step, and moves after it (egui still has the button down) leave the projector alone

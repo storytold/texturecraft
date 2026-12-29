@@ -10,6 +10,7 @@ use egui::Pos2;
 use serde_json::Value;
 
 use crate::TextureCraftApp;
+use crate::move_on_model::MoveOnModel;
 
 /// A projection gizmo whose handles a drag edits: the handles are parts of the canvas's arena, so a press on one is
 /// the gizmo's and never the tool's
@@ -21,6 +22,9 @@ pub(crate) trait Gizmo: Clone + Send + Sync + 'static {
 
     /// The gizmo of the selected fill's projection on the canvas `space` shows
     fn of(app: &TextureCraftApp, space: &CanvasSpace) -> Option<Self>;
+
+    /// The effective fill layer or effect whose placement the gizmo edits.
+    fn placement_target(&self) -> MoveOnModel;
 
     /// Its handles in screen points: what a press on each grabs, where it is hit and its rank against the others
     fn handles(&self) -> Vec<(Self::Grab, HitShape, HitPriority)>;

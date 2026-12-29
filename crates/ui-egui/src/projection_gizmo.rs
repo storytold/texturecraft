@@ -6,7 +6,7 @@ mod gizmo;
 pub(crate) mod shown_gizmo;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use craft::behavior::{CancelReason, GesturePhase, Metrics, PartKey, PointerButton, PressPhase, Sense};
@@ -15,9 +15,11 @@ use craft::theme::Variant;
 use craft::ui::canvas::{CanvasSpace, ToolHost};
 use craft::ui::contract::{Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Show as _};
 use craft::ui::primitives::cancel_press_of;
+use craft::ui::runtime::memory::with_shown;
 use craft::ui::style::{ComponentStyle, StyleCx};
 use egui::{Pos2, Rect, Response, Ui, Vec2};
 use serde_json::json;
+use texturecraft_engine::core::{EffectKind, LayerKind, Projection};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -124,6 +126,14 @@ struct Held<G: Gizmo> {
     grab: G::Grab,
     from: Pos2,
     opened: Arc<AtomicBool>,
+}
+
+/// The host can observe the held target but cannot extend the press slot's lifetime.
+#[derive(Clone)]
+struct HeldPlacement {
+    target: MoveOnModel,
+    mesh: u64,
+    press: Weak<AtomicBool>,
 }
 
 /// The press slot: `Some` once the press became a drag; a press within slop holds nothing, so a click with no drag
@@ -265,6 +275,8 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
         }
 
         self.report.opened = held.as_ref().map(|drag| Arc::clone(&drag.opened)).or(opened_before);
+        *cx.memory::<Option<HeldPlacement>>() =
+            held.as_ref().map(|drag| HeldPlacement { target: drag.start.placement_target(), mesh: drag.mesh, press: Arc::downgrade(&drag.opened) });
         *cx.press_slot::<DragSlot<G>>() = held.map(|drag| DragSlot(Some(drag)));
     }
 
@@ -357,6 +369,33 @@ pub(crate) fn end_drag(app: &TextureCraftApp, ctx: &egui::Context) {
     }
 }
 
+fn held_placement_target(app: &TextureCraftApp, ctx: &egui::Context) -> Option<MoveOnModel> {
+    if !controls_pressing(app, ctx) {
+        return None;
+    }
+
+    let id = handles_id();
+    with_shown::<Option<HeldPlacement>, _>(ctx, id, id, |held| {
+        let held = held.as_ref().filter(|held| held.mesh == app.session.mesh_id)?;
+        held.press.upgrade().map(|_| held.target)
+    })
+}
+
+/// Read the effective layer or effect by its id, independently of selection or the effect's current owner.
+fn placement(app: &TextureCraftApp, target: MoveOnModel) -> Option<&Projection> {
+    let project = app.session.project();
+    if let Some(effect) = target.effect {
+        return match &project.effect(effect)?.1.kind {
+            EffectKind::Material(fill) => Some(&fill.projection),
+            EffectKind::Fill { projection, .. } => Some(projection),
+            _ => None,
+        };
+    }
+
+    let LayerKind::Fill(fill) = &project.layer(target.layer).ok()?.kind else { return None };
+    Some(&fill.projection)
+}
+
 /// Mirror and reset replace placement that a held handle would otherwise write back on its next update.
 pub(crate) fn run_placement_command<T, E>(
     app: &mut TextureCraftApp,
@@ -364,15 +403,15 @@ pub(crate) fn run_placement_command<T, E>(
     id: &str,
     run: impl FnOnce(&mut TextureCraftApp) -> Result<T, E>,
 ) -> Result<T, E> {
-    let before = if matches!(id, "layer.fill.mirrorAxis" | "layer.fill.resetPlacement") && controls_pressing(app, ctx) {
-        MoveOnModel::selected(app).and_then(|target| target.projection_editor(app).map(|(projection, _)| (target, projection.clone())))
+    let before = if matches!(id, "layer.fill.mirrorAxis" | "layer.fill.resetPlacement") {
+        held_placement_target(app, ctx).and_then(|target| placement(app, target).map(|projection| (target, projection.clone())))
     } else {
         None
     };
 
     let result = run(app)?;
     if let Some((target, before)) = before
-        && target.projection_editor(app).is_some_and(|(projection, _)| projection != &before)
+        && placement(app, target).is_some_and(|projection| projection != &before)
     {
         end_drag(app, ctx);
     }
