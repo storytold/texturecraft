@@ -439,7 +439,7 @@ fn tile(id: SourceChoice, label: &str, caption: Option<&'static str>, picture: T
 fn uniform_rows(app: &mut TextureCraftApp, ui: &mut Ui, slot_of: SourceSlot, value: [f32; 3], set: &impl Fn(Value) -> Value) {
     let label = slot_of.name();
     if slot_of.kind() == ChannelKind::Color {
-        if let Some(changed) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
+        if let Some(changed) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window).filter(|edit| edit.color != value) {
             app.run("layer.fill.set", set(json!({"color": changed.color, "merge": changed.merge})));
         }
         return;

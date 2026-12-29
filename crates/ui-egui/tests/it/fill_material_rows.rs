@@ -161,13 +161,18 @@ fn neutral_fill_color_keeps_the_pickers_own_hue_until_brightness_is_raised() {
     let (mut h, layer) = app_with_fill(json!({"color": [0.0, 0.0, 0.0]}));
     open_picker(&mut h);
     click(&mut h, Role::CheckBox, "Display units");
+    let depth = undo_depth(&h);
     type_picker_channel(&mut h, "Hue", "30");
     type_picker_channel(&mut h, "Saturation", "100");
     assert_eq!(base_color(&h, layer), [0.0, 0.0, 0.0]);
+    assert_eq!(undo_depth(&h), depth, "editing only the picker's hue and saturation does not change the fill");
 
     type_picker_channel(&mut h, "Brightness", "100");
     let [r, g, b] = base_color(&h, layer);
     assert!(r > 0.999 && (0.2..0.23).contains(&g) && b < 1e-6, "the stored model hue produces orange, got {r}, {g}, {b}");
+    assert_eq!(undo_depth(&h), depth + 1);
+    undo(&mut h);
+    assert_eq!(base_color(&h, layer), [0.0, 0.0, 0.0]);
 }
 
 #[test]
