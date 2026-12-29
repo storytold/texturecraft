@@ -191,8 +191,9 @@ fn saving_a_copy_rejects_the_missing_referent_of_the_open_archive() {
     let links = directory.path().join("links");
     std::fs::create_dir(&links).unwrap();
     let alias = directory.path().join("active.tcraft");
+    let intermediate = links.join("second.tcraft");
     std::os::unix::fs::symlink("links/second.tcraft", &alias).unwrap();
-    std::os::unix::fs::symlink("../original.tcraft", links.join("second.tcraft")).unwrap();
+    std::os::unix::fs::symlink("../original.tcraft", &intermediate).unwrap();
 
     execute(&mut session(), "file.saveAs", &json!({"path": original})).unwrap();
     let mut session = texturecraft_engine::file_cmds::open_path(alias.to_str().unwrap()).unwrap();
@@ -200,10 +201,13 @@ fn saving_a_copy_rejects_the_missing_referent_of_the_open_archive() {
     execute(&mut session, "project.rename", &json!({"name": "Unsaved edit"})).unwrap();
     std::fs::remove_file(&original).unwrap();
 
-    let error = execute(&mut session, "file.saveCopy", &json!({"path": original.with_extension("")})).unwrap_err();
-    assert!(error.to_string().contains("Choose a different file"), "{error}");
+    for destination in [&original, &intermediate] {
+        let error = execute(&mut session, "file.saveCopy", &json!({"path": destination.with_extension("")})).unwrap_err();
+        assert!(error.to_string().contains("Choose a different file"), "{destination:?}: {error}");
+    }
     assert!(!original.exists());
-    assert!(std::fs::symlink_metadata(&alias).unwrap().is_symlink());
+    assert_eq!(std::fs::read_link(&alias).unwrap().as_path(), std::path::Path::new("links/second.tcraft"));
+    assert_eq!(std::fs::read_link(&intermediate).unwrap().as_path(), std::path::Path::new("../original.tcraft"));
 
     let copy = directory.path().join("copy.tcraft");
     execute(&mut session, "file.saveCopy", &json!({"path": copy})).unwrap();

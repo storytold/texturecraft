@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -83,26 +82,20 @@ fn same_archive(current: &Path, target: &Path) -> bool {
         return true;
     }
 
-    let (Some(current), Some(target)) = (archive_location(current), archive_location(target)) else { return false };
-    current == target || archive_referent(current).as_ref() == Some(&target)
-}
+    let (Some(mut location), Some(target)) = (archive_location(current), archive_location(target)) else { return false };
 
-// The active archive may have been opened through a file link. Follow its relative links
-// even if the final file is missing, so a copy cannot take over the archive's location.
-fn archive_referent(mut location: PathBuf) -> Option<PathBuf> {
+    // Replacing any link would redirect the active archive, even when the final file is missing
     let mut followed = HashSet::new();
-    loop {
-        let link = match std::fs::read_link(&location) {
-            Ok(link) => link,
-            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => return Some(location),
-            Err(_) => return None,
-        };
-        let next = archive_location(&location.parent()?.join(link))?;
+    while location != target {
+        let Ok(link) = std::fs::read_link(&location) else { return false };
+        let Some(next) = location.parent().and_then(|parent| archive_location(&parent.join(link))) else { return false };
         if !followed.insert(location) {
-            return None;
+            return false;
         }
+
         location = next;
     }
+    true
 }
 
 // Resolve the directory independently so replacing the archive cannot change its location
@@ -152,6 +145,7 @@ mod tests {
         std::os::unix::fs::symlink("active.tcraft", &second).unwrap();
 
         assert!(same_archive(&active, &active));
+        assert!(same_archive(&active, &second));
         assert!(!same_archive(&active, &directory.path().join("copy.tcraft")));
     }
 
