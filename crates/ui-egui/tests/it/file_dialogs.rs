@@ -326,11 +326,16 @@ fn a_failed_background_save_keeps_the_project_and_its_path() {
 
     invoke(&mut h, "file.saveAs");
     answer(&mut h, save(&missing_parent));
-    wait_for(&mut h, |h| super::notices(h).into_iter().any(|(text, error)| error && text.starts_with("Could not save project:")));
+    // The notice and its announcement can carry the message in one frame
+    wait_for(&mut h, |h| h.query_all_by_label_contains("Could not save project").next().is_some());
 
     assert!(h.state().session.modified);
     assert_eq!(h.state().session.path.as_deref(), file.to_str());
     assert!(texturecraft_ui_egui::menus::enabled(h.state(), "file.saveAs"));
+    assert!(
+        super::notices(&h).into_iter().any(|(text, error)| error && text.starts_with("Could not save project:")),
+        "the failed save opens an error notice"
+    );
 }
 
 #[test]

@@ -98,6 +98,22 @@ fn log_channels_share_the_width_above_the_framed_entries() {
 
 #[test]
 fn empty_assets_keeps_the_warning_filter_and_the_blank_space_menu() {
+    fn has_warning_divider(shape: &egui::Shape, button: egui::Rect, tab: egui::Rect) -> bool {
+        match shape {
+            egui::Shape::LineSegment { points: [start, end], stroke } => {
+                (start.y - end.y).abs() < 0.5
+                    && (button.bottom() - 1.0..=button.bottom() + button.height()).contains(&start.y)
+                    && start.x <= button.center().x
+                    && end.x >= tab.center().x
+                    && stroke.width > 0.0
+                    && stroke.color != egui::Color32::TRANSPARENT
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| has_warning_divider(shape, button, tab)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().any(|clipped| has_warning_divider(&clipped.shape, button, tab)),
+            _ => false,
+        }
+    }
+
     let mut h = app();
     h.state_mut().session.log.retain(|entry| !entry.is_asset());
     h.get_by_role_and_label(egui::Role::RadioButton, "ASSETS").click();
@@ -105,6 +121,11 @@ fn empty_assets_keeps_the_warning_filter_and_the_blank_space_menu() {
 
     let warnings = h.get_by_role_and_label(Role::Button, "Warnings");
     assert!(warnings.accesskit_node().is_disabled(), "the warning filter remains visible and unavailable");
+    let assets = h.get_by_role_and_label(Role::RadioButton, "ASSETS").rect();
+    assert!(
+        h.output().shapes.iter().any(|clipped| has_warning_divider(&clipped.shape, warnings.rect(), assets)),
+        "a rule separates the warning filter from the empty Assets list"
+    );
     for label in ["No asset log messages", "No events.", "No general log messages"] {
         assert!(h.query_by_label(label).is_none(), "empty Assets should not show {label:?}");
     }

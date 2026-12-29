@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
 use craft::keymap::CommandRef;
-use craft::theme::TypeRole;
+use craft::theme::{TypeRole, Variant};
 use craft::ui::buttons::{ActiveLook, IconButton, TextToggleLook};
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{
@@ -101,7 +101,12 @@ fn channel_tabs(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// The Assets tab's warnings filter, which is not available yet
 fn warnings_filter(ui: &mut Ui) {
     let tip = TooltipSpec::new(tr("Warnings").to_owned()).disabled_text(tr(NOT_AVAILABLE).to_owned());
-    IconButton::new(craft::behavior::IconId::new("warning")).label(tr("Warnings").to_owned()).enabled(false).tooltip(tip).show(ui);
+    IconButton::new(craft::behavior::IconId::new("warning"))
+        .variant(Variant::SECONDARY)
+        .label(tr("Warnings").to_owned())
+        .enabled(false)
+        .tooltip(tip)
+        .show(ui);
 }
 
 /// The context menu of a line and of the list's empty space: Copy, then Clear (General) or Clear all and Clear selected (Assets)
@@ -140,6 +145,7 @@ fn entries(app: &mut TextureCraftApp, ui: &mut Ui) {
     let shown = app.ui.log_channel;
     if shown == LogChannel::Assets {
         warnings_filter(ui);
+        Divider::horizontal().show(ui);
     }
 
     let events = events_of(app, shown);
