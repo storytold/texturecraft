@@ -427,31 +427,27 @@ fn picker_host_controls_scoped(
         let gesture_key = owner.with(("picker_channel_origin", selected.id(), matches!(space, ShownSpace::Linear), index));
         let mut origin = ctx.data(|data| data.get_temp::<(GestureId, ModelEcho)>(gesture_key));
         for event in output.events {
-            let reference = selected.to_srgb(&current.values.values).to_rgb_array();
+            let start = origin.filter(|(id, _)| Some(*id) == event.id()).map(|(_, echo)| echo);
             let mut picked = event.map(|value| {
                 let mut values = current.values;
                 values.values[index] = (value * scale) as f32;
-                // A model coordinate can change without changing its color. Keep the exact bound linear channels.
-                let linear = if selected.to_srgb(&values.values).to_rgb_array() == reference {
-                    current.linear
-                } else {
-                    color_from_model(selected, values, space).to_linear_rgb()
-                };
-                ModelEcho { values, linear }
+                model_channel_edit(selected, space, current, start, values)
             });
 
             match &mut picked {
                 EditEvent::Begin { id, before, .. } => origin = before.same().map(|echo| (*id, *echo)),
-                EditEvent::Commit { id, before, .. } => {
-                    if let Some((_, echo)) = origin.take().filter(|(key, _)| *key == *id) {
+                EditEvent::Commit { before, .. } => {
+                    if let Some(echo) = start {
                         *before = Mixed::Same(echo);
+                        origin = None;
                     }
                 }
-                EditEvent::Cancel { id, before, .. } => {
-                    if let Some((_, echo)) = origin.take().filter(|(key, _)| *key == *id)
-                        && before.is_some()
-                    {
-                        *before = Some(Mixed::Same(echo));
+                EditEvent::Cancel { before, .. } => {
+                    if let Some(echo) = start {
+                        if before.is_some() {
+                            *before = Some(Mixed::Same(echo));
+                        }
+                        origin = None;
                     }
                 }
                 _ => {}
@@ -532,6 +528,14 @@ fn color_from_model(model: &dyn ColorModel, values: ModelValues, space: ShownSpa
         ShownSpace::Linear => Srgba::from_linear_rgb(shown.to_rgb_array()),
         _ => shown,
     }
+}
+
+/// Keep exact linear RGB when a model edit describes the current or starting color.
+fn model_channel_edit(model: &dyn ColorModel, space: ShownSpace, current: ModelEcho, start: Option<ModelEcho>, values: ModelValues) -> ModelEcho {
+    let rgb = model.to_srgb(&values.values).to_rgb_array();
+    let exact = [Some(current), start].into_iter().flatten().find(|echo| model.to_srgb(&echo.values.values).to_rgb_array() == rgb);
+    let linear = exact.map_or_else(|| color_from_model(model, values, space).to_linear_rgb(), |echo| echo.linear);
+    ModelEcho { values, linear }
 }
 
 /// The picker's setup for the app's shown `space` and `model`, which every picker shares; the host writes back the
@@ -631,6 +635,25 @@ mod picker_host_tests {
         assert_eq!(fixed_track_values(hsb, current, 1, true), ModelValues::new("hsb", &[0.0, 0.0, 100.0]));
         assert_eq!(fixed_track_values(hsb, current, 2, true), ModelValues::new("hsb", &[0.0, 100.0, 100.0]));
         assert_eq!(fixed_track_values(hsb, current, 2, false), current);
+    }
+
+    #[test]
+    fn returning_a_model_gesture_to_its_gray_origin_restores_exact_linear_rgb() {
+        let model = &HsbModel as &dyn ColorModel;
+        let space = ShownSpace::default();
+        let gray = [0.25; 3];
+        let values = model.from_srgb(color_in_space(Srgba::from_linear_rgb(gray), space));
+        let start = ModelEcho { values, linear: gray };
+        let mut saturated = values;
+        saturated.values[1] = 20.0;
+        let preview = model_channel_edit(model, space, start, Some(start), saturated);
+        assert_ne!(preview.linear, gray);
+
+        let mut restored = values;
+        restored.values[0] = 30.0;
+        let end = model_channel_edit(model, space, preview, Some(start), restored);
+        assert_eq!(end.linear, gray);
+        assert_eq!(end.values, restored, "the new latent hue survives returning to gray");
     }
 
     #[test]
