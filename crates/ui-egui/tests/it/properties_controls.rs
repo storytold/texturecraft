@@ -7,23 +7,11 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::paint::BrushSettings;
 use texturecraft_ui_egui::TextureCraftApp;
 
-/// A window tall enough for the brush's bands, which are scrolled to where they are not
-const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 960.0);
-
-/// Frames for the first layout and fonts to settle, and for a scroll or click to land
-const STARTUP_FRAMES: usize = 4;
-const SETTLE_FRAMES: usize = 3;
+use super::control_states::{SETTLE_FRAMES, STARTUP_FRAMES};
 
 /// The app showing the brush in Properties, its angle and fades away from zero so their values read with digits
 fn app() -> Harness<'static, TextureCraftApp> {
-    let session = texturecraft_engine::sample_session(256, 64).unwrap();
-    let mut harness = Harness::builder()
-        .with_size(WINDOW_SIZE)
-        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
-        .build_eframe(|cc| TextureCraftApp::new(cc, session));
-
-    // The labels below are English; a first run would speak the system's language
-    harness.state_mut().ui.prefs.language = "en".into();
+    let mut harness = super::control_states::app();
     harness.state_mut().session.tool.brush = BrushSettings { angle: 45.0, backface_culling: true, angle_fade: (30.0, 60.0), ..BrushSettings::default() };
     harness.run_steps(STARTUP_FRAMES);
     harness
