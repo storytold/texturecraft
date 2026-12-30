@@ -163,12 +163,12 @@ jobs:
   # lint checks and the workflow conclusion go red; this job turns red for either, so branch
   # protection or a merge queue can require a single check that means everything passed.
   result:
-    # A label other than full-ci runs no gate job. That event reports under a different check
-    # name and fails there, because a skipped or passing CI result would replace the head's real
-    # result -- and a skipped check satisfies a required status check. The previous run's
-    # CI result stands.
+    # A pull_request `labeled` event with a label other than full-ci runs no gate job and does not
+    # run this job either. That job is skipped under its own name, `CI result (label only)`, so it
+    # never replaces or passes as `CI result`: the head's previous real `CI result` stands, and bot
+    # labelling does not redden the PR. Every other event runs this job (unless cancelled).
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'CI result (label only)' || 'CI result' }}
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
     needs: [gate, gate-readonly]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -180,12 +180,12 @@ jobs:
         env:
           TRUSTED: ${{ needs.gate.result }}
           READONLY: ${{ needs.gate-readonly.result }}
-          LABEL_ONLY: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci' }}
         run: |
           set -uo pipefail
           echo "trusted gate: $TRUSTED; read-only gate: $READONLY"
-          # Exactly one gate job runs per event; the other is skipped. Both skipped is the
-          # label-only event, which reports under its own check name (see the job name above).
+          # Exactly one gate job runs per event that reaches this job; the other is skipped.
+          # Label-only events never reach this job (see the job's if:), so both gate jobs being
+          # skipped here is unexpected: no validation ran, and that must fail.
           if [ "$TRUSTED" = success ] && [ "$READONLY" = skipped ]; then
             exit 0
           fi
@@ -193,7 +193,7 @@ jobs:
             exit 0
           fi
           if [ "$TRUSTED" = skipped ] && [ "$READONLY" = skipped ]; then
-            echo "::error::both gate jobs were skipped (label-only event: $LABEL_ONLY); no validation ran"
+            echo "::error::both gate jobs were skipped; no validation ran"
             exit 1
           fi
           echo "::error::the gate did not pass (trusted: $TRUSTED, read-only: $READONLY)"
