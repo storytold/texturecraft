@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: FreeBSD package layout (dry run)
@@ -57,7 +57,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install WiX and standard extensions
-        uses: storytold/craft-common-actions/actions/install-wix@main
+        uses: storytold/craft-common-actions/actions/install-wix@4a51e2ce4904657b251b6c92b0aac921e0104965 # main at pin time
       - name: Build and check non-executable installer fixtures
         shell: pwsh
         run: ./packaging/windows/test-install-policy.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'craft-install-policy-tests')
