@@ -55,6 +55,9 @@ jobs:
                   call = job.get('uses', '')
                   if call.lower().startswith(shared + '/') and not call.endswith('@main'):
                       raise SystemExit(f'{path} must call craft-common-actions at main')
+                  if call and not call.lower().startswith((shared + '/', './', '$/')):
+                      if not re.fullmatch(r'[^@]+@[0-9a-f]{40}', call):
+                          raise SystemExit(f'{path} needs a full commit SHA for external workflow calls')
                   for step in job.get('steps', []):
                       ref = step.get('uses', '')
                       if not ref or ref.startswith(('./', '$/', 'docker://')):
