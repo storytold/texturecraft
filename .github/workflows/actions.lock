@@ -25,6 +25,8 @@ workflows:
     '.github/workflows/notify-services.yml': []
     '.github/workflows/packaging-lint.yml':
         - 'actions/checkout@v7.0.1'
+        - 'step-security/harden-runner@v2.22.4'
+        - 'storytold/craft-common-actions@4a51e2ce4904657b251b6c92b0aac921e0104965'
     '.github/workflows/release.yml': []
     '.github/workflows/sonarcloud.yml': []
     '.github/workflows/windows-arm64.yml': []
@@ -59,6 +61,11 @@ dependencies:
         commit: 'sha1-aebdcf6156ab6691adf63218240e476564a1ed4c'
         owner_id: 88700172
         repo_id: 422287306
+    'storytold/craft-common-actions@4a51e2ce4904657b251b6c92b0aac921e0104965':
+        ref: 'main'
+        commit: 'sha1-4a51e2ce4904657b251b6c92b0aac921e0104965'
+        owner_id: 76897702
+        repo_id: 1414429108
     'storytold/craft-common-actions@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9':
         ref: 'main'
         commit: 'sha1-b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9'
