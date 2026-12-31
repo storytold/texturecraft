@@ -105,8 +105,6 @@ fn active_bake_controls_accept_pointer_input_when_the_3d_pane_is_a_sliver() {
         set_index: job.queue.remove(0),
         progress: Default::default(),
         maps,
-        maps_done: Default::default(),
-        maps_total: MAPS.len(),
         finished: Default::default(),
         sources: Default::default(),
         painted_stroke: 0,
@@ -153,16 +151,8 @@ fn cancelling_before_a_map_finishes_restores_the_view_and_leaves_the_document_al
         cancel.wait();
         Err(texturecraft_engine::EngineError::BakeCancelled)
     });
-    job.current = Some(RunningBake {
-        set_index,
-        progress: Arc::clone(&progress),
-        maps,
-        maps_done: Default::default(),
-        maps_total: MAPS.len(),
-        finished: Default::default(),
-        sources: Default::default(),
-        painted_stroke: 0,
-    });
+    job.current =
+        Some(RunningBake { set_index, progress: Arc::clone(&progress), maps, finished: Default::default(), sources: Default::default(), painted_stroke: 0 });
     harness.run_steps(1);
 
     assert!(harness.state().session.bake_preview_active());
@@ -204,7 +194,7 @@ fn the_painting_message_is_a_translated_key() {
 #[test]
 fn a_ready_result_waits_for_the_map_stream_to_close() {
     use craft::host::queue::Priority;
-    use std::sync::{Arc, atomic::AtomicUsize, mpsc};
+    use std::sync::{Arc, mpsc};
     use texturecraft_engine::bake::Progress;
     use texturecraft_ui_egui::{BakeJob, RunningBake};
 
@@ -231,8 +221,6 @@ fn a_ready_result_waits_for_the_map_stream_to_close() {
             set_index: 0,
             progress: Arc::new(Progress::new()),
             maps,
-            maps_done: Arc::new(AtomicUsize::new(MAPS.len())),
-            maps_total: MAPS.len(),
             finished: Default::default(),
             sources: Default::default(),
             painted_stroke: 0,

@@ -30,17 +30,7 @@ fn running_job(
     let progress = Arc::new(Progress::new());
     let (map_sender, maps) = std::sync::mpsc::channel();
     let job_mesh_id = mesh_id(harness.state().session.mesh_id);
-    let maps_done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let running = RunningBake {
-        set_index: 0,
-        progress: progress.clone(),
-        maps,
-        maps_done,
-        maps_total: 1,
-        finished: Default::default(),
-        sources: Default::default(),
-        painted_stroke: 0,
-    };
+    let running = RunningBake { set_index: 0, progress: progress.clone(), maps, finished: Default::default(), sources: Default::default(), painted_stroke: 0 };
     let app = harness.state_mut();
     app.bake_jobs.submit(0, Priority::VISIBLE, job);
     app.bake = Some(BakeJob { queue: vec![], current: Some(running), total: 1, mesh_id: job_mesh_id, only: None, rebake: None });

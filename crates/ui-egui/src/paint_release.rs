@@ -709,8 +709,6 @@ pub(crate) mod tests {
                 set_index: 0,
                 progress,
                 maps,
-                maps_done: std::sync::Arc::new(1.into()),
-                maps_total: 1,
                 finished: Default::default(),
                 sources: task.sources.clone(),
                 painted_stroke: task.painted_stroke,
