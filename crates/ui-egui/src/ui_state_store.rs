@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::UiState;
+use crate::i18n::{n_, tr, trf};
 
 /// eframe storage key of the UI state as JSON, where there is no file
 const STORAGE_KEY: &str = "ui.json";
@@ -34,7 +35,8 @@ pub struct UiStateStore {
     unreadable: Option<(Vec<u8>, &'static str)>,
     /// A saved state could not be read or kept, so it is left as it is
     frozen: bool,
-    warning: Option<String>,
+    /// The untranslated message and its `{error}` value: translated when taken, after the saved language is set
+    warning: Option<(&'static str, String)>,
     last_warning: Option<String>,
 }
 
@@ -52,9 +54,10 @@ impl UiStateStore {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => {
                     self.frozen = true;
-                    self.warn(&format!(
-                        "Settings could not be read: {error}. Saving is disabled for this session. Back up the settings, check access and restart."
-                    ));
+                    self.warn_error(
+                        n_("Settings could not be read: {error}. Saving is disabled for this session. Back up the settings, check access and restart."),
+                        &error,
+                    );
                     return None;
                 }
             },
@@ -64,7 +67,9 @@ impl UiStateStore {
 
         if bytes.len() as u64 > MAX_FILE_BYTES {
             self.frozen = true;
-            self.warn("Settings exceed the 16 MiB limit. Saving is disabled for this session. Back up the settings and reduce their size before restarting.");
+            self.warn(n_(
+                "Settings exceed the 16 MiB limit. Saving is disabled for this session. Back up the settings and reduce their size before restarting.",
+            ));
             return None;
         }
 
@@ -97,20 +102,22 @@ impl UiStateStore {
         let json = match serde_json::to_string_pretty(ui) {
             Ok(json) => json,
             Err(error) => {
-                self.warn(&format!("Settings could not be encoded: {error}. The previous settings have been kept."));
+                self.warn_error(n_("Settings could not be encoded: {error}. The previous settings have been kept."), &error);
                 return;
             }
         };
         if json.len() as u64 > MAX_FILE_BYTES {
-            self.warn("Settings were not saved because they exceed the 16 MiB limit. Reduce their size and try again. The previous settings have been kept.");
+            self.warn(n_(
+                "Settings were not saved because they exceed the 16 MiB limit. Reduce their size and try again. The previous settings have been kept.",
+            ));
             return;
         }
 
         // JSON turns non-finite numbers into null; a dock can also silently fall back during decoding
         if !serde_json::from_str::<UiState>(&json).as_ref().is_ok_and(fully_read) {
-            self.warn(
+            self.warn(n_(
                 "Settings were not saved because they would not read back. Reset invalid view settings and try again. The previous settings have been kept.",
-            );
+            ));
             return;
         }
 
@@ -118,7 +125,7 @@ impl UiStateStore {
             && !self.keep_unreadable(&bytes, extension, storage)
         {
             self.frozen = true;
-            self.warn("The previous settings could not be backed up. Saving is disabled for this session. Check free space and access, move existing unreadable backups to a safe place, then restart.");
+            self.warn(n_("The previous settings could not be backed up. Saving is disabled for this session. Check free space and access, move existing unreadable backups to a safe place, then restart."));
             return;
         }
 
@@ -131,21 +138,33 @@ impl UiStateStore {
             self.warning = None;
             self.last_warning = None;
         } else {
-            self.warn("Settings could not be saved. Check free space and write access, or browser storage permissions and quota. The previous settings have been kept; saving will be retried.");
+            self.warn(n_("Settings could not be saved. Check free space and write access, or browser storage permissions and quota. The previous settings have been kept; saving will be retried."));
         }
     }
 
     /// A new storage warning for the app to show once, until saving succeeds again
     pub fn take_warning(&mut self) -> Option<String> {
-        self.warning.take()
+        let (detail, error) = self.warning.take()?;
+        let location = self.location(tr("browser/app storage"));
+        let detail = trf(detail, &[("error", &error)]);
+        Some(trf("UI settings ({location}): {detail}", &[("location", &location), ("detail", &detail)]))
     }
 
-    fn warn(&mut self, detail: &str) {
-        let location = self.file.as_ref().map_or_else(|| "browser/app storage".to_owned(), |file| file.display().to_string());
-        let warning = format!("UI settings ({location}): {detail}");
+    fn location(&self, storage: &str) -> String {
+        self.file.as_ref().map_or_else(|| storage.to_owned(), |file| file.display().to_string())
+    }
+
+    fn warn(&mut self, detail: &'static str) {
+        self.warn_error(detail, &"");
+    }
+
+    /// Log the warning in English and keep it for the app to show
+    fn warn_error(&mut self, detail: &'static str, error: &dyn std::fmt::Display) {
+        let error = error.to_string();
+        let warning = format!("UI settings ({}): {}", self.location("browser/app storage"), detail.replace("{error}", &error));
         if self.last_warning.as_ref() != Some(&warning) {
             log::warn!("{warning}");
-            self.warning = Some(warning.clone());
+            self.warning = Some((detail, error));
             self.last_warning = Some(warning);
         }
     }

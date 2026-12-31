@@ -1079,7 +1079,7 @@ impl TextureCraftApp {
 
         #[cfg(not(target_arch = "wasm32"))]
         if !self.link_imports.is_empty() || !self.link_cooks.is_empty() {
-            self.toast("Another MaterialCraft cook is still running", true);
+            self.toast(i18n::tr("Another MaterialCraft cook is still running"), true);
             return;
         }
 
@@ -1144,7 +1144,12 @@ impl TextureCraftApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 Taken::Done(LinkResult::Import(_)) => {}
                 Taken::Lost => {
-                    done.push((c.layer, c.values.clone(), false, Err(texturecraft_engine::EngineError::Other("the MaterialCraft cook stopped".into()))));
+                    done.push((
+                        c.layer,
+                        c.values.clone(),
+                        false,
+                        Err(texturecraft_engine::EngineError::Other(i18n::tr("the MaterialCraft cook stopped").into())),
+                    ));
                 }
             }
         }
