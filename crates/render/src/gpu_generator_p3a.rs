@@ -366,8 +366,9 @@ mod tests {
             [axis(false, AxisBlend::Subtract, 0.7), axis(true, AxisBlend::Add, 0.9), axis(false, AxisBlend::AddSub, 0.5)],
         ];
         let generator = |axes| Generator { section: Some(neutral_section(axes)), ..Generator::new(GeneratorKind::WorldSpaceNormals) };
-        let stored = (0..SIZE * SIZE).flat_map(|index| [(index % SIZE) as f32 / SIZE as f32, 0.3 + 0.4 * ((index / SIZE) % 7) as f32 / 6.0, 0.8]).collect();
-        let world_normal = BakedMaps { resolution: SIZE, maps: BTreeMap::from([(BakedMap::WorldNormal, Arc::new(stored))]) };
+        let stored: Vec<f32> =
+            (0..SIZE * SIZE).flat_map(|index| [(index % SIZE) as f32 / SIZE as f32, 0.3 + 0.4 * ((index / SIZE) % 7) as f32 / 6.0, 0.8]).collect::<Vec<_>>();
+        let world_normal = BakedMaps { resolution: SIZE, maps: BTreeMap::from([(BakedMap::WorldNormal, Arc::new(stored.into()))]) };
         let mut replaced = generator(sections[1]);
         replaced.inputs.insert(BakedMap::WorldNormal, Source::Uniform([0.3, 0.8, 0.55]));
         let mut anchored = generator(sections[0]);
@@ -419,8 +420,10 @@ mod tests {
             .expect("create the capped device on the available adapter")
         };
         let world_normal = |side: u32| {
-            let stored = (0..side * side).flat_map(|index| [(index % side) as f32 / side as f32, 0.3 + 0.4 * ((index / side) % 7) as f32 / 6.0, 0.8]).collect();
-            BakedMaps { resolution: side, maps: BTreeMap::from([(BakedMap::WorldNormal, Arc::new(stored))]) }
+            let stored = (0..side * side)
+                .flat_map(|index| [(index % side) as f32 / side as f32, 0.3 + 0.4 * ((index / side) % 7) as f32 / 6.0, 0.8])
+                .collect::<Vec<_>>();
+            BakedMaps { resolution: side, maps: BTreeMap::from([(BakedMap::WorldNormal, Arc::new(stored.into()))]) }
         };
         let axes = [
             AxisLayer { invert: true, blend: AxisBlend::Multiply, weight: 0.6 },

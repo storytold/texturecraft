@@ -389,9 +389,9 @@ mod tests {
         let curvature = texels.clone().map(|index| 0.5 + 0.3 * (at(index).0 * TAU * 3.0).sin() * (at(index).1 * TAU * 2.0).cos()).collect::<Vec<_>>();
         let normal = |(u, v): (f32, f32)| if u < 0.1 { [0.5; 3] } else { [0.5 + 0.3 * (v * TAU).sin(), 0.8, 0.5 + 0.3 * (u * TAU).cos()] };
         let maps = BTreeMap::from([
-            (BakedMap::AmbientOcclusion, Arc::new(occlusion)),
-            (BakedMap::Curvature, Arc::new(curvature)),
-            (BakedMap::WorldNormal, Arc::new(texels.flat_map(|index| normal(at(index))).collect::<Vec<_>>())),
+            (BakedMap::AmbientOcclusion, Arc::new(occlusion.into())),
+            (BakedMap::Curvature, Arc::new(curvature.into())),
+            (BakedMap::WorldNormal, Arc::new(texels.flat_map(|index| normal(at(index))).collect::<Vec<_>>().into())),
         ]);
         BakedMaps { resolution: side as u32, maps }
     }

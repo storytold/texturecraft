@@ -665,6 +665,11 @@ impl Session {
         if let Some((effect, index)) = self.tool.path.editing
             && self.paths(effect).and_then(|paths| paths.get(index)).is_some_and(|stored| self.same_as_stored(stored))
         {
+            if self.path_draft.is_some()
+                && let Some((owner, _)) = self.doc.project.effect(effect)
+            {
+                crate::lock_cmds::refuse_locked(&self.doc.project, owner)?;
+            }
             // Camera navigation alone must not replace the pixels the user just previewed
             let mut report = match self.path_draft.take() {
                 Some(draft) => {
@@ -1087,6 +1092,7 @@ impl Session {
 
         // An instance's content and (unless it has its own) mask belong to its source
         let owner = if mask { project.mask_owner(selected) } else { project.content_layer(selected).map_or(selected, |layer| layer.id) };
+        crate::lock_cmds::refuse_locked(project, owner)?;
         let path_id = self.doc.project.alloc_id();
         let layer = self.doc.project.layer_mut(owner)?;
         let path = Effect::new(path_id, EffectKind::Path(Vec::new()));
@@ -1132,6 +1138,9 @@ impl Session {
     /// Replace path `index` of sublayer `eid` (append when out of range) and repaint the
     /// sublayer. Returns what painting that path reported, with the sublayer and index.
     fn put_path(&mut self, eid: LayerId, index: usize, shape: PathShape) -> Result<Value> {
+        if let Some((owner, _)) = self.doc.project.effect(eid) {
+            crate::lock_cmds::refuse_locked(&self.doc.project, owner)?;
+        }
         let index = match self.doc.project.effect_mut(eid) {
             Some(Effect { kind: EffectKind::Path(shapes), .. }) => match shapes.get_mut(index) {
                 Some(slot) => {
@@ -1294,7 +1303,7 @@ impl Session {
     /// [`Session::path_surface`] for a curve with corner points (`corners` as [`PathState::corners`])
     pub fn path_surface_with_corners(&self, points: &[Vec3], corners: &[bool], closed: bool, camera: OrbitCamera, viewport: Vec2) -> Vec<Vec<Option<Vec3>>> {
         let hidden_materials = StrokeView::hidden_materials(&self.doc.project.texture_sets);
-        let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport };
+        let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport, near: None };
         path_surface_positions(context, points, corners, closed, &hidden_materials)
     }
 
@@ -1302,7 +1311,7 @@ impl Session {
     pub fn live_path_surface(&self, path: &PathState, camera: OrbitCamera, viewport: Vec2) -> Vec<Vec<Option<Vec3>>> {
         if path.closed && path.fill {
             let hidden_materials = StrokeView::hidden_materials(&self.doc.project.texture_sets);
-            let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport };
+            let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport, near: None };
             return lasso_surface_positions(context, path, &hidden_materials);
         }
 
@@ -1357,7 +1366,7 @@ impl Session {
         let paint = read_paint(shape).ok()?;
         let (camera, viewport) = paint_view(shape, &paint);
         let path = state_of(shape);
-        let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport };
+        let context = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &camera, viewport, near: None };
         Some(if path.closed && path.fill {
             lasso_surface_positions(context, &path, &paint.hidden_materials)
         } else {
@@ -1379,7 +1388,7 @@ impl Session {
             let (points, corners) = (self.tool.path.points.clone(), self.tool.path.corner_flags());
             let (mesh, bvh, camera) = (self.mesh.clone(), self.bvh.clone(), self.camera);
             let hidden_materials = self.path_hidden_materials.clone();
-            let context = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport };
+            let context = PickCtx { mesh: &mesh, bvh: &bvh, camera: &camera, viewport, near: None };
 
             let path = SurfacePath::new(context, &points, &corners, closed, &hidden_materials);
             let samples = path.first().into_iter().chain(path.segments(STEP_PX).flat_map(|(_, samples)| samples));
@@ -2114,7 +2123,7 @@ mod tests {
         session.camera.set_angles(0.0, 0.0);
         let viewport = Vec2::splat(400.0);
         let screen = [Vec2::new(200.0, 200.0), Vec2::new(150.0, 200.0), Vec2::new(200.0, 150.0)];
-        let context = PickCtx { mesh: &session.mesh, bvh: &session.bvh, camera: &session.camera, viewport };
+        let context = PickCtx { mesh: &session.mesh, bvh: &session.bvh, camera: &session.camera, viewport, near: None };
         let points = screen.map(|point| pick(&context, point).unwrap().pos);
         let expected = spline_segments_with_corners(&screen, &[], false, SURFACE_STEP_PX);
         let actual = session.path_surface(&points, false, session.camera, viewport);

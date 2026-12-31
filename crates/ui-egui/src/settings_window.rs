@@ -104,6 +104,8 @@ mod key {
     pub(super) const RESERVED_CORES: &str = "general.reservedCores";
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) const SAVE_RAM: &str = "general.saveRamPercent";
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) const RENDER_RAM: &str = "general.renderRamPercent";
     pub(super) const PROJECT_OPEN_LIMIT: &str = "general.projectOpenLimit";
     pub(super) const UNDO_STEPS: &str = "general.undoHistorySteps";
     pub(super) const RECENT_PROJECTS: &str = "general.recentProjectsLimit";
@@ -287,6 +289,7 @@ fn apply(app: &mut TextureCraftApp, draft: SettingsDraft) {
     apply_agent_settings(app, &draft);
 
     let libraries_changed = draft.prefs.libraries != app.ui.prefs.libraries;
+    let render_ram_changed = draft.prefs.render_ram_percent != app.ui.prefs.render_ram_percent;
     let previous_autosave_minutes = app.ui.prefs.autosave_minutes;
 
     // Display Settings can change the texture resolution while this draft is open
@@ -302,6 +305,9 @@ fn apply(app: &mut TextureCraftApp, draft: SettingsDraft) {
         };
     }
     app.ui.prefs.apply_resource_limits();
+    if render_ram_changed {
+        app.ui.prefs.apply_graph_budget();
+    }
 
     // The shelf reads the saved materials of the locations again
     if libraries_changed {
@@ -419,6 +425,8 @@ struct GeneralShown {
     #[cfg(not(target_arch = "wasm32"))]
     save_ram_estimate: String,
     #[cfg(not(target_arch = "wasm32"))]
+    render_ram_estimate: String,
+    #[cfg(not(target_arch = "wasm32"))]
     local_cache_default: String,
     /// The Nightly profile's data folder, which the launcher fixes before the app starts.
     #[cfg(not(target_arch = "wasm32"))]
@@ -440,6 +448,8 @@ impl GeneralShown {
             let budget_bytes = texturecraft_engine::formats::save_ram_budget(available_ram_bytes, prefs.save_ram_percent);
             let save_ram_help = tr("Share of free memory that saving and imports may use. 0 % uses at least 1 %").to_owned();
             let save_ram_estimate = format!("≈ {:.2} GiB", budget_bytes as f64 / (1_u64 << 30) as f64);
+            let graph_bytes = texturecraft_engine::compose::graphs::budget::limit_for_percent(prefs.render_ram_percent);
+            let render_ram_estimate = format!("≈ {:.2} GiB", graph_bytes as f64 / (1_u64 << 30) as f64);
             GeneralShown {
                 drawable,
                 gpu_raytracing_supported: texturecraft_render::gpu_bake::raytracing_available(),
@@ -449,6 +459,7 @@ impl GeneralShown {
                 cores_note: cores_in_total(cores),
                 save_ram_help,
                 save_ram_estimate,
+                render_ram_estimate,
                 local_cache_default: crate::local_cache_folder("").display().to_string(),
                 data_root: crate::has_data_root().then(|| crate::data_dir().display().to_string()),
                 data_folder_default: crate::data_folder("").display().to_string(),
@@ -579,6 +590,13 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
             RowSpec::new(key::SAVE_RAM, tr("Max RAM for file work"), RowKind::int(i64::from(prefs.save_ram_percent), 0..=100).counting(UnitKind::Percent))
                 .help(&shown.save_ram_estimate)
                 .tooltip(&shown.save_ram_help),
+            RowSpec::new(
+                key::RENDER_RAM,
+                tr("Max RAM for graph renders"),
+                RowKind::int(i64::from(prefs.render_ram_percent), 1..=100).counting(UnitKind::Percent),
+            )
+            .help(&shown.render_ram_estimate)
+            .tooltip(tr("Graph renders running at once share this part of the RAM; a render waits until the others leave room for it.")),
         ]
     };
     #[cfg(target_arch = "wasm32")]
@@ -652,6 +670,8 @@ fn set_general(prefs: &mut Prefs, shown: &GeneralShown, key: &str, value: PrefVa
         (key::RESERVED_CORES, PrefValue::Int(cores)) => prefs.reserved_cores = count(cores, u32::MAX),
         #[cfg(not(target_arch = "wasm32"))]
         (key::SAVE_RAM, PrefValue::Int(percent)) => prefs.save_ram_percent = count(percent.min(100), 100),
+        #[cfg(not(target_arch = "wasm32"))]
+        (key::RENDER_RAM, PrefValue::Int(percent)) => prefs.render_ram_percent = count(percent.clamp(1, 100), 100),
         (key::PROJECT_OPEN_LIMIT, PrefValue::Int(gib)) => prefs.project_open_limit_gib = count(gib, u32::MAX).max(1),
         (key::UNDO_STEPS, PrefValue::Int(steps)) => prefs.undo_history_steps = count(steps, u32::MAX),
         (key::RECENT_PROJECTS, PrefValue::Int(limit)) => prefs.recent_projects_limit = count(limit, u16::MAX),

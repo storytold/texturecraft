@@ -1,15 +1,17 @@
 use std::io::Read;
 use std::sync::Arc;
 
+use texturecraft_compose::Texels;
 use texturecraft_core::project::REBUILT_MESH_UVS_VERSION;
 use texturecraft_core::{BakePaintTarget, BakedMap, Channel, LayerId, Project};
 use texturecraft_geom::glam::Vec2;
 use texturecraft_texel::TileImage;
 
+use super::import_entries::ImportEntries;
 use super::uv_layout::{MAX_UV_LAYOUT_BYTES, UV_LAYOUT_ENTRY, read_uv_layout};
 use super::{
-    BakePaintData, Charged, KIND, LoadBudget, MAX_THUMBNAIL, ProjectFile, STROKE_REPLAY_ENTRY, StrokeReplayData, read_all, read_baked, read_tiles, recovery,
-    sanitize_resource_name, texture_set_of, zip_err,
+    BakePaintData, COOK_INDEX_VERSION, Charged, CookIndex, KIND, LoadBudget, MAX_COOK_INDEX, MAX_GRAPH_TEXT, MAX_THUMBNAIL, ProjectFile, STROKE_REPLAY_ENTRY,
+    StrokeReplayData, read_all, read_baked, read_tiles, recovery, sanitize_resource_name, strokes, texture_set_of, zip_err,
 };
 use crate::{FormatError, Result, malformed};
 
@@ -19,6 +21,11 @@ pub(super) enum DecodedEntry {
     UnknownBakedMap,
     Thumbnail(Vec<u8>),
     StrokeReplay(Result<Vec<u8>>),
+    GraphText(String, String),
+    CookIndex(Option<CookIndex>),
+    StrokeRecord(LayerId, Vec<u8>),
+    StrokeImage(String, Arc<[f32]>),
+    DroppedStroke,
     Resource(String, Vec<u8>),
     BakeMesh { cage: bool, name: String, bytes: Vec<u8> },
     BakePaint((usize, BakePaintTarget), BakePaintData),
@@ -26,7 +33,7 @@ pub(super) enum DecodedEntry {
     UvLayout(Vec<Vec2>),
     Layer((LayerId, Channel), TileImage),
     Mask(LayerId, TileImage),
-    Baked { name: String, texture_set: usize, map: BakedMap, width: u32, height: u32, data: Vec<f32> },
+    Baked { name: String, texture_set: usize, map: BakedMap, width: u32, height: u32, data: Texels },
 }
 
 /// Decode one ZIP entry. Checks across entries happen in [`DecodedEntry::apply`].
@@ -56,6 +63,48 @@ pub(super) fn decode_entry(
     } else if name == STROKE_REPLAY_ENTRY {
         let (bytes, result) = read_all(&mut entry, u64::MAX, budget, &name);
         (bytes, Ok(DecodedEntry::StrokeReplay(result)))
+    } else if let Some(key) = name.strip_prefix("graphs/").and_then(|path| path.strip_suffix(".txt")) {
+        if !texturecraft_core::is_key(key) {
+            return bad(format!("bad graph entry {name}"));
+        }
+        let (bytes, result) = read_all(&mut entry, MAX_GRAPH_TEXT, budget, &name);
+        let result = result.and_then(|payload| {
+            let text = String::from_utf8(payload).map_err(|_| malformed(KIND, format!("{name} is not text")))?;
+            if texturecraft_core::text_key(&text) != key {
+                return Err(malformed(KIND, format!("{name} does not match its key")));
+            }
+            Ok(DecodedEntry::GraphText(key.to_string(), text))
+        });
+        (bytes, result)
+    } else if name == "cooked/index.json" {
+        let (bytes, result) = read_all(&mut entry, MAX_COOK_INDEX, budget, &name);
+        (
+            bytes,
+            result.map(|payload| {
+                let index = serde_json::from_slice::<CookIndex>(&payload).ok().filter(|index| index.version <= COOK_INDEX_VERSION);
+                DecodedEntry::CookIndex(index)
+            }),
+        )
+    } else if let Some(id) = strokes::entry_id(&name) {
+        let Some(id) = id else { return bad(format!("bad entry name {name}")) };
+        if layer_size(id).is_none() {
+            return (0, Ok(DecodedEntry::Skip));
+        }
+        if declared_bytes > strokes::MAX_ENTRY {
+            return (0, Ok(DecodedEntry::DroppedStroke));
+        }
+        let (bytes, result) = read_all(&mut entry, strokes::MAX_ENTRY, budget, &name);
+        (bytes, result.map(|payload| DecodedEntry::StrokeRecord(id, payload)))
+    } else if let Some(key) = strokes::image_entry_key(&name) {
+        let Some(key) = key else { return bad(format!("bad entry name {name}")) };
+        let (bytes, result) = read_all(&mut entry, strokes::MAX_IMAGE_ENTRY, budget, &name);
+        (
+            bytes,
+            result.map(|payload| match strokes::decode_image(key, &payload) {
+                Ok(values) => DecodedEntry::StrokeImage(key.to_string(), values),
+                Err(_) => DecodedEntry::Skip,
+            }),
+        )
     } else if let Some(resource_name) = name.strip_prefix("resources/") {
         if resource_name.is_empty() || sanitize_resource_name(resource_name) != resource_name {
             return bad(format!("bad resource name {name}"));
@@ -130,7 +179,7 @@ pub(super) fn decode_entry(
         }
 
         let (bytes, result) = read_baked(&mut entry, declared_bytes, map.components(), budget, &name);
-        (bytes, result.map(|(width, height, data)| DecodedEntry::Baked { name, texture_set, map, width, height, data }))
+        (bytes, result.map(|(width, height, data)| DecodedEntry::Baked { name, texture_set, map, width, height, data: Texels::new(data) }))
     } else {
         // Ignore entries from newer minor revisions
         (0, Ok(DecodedEntry::Skip))
@@ -139,7 +188,7 @@ pub(super) fn decode_entry(
 
 impl DecodedEntry {
     /// Apply one decoded entry in archive order.
-    pub(super) fn apply(self, project_file: &mut ProjectFile, recovered: &mut bool) -> Result<()> {
+    pub(super) fn apply(self, project_file: &mut ProjectFile, recovered: &mut bool, imported: &mut ImportEntries) -> Result<()> {
         match self {
             Self::Skip => {}
             Self::UnknownBakedMap => *recovered = true,
@@ -149,6 +198,18 @@ impl DecodedEntry {
                 project_file.warnings.push("Could not read recorded paint strokes. The project's raster paint is available.".into());
             }
             Self::StrokeReplay(Err(error)) => return Err(error),
+            Self::GraphText(key, text) => {
+                project_file.graphs.texts.insert(key, Arc::from(text));
+            }
+            Self::CookIndex(Some(index)) => imported.cook_index = Some(index),
+            Self::CookIndex(None) => {
+                project_file.warnings.push("Note: the project's cooked graph results could not be read; graphs will be rendered again.".into())
+            }
+            Self::StrokeRecord(id, bytes) => imported.stroke_records.push((id, bytes)),
+            Self::StrokeImage(key, values) => {
+                imported.stroke_images.insert(key, values);
+            }
+            Self::DroppedStroke => imported.dropped_strokes += 1,
             Self::Resource(name, bytes) => {
                 project_file.resources.insert(name, bytes);
             }

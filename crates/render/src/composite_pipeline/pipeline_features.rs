@@ -2,7 +2,9 @@ use super::super::packages::{self, ShaderFlags};
 use super::super::{
     ANCHOR_PUBLISH_LAYER, ANCHOR_SOURCE, COLOR_SELECTION_OPCODE, CompositeProgram, FIRST_EXTENDED_PATTERN, FIRST_GENERATOR, TILE_GENERATOR_OPCODE,
 };
-use crate::gpu_image_source::{DECAL_PROJECTION, IMAGE_SOURCE_OPCODE};
+use texturecraft_core::MinifiedReads;
+
+use crate::gpu_image_source::{DECAL_PROJECTION, IMAGE_SOURCE_OPCODE, PLACED_UV_PROJECTION};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct PipelineFeatures {
@@ -12,10 +14,15 @@ pub(super) struct PipelineFeatures {
     pub(super) tile_generator: bool,
     pub(super) authored_images: bool,
     pub(super) built_in_image_fills: bool,
+    pub(super) placed_uv: bool,
+    pub(super) graph_prefilter: bool,
+    pub(super) curved_warp: bool,
     pub(super) mask_preview: bool,
     // A layer thumbnail's output mode (`CompositeProgram::set_thumbnail`), 0 for none
     pub(super) thumb: u32,
     pub(super) extended_blend_modes: bool,
+    pub(super) measured_blend: bool,
+    pub(super) minified: MinifiedReads,
     pub(super) generators: bool,
     // P1: an operation on the wear, section or light controls
     pub(super) generator_controls: bool,
@@ -48,7 +55,11 @@ impl PipelineFeatures {
         let mut features = Self {
             material_underlay: program.underlay.is_some(),
             authored_images: !program.material_images.is_empty(),
+            curved_warp: program.material_images.has_curved_warp(),
             mask_preview: program.is_mask_preview(),
+            measured_blend: program.measured_blend,
+            minified: program.minified,
+            extended_blend_modes: program.measured_blend && program.groups.depth != 0,
             thumb: program.thumb[0],
             spatial: !program.filters.stages.is_empty(),
             packages: ShaderFlags::of(program),
@@ -74,6 +85,9 @@ impl PipelineFeatures {
             features.built_in_image_fills |=
                 features.authored_images && op.ext[1] == 0 && (kind == IMAGE_SOURCE_OPCODE || op.procedural[3] == DECAL_PROJECTION);
             features.extended_blend_modes |= op.balance[2] > 8.0;
+            features.placed_uv |= op.procedural[3] == PLACED_UV_PROJECTION;
+            // A graph's output read through its mip chain, or an authored image read by footprint through a placed projection
+            features.graph_prefilter |= kind == IMAGE_SOURCE_OPCODE && op.ext[0] != 0;
             features.anchors |= kind == ANCHOR_SOURCE;
             features.color_selection |= kind == COLOR_SELECTION_OPCODE;
             features.p3b_fields |= super::super::p3b::reads_field(op);
@@ -131,7 +145,29 @@ impl PipelineFeatures {
             include(
                 self.authored_images,
                 include_str!("../shaders/material_image.wgsl"),
-                "fn authored_image_value(layer: Operation, uv: vec2<f32>, surface: Surface) -> vec3<f32> { return layer.low.rgb; }\n                 fn decal_fill_point(layer: Operation, uv: vec2<f32>, surface: Surface) -> DecalPoint { return DecalPoint(uv, 1.0, true, vec4(layer.low.rgb, 1.0)); }\n                 fn material_image_at(image: u32, uv: vec2<f32>) -> vec4<f32> { return vec4(0.0); }\n                 fn material_image_texel(image: u32, pixel: vec2<i32>, size: vec2<i32>) -> vec4<f32> { return vec4(0.0); }\n                 const MISSING_IMAGE: u32 = 0xffffffffu;\n                 fn decode_image_sample(layer: Operation, rgb: vec3<f32>) -> vec3<f32> { return rgb; }",
+                "fn authored_image_sample(layer: Operation, uv: vec2<f32>, surface: Surface, with_alpha: bool) -> vec4<f32> { return vec4(layer.low.rgb, 1.0); }\n                 fn decal_fill_point(layer: Operation, uv: vec2<f32>, surface: Surface) -> DecalPoint { return DecalPoint(uv, 1.0, true, vec4(layer.low.rgb, 1.0)); }\n                 fn material_image_at(image: u32, uv: vec2<f32>) -> vec4<f32> { return vec4(0.0); }\n                 fn material_image_texel(image: u32, pixel: vec2<i32>, size: vec2<i32>) -> vec4<f32> { return vec4(0.0); }\n                 const MISSING_IMAGE: u32 = 0xffffffffu;\n                 fn decode_image_sample(layer: Operation, rgb: vec3<f32>) -> vec3<f32> { return rgb; }
+                 fn authored_image_placed(layer: Operation, tap: GraphTap, repeat: vec2<bool>) -> vec4<f32> { return vec4(layer.low.rgb, 1.0); }
+                 fn authored_image_triplanar(layer: Operation, surface: Surface, with_alpha: bool) -> vec4<f32> { return vec4(layer.low.rgb, 1.0); }
+                 fn authored_image_warp(layer: Operation, surface: Surface, with_alpha: bool) -> vec4<f32> { return vec4(layer.low.rgb, 1.0); }
+                 fn material_image_at_with_repeat(image: u32, uv: vec2<f32>, repeat: vec2<bool>) -> vec4<f32> { return vec4(0.0); }",
+            ),
+            include(
+                self.graph_prefilter,
+                include_str!("../shaders/graph_prefilter.wgsl"),
+                "fn graph_prefilters(layer: Operation) -> bool { return false; }
+                 fn placed_image_read(layer: Operation) -> u32 { return 0u; }
+                 fn graph_square_tap(uv: vec2<f32>, footprint: f32) -> GraphTap { return GraphTap(uv, 0.0, vec2(0.0), vec2(0.0)); }
+                 fn graph_uv_tap(layer: Operation, uv: vec2<f32>) -> GraphTap { return GraphTap(uv, 0.0, vec2(0.0), vec2(0.0)); }
+                 fn graph_projection_footprint(layer: Operation, surface: Surface) -> f32 { return 0.0; }
+                 fn graph_warp_footprint(frame: u32, surface: Surface, image_per_grid: f32) -> f32 { return 0.0; }
+                 fn graph_triplanar_axes(frame: u32, surface: Surface) -> GraphSurfaceAxes { return GraphSurfaceAxes(vec3(0.0), vec3(0.0), 0.0); }
+                 fn graph_plane_tap(frame: u32, plane: u32, side: vec3<f32>, axes: GraphSurfaceAxes, point: vec2<f32>) -> GraphTap { return GraphTap(point, 0.0, vec2(0.0), vec2(0.0)); }
+                 fn graph_image_sample(image: u32, tap: GraphTap, repeat: vec2<bool>, read: u32) -> vec4<f32> { return material_image_at_with_repeat(image, tap.uv, repeat); }",
+            ),
+            include(
+                self.curved_warp,
+                include_str!("../shaders/material_warp.wgsl"),
+                "fn warp_inverse(data: u32, position: vec2f, prefilter: bool) -> WarpHit { return WarpHit(vec2f(0.0), 0.0, 0.0, false); }",
             ),
             include_str!("../shaders/stencil_projection.wgsl"),
             include(
@@ -209,6 +245,14 @@ impl PipelineFeatures {
             ),
             include_str!("../shaders/composite_groups.wgsl"),
             include(
+                self.measured_blend,
+                include_str!("../shaders/composite_measured.wgsl"),
+                "fn empty_channel(channel: u32) -> vec3<f32> { return vec3(0.0); }
+                 fn layer_blended_scalar(mode: u32, a: f32, b: f32, unit: bool) -> f32 { return blend_scalar(mode, a, b); }
+                 fn layer_blended_color(mode: u32, a: vec3<f32>, b: vec3<f32>, channel: u32) -> vec3<f32> { return blend_rgb(mode, a, b); }
+                 fn measured_over(mode: u32, below: vec4<f32>, top: vec4<f32>, strength: f32, channel: u32) -> vec4<f32> { return below; }",
+            ),
+            include(
                 self.material_underlay,
                 include_str!("../shaders/material_underlay.wgsl"),
                 "fn material_underlay_page(pixel: vec2<u32>) -> u32 { return 0u; }
@@ -225,9 +269,10 @@ impl PipelineFeatures {
         .join("\n")
     }
 
-    pub(super) fn constants(self, grouped: bool) -> [(&'static str, f64); 10] {
+    pub(super) fn constants(self, grouped: bool) -> [(&'static str, f64); 14] {
         [
             ("enable_authored_images", f64::from(u8::from(self.built_in_image_fills))),
+            ("enable_placed_uv", f64::from(u8::from(self.placed_uv))),
             ("enable_generators", f64::from(u8::from(self.generators))),
             ("enable_curvature_detail", f64::from(u8::from(self.curvature))),
             ("enable_spatial_fields", f64::from(u8::from(self.spatial))),
@@ -237,6 +282,9 @@ impl PipelineFeatures {
             ("enable_extended_blend_modes", f64::from(u8::from(self.extended_blend_modes))),
             ("composite_capture", f64::from(u8::from(self.capture))),
             ("composite_thumb", f64::from(self.thumb)),
+            ("measured_blend", f64::from(u8::from(self.measured_blend))),
+            ("measured_reads", f64::from(u8::from(!self.minified.is_native()))),
+            ("one_read", f64::from(u8::from(self.minified == MinifiedReads::Once))),
         ]
     }
 }

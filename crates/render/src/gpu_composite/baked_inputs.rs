@@ -1,4 +1,4 @@
-use super::{Arc, BAKE_MAPS, BAKE_ROW_MAPS, BakedMap, BakedMaps, SEPARATE_MAPS, SEPARATE_ORDER};
+use super::{Arc, BAKE_MAPS, BAKE_ROW_MAPS, BakedMap, BakedMaps, SEPARATE_MAPS, SEPARATE_ORDER, Texels};
 
 #[derive(Debug)]
 pub(super) struct BakedInputs {
@@ -6,9 +6,9 @@ pub(super) struct BakedInputs {
     /// The maps' common height; with maps of different heights ([`Self::separate`]) the
     /// Curvature's, else the first baked map's
     pub(super) height: u32,
-    pub(super) maps: [Option<Arc<Vec<f32>>>; BAKE_MAPS.len()],
+    pub(super) maps: [Option<Arc<Texels>>; BAKE_MAPS.len()],
     /// The second row block's maps ([`BAKE_ROW_MAPS`]), only in programs that read them
-    pub(super) rows: [Option<Arc<Vec<f32>>>; BAKE_ROW_MAPS.len()],
+    pub(super) rows: [Option<Arc<Texels>>; BAKE_ROW_MAPS.len()],
     /// P8: each map's height in texels, [`BAKE_MAPS`] then [`BAKE_ROW_MAPS`] (0 where not baked)
     pub(super) heights: [u32; SEPARATE_MAPS],
 }

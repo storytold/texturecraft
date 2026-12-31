@@ -56,7 +56,7 @@ fn row_button<'h>(h: &'h Harness<'_, TextureCraftApp>, name: &'h str) -> egui_ki
 }
 
 fn width_of(h: &Harness<'_, TextureCraftApp>, name: &str) -> u32 {
-    h.state().session.images[name].width
+    h.state().session.images.get(name).unwrap().width
 }
 
 fn outdated(h: &Harness<'_, TextureCraftApp>) -> usize {

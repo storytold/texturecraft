@@ -17,7 +17,7 @@ pub(crate) struct FieldPlan {
     pub(crate) material: usize,
     pub(crate) surface: Option<(Arc<Mesh>, Arc<UvGBuffer>)>,
     /// The scalar occlusion bake and its dimensions for Dripping Rust
-    pub(crate) occlusion: Option<(Arc<Vec<f32>>, u32, u32)>,
+    pub(crate) occlusion: Option<(Arc<texturecraft_compose::Texels>, u32, u32)>,
 }
 
 impl FieldPlan {

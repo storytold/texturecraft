@@ -320,7 +320,7 @@ fn projector_of(projection: &Projection) -> Option<&Projector> {
         | Projection::Spherical { projector, .. }
         | Projection::Cylindrical { projector, .. }
         | Projection::Warp { projector, .. } => Some(projector),
-        Projection::Uv { .. } | Projection::UvTile => None,
+        Projection::Uv { .. } | Projection::UvTile | Projection::Placed(_) => None,
     }
 }
 
@@ -483,7 +483,7 @@ fn placement_rows(
         | Projection::Spherical { uv, .. }
         | Projection::Cylindrical { uv, .. }
         | Projection::Warp { uv, .. } => (uv.tiling, uv.rotation, uv.offset, "uvOffset"),
-        Projection::UvTile => return Vec::new(),
+        Projection::UvTile | Projection::Placed(_) => return Vec::new(),
     };
 
     let salt = fill_key(base);
@@ -673,7 +673,7 @@ fn world_rows(app: &TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Value) -> 
             | Projection::Planar { offset, .. }
             | Projection::Spherical { offset, .. }
             | Projection::Cylindrical { offset, .. } => Some(*offset),
-            Projection::Warp { .. } | Projection::Uv { .. } | Projection::UvTile => None,
+            Projection::Warp { .. } | Projection::Uv { .. } | Projection::UvTile | Projection::Placed(_) => None,
         };
         if let Some(offset) = offset
             && let Some((axis, value, merge)) = xyz_row(ui, Field::new(tr("Offset")), tr("Offset"), offset, OFFSET_LOOK, salt)

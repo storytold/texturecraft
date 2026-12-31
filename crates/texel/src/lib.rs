@@ -14,7 +14,7 @@ mod tile_identity;
 
 pub use colorspace::ColorSpace;
 pub use dilate::DilationMap;
-pub use tile::{TILE, TILE_AREA, TileData, TileIdentity, TileImage, from_u16, from_u16_signed, to_u16, to_u16_signed};
+pub use tile::{TILE, TILE_AREA, TileData, TileIdentity, TileImage, TileSource, from_u16, from_u16_signed, to_u16, to_u16_signed};
 
 /// Linear → sRGB transfer (0..1).
 #[inline]

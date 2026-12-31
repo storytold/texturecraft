@@ -37,7 +37,7 @@ mod tests {
         let (size, scales) = (set.size(), set.block_scales());
         h.renderer.set_texture_sets(&h.device, &h.queue, &[(size, 0)], 1);
         let normal: Vec<f32> = (0..512 * 512 * 3).map(|i| ((i * 7) % 255) as f32 / 255.0).collect();
-        let baked = BakedMaps { resolution: 512, maps: [(BakedMap::Normal, Arc::new(normal))].into() };
+        let baked = BakedMaps { resolution: 512, maps: [(BakedMap::Normal, Arc::new(normal.into()))].into() };
 
         h.renderer.draw_aux_view(&h.device, &h.queue, 0, &AuxSource::mesh_map(Some(&baked), BakedMap::Normal, &scales)).unwrap();
 
@@ -58,7 +58,8 @@ mod tests {
         h.renderer.set_texture_sets(&h.device, &h.queue, &[(size, 0)], 1);
         let occlusion: Vec<f32> = (0..128 * 256).map(|i| ((i % 256) + i / 256) as f32 / 400.0).collect();
         let normal: Vec<f32> = (0..128 * 256 * 3).map(|i| (i % 7) as f32 / 6.0 + if i % 3 == 0 { 0.4 } else { 0.0 }).collect();
-        let baked = BakedMaps { resolution: 256, maps: [(BakedMap::AmbientOcclusion, Arc::new(occlusion)), (BakedMap::Normal, Arc::new(normal))].into() };
+        let baked =
+            BakedMaps { resolution: 256, maps: [(BakedMap::AmbientOcclusion, Arc::new(occlusion.into())), (BakedMap::Normal, Arc::new(normal.into()))].into() };
         let extent = crate::aux_extent(size, 0);
 
         for map in [BakedMap::AmbientOcclusion, BakedMap::Normal, BakedMap::Curvature] {

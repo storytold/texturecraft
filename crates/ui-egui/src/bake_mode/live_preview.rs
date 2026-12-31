@@ -220,7 +220,7 @@ fn take_finished(app: &mut TextureCraftApp) {
         app.live_preview.learn_drag_size(target.map, size, seconds, app.ui.bake_visualization.map_preview_size);
     }
     if let Some(data) = output.maps.remove(&target.map) {
-        let streamed = StreamedMap { map: target.map, index: 0, total: 1, resolution: output.resolution, height: output.height, data: Arc::new(data) };
+        let streamed = StreamedMap { map: target.map, index: 0, total: 1, resolution: output.resolution, height: output.height, data: Arc::new(data.into()) };
         app.session.bake_preview_map(target.set, streamed);
     }
 }

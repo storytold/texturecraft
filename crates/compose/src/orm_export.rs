@@ -9,7 +9,7 @@ pub struct OrmExport<'a> {
     pub height: u32,
     /// Painted AO, roughness and metallic, in that order. Missing tiles take the channel default.
     pub channels: [Option<&'a TileImage>; 3],
-    pub baked_ao: Option<&'a Arc<Vec<f32>>>,
+    pub baked_ao: Option<&'a Arc<crate::Texels>>,
     /// One source texel per output texel, including seam and island padding.
     pub sources: OrmSources<'a>,
     /// The RGB8 value beyond the padding distance, packed in the low three bytes.

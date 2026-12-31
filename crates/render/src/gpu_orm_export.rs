@@ -75,7 +75,7 @@ impl GpuOrmExport {
 
         let byte_count = words.checked_mul(size_of::<u32>())?;
         let usage = wgpu::BufferUsages::STORAGE;
-        let bake = input.baked_ao.map_or(&[1.0][..], |plane| plane.as_slice());
+        let bake = input.baked_ao.map_or(std::borrow::Cow::Borrowed(&[1.0][..]), |plane| plane.to_f32());
         let (tiles, occlusion) = StagingBudget::default()
             .upload_mesh(&self.device, &self.queue, "ORM export inputs", |staging| {
                 let tile_buffer = StagingBudget::mesh_buffer(&self.device, "tc_orm_tiles", byte_count as u64, usage);
@@ -99,7 +99,7 @@ impl GpuOrmExport {
                     Ok(())
                 })?;
 
-                let occlusion = staging.upload_buffer(&self.device, &self.queue, "tc_orm_bake", bytemuck::cast_slice(bake), usage)?;
+                let occlusion = staging.upload_buffer(&self.device, &self.queue, "tc_orm_bake", bytemuck::cast_slice(&bake), usage)?;
                 Ok((tile_buffer, occlusion))
             })
             .ok()?;
@@ -332,14 +332,15 @@ mod tests {
             roughness.set(x, 0, &[(x * 853 + 97) as u16]);
         }
 
-        let mut bake = Arc::new((0..width).map(|x| (x as f32 + 1.0) / width as f32).collect::<Vec<_>>());
+        let mut baked: Vec<f32> = (0..width).map(|x| (x as f32 + 1.0) / width as f32).collect();
+        let mut bake = Arc::new(texturecraft_compose::Texels::new(baked.clone()));
         let unpainted = TILE + 1;
         let mut sources: Vec<_> = (0..width).collect();
         sources[0] = u32::MAX;
         sources[1] = unpainted;
         sources[width as usize - 1] = 3;
 
-        let check = |ao: &TileImage, bake: &Arc<Vec<f32>>| {
+        let check = |ao: &TileImage, bake: &Arc<texturecraft_compose::Texels>| {
             let input = OrmExport {
                 width,
                 height: 1,
@@ -358,7 +359,7 @@ mod tests {
 
                     let paint = if source < TILE { from_u16(ao.get(source, 0)[0]) } else { 1.0 };
                     let rough = if source < TILE { from_u16(roughness.get(source, 0)[0]) } else { 0.5 };
-                    [quantize(paint * bake[source as usize]), quantize(rough), 0]
+                    [quantize(paint * bake.get(source as usize).unwrap_or_default()), quantize(rough), 0]
                 })
                 .collect();
 
@@ -373,7 +374,8 @@ mod tests {
         ao.set(TILE / 2, 0, &[u16::MAX]);
         check(&ao, &bake);
 
-        Arc::make_mut(&mut bake)[unpainted as usize] = 0.0;
+        baked[unpainted as usize] = 0.0;
+        *Arc::make_mut(&mut bake) = texturecraft_compose::Texels::new(baked);
         check(&ao, &bake);
 
         device.set_memory_budget(1);

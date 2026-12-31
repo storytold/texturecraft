@@ -11,3 +11,4 @@ workspace = true
 [dependencies]
 craft = { workspace = true, features = ["mesh-ops"] }
 glam = { workspace = true }
+rayon = { workspace = true }

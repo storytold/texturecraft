@@ -265,5 +265,9 @@ pub(crate) fn effect_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: L
             };
             crate::compare_properties::compare_properties(app, ui, &layer, effect_id, settings);
         }
+        EffectKind::Graph { graph, .. } => crate::graph_params::show(app, ui, &json!({"effect": id}), graph),
+        other => {
+            let _ = Text::new(tr(other.name())).shade(Shade::Muted).show(ui);
+        }
     }
 }

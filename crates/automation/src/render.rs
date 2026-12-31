@@ -36,6 +36,8 @@ pub struct Gpu {
     /// Whether the GPU draws the mesh-map, image and ID-mask views: on a hardware adapter, also
     /// where its layer compositing is off (GL), unless compositing on the CPU was chosen
     gpu_views: bool,
+    /// The material-graph accelerator on this device, made by the first [`Gpu::graph_accelerator`]
+    graphs: Option<Arc<texturecraft_render::gpu_graph::GraphAccelerator>>,
 }
 
 mod gpu_composite;
@@ -50,7 +52,7 @@ impl Gpu {
         let info = h.device.adapter_info();
         let gpu_views = info.device_type != texturecraft_render::wgpu::DeviceType::Cpu;
         let gpu_compositing = gpu_views && info.backend != texturecraft_render::wgpu::Backend::Gl;
-        Ok(Gpu { h, mesh_id: 0, sets: Vec::new(), env: Default::default(), tracer: None, gpu_compositing, composited: Vec::new(), gpu_views })
+        Ok(Gpu { h, mesh_id: 0, sets: Vec::new(), env: Default::default(), tracer: None, gpu_compositing, composited: Vec::new(), gpu_views, graphs: None })
     }
 
     /// Composite layers on the GPU (the default on a hardware adapter) or on the CPU only.
@@ -74,6 +76,19 @@ impl Gpu {
 
     pub fn adapter(&self) -> &str {
         &self.h.adapter_name
+    }
+
+    /// Material graphs cooked on this device, as the app's GPU (Automatic) setting cooks them; `None` where layers
+    /// composite on the CPU (a software or GL adapter, or compositing on the CPU chosen)
+    pub fn graph_accelerator(&mut self) -> Option<Arc<texturecraft_render::gpu_graph::GraphAccelerator>> {
+        if !self.gpu_compositing {
+            return None;
+        }
+        let h = &self.h;
+        let graphs = self.graphs.get_or_insert_with(|| {
+            Arc::new(texturecraft_render::gpu_graph::GraphAccelerator::new(&h.device, &h.queue, texturecraft_engine::compose::graphs::budget::limit))
+        });
+        Some(graphs.clone())
     }
 
     /// The widest texture side the device takes, in pixels: the largest render it can draw
@@ -470,6 +485,7 @@ mod tests {
             gpu_compositing: true,
             composited: Vec::new(),
             gpu_views: true,
+            graphs: None,
         };
 
         let camera = session.camera;
@@ -504,6 +520,7 @@ mod tests {
             gpu_compositing: false,
             composited: Vec::new(),
             gpu_views: false,
+            graphs: None,
         };
         let camera = session.camera;
         let mut render = |session: &mut Session| gpu.render(session, ViewKind::Scene, [160, 120], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap().2;
@@ -553,6 +570,7 @@ mod tests {
                 gpu_compositing: true,
                 composited: Vec::new(),
                 gpu_views: true,
+                graphs: None,
             };
             let camera = session.camera;
             gpu.render(&mut session, ViewKind::Scene, [96, 64], camera, texturecraft_render::DEFAULT_BACKGROUND).unwrap();
@@ -586,6 +604,7 @@ mod tests {
             gpu_compositing: true,
             composited: Vec::new(),
             gpu_views: true,
+            graphs: None,
         };
         gpu.h.renderer.fail_next_gpu_attempts(2);
 
@@ -639,7 +658,7 @@ mod tests {
         let mut s = Session::new_project("t", mesh, "builtin:material_ball", None, 256).unwrap();
         let name = s.import_resource_bytes("sky.hdr", sky_hdr()).unwrap();
 
-        assert!(s.images[&name].rgba[0][0] > 10.0, "the decoder keeps HDR values");
+        assert!(s.images.get(&name).unwrap().rgba[0][0] > 10.0, "the decoder keeps HDR values");
         let _turn = TestGpuTurn::take();
         let Ok(mut gpu) = Gpu::new() else {
             eprintln!("skipping: no GPU adapter");

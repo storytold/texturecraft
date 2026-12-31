@@ -115,6 +115,8 @@ pub(crate) fn effect_icon(kind: &EffectKind) -> IconId {
         EffectKind::Paint | EffectKind::Path(_) => "brush",
         EffectKind::Anchor => "anchor",
         EffectKind::Fill { .. } | EffectKind::Material(_) => "paint_bucket",
+        EffectKind::Graph { .. } => "wand_sparkles",
+        EffectKind::Placeholder { .. } => "warning",
     })
 }
 
@@ -330,9 +332,13 @@ fn geometry_mask_rows(app: &TextureCraftApp, layer: &Layer) -> Option<MenuRow<St
     if parts.len() < 2 {
         return None;
     }
-    let shown = layer.geometry_mask.clone().unwrap_or_else(|| parts.clone());
-    let mut rows: Vec<MenuRow<String>> =
-        parts.iter().map(|part| MenuRow::Entry(Entry::new(format!("{UI_GEOMETRY}#{part}"), part.clone()).checked(shown.contains(part)))).collect();
+    let shown = layer.geometry_mask.as_ref().and_then(|mask| mask.parts()).unwrap_or(parts.as_slice());
+    // The mask holds one restriction: editing parts would replace a UV-tile one
+    let editable = !matches!(layer.geometry_mask, Some(texturecraft_engine::core::GeometryMask::UvTiles(_)));
+    let mut rows: Vec<MenuRow<String>> = parts
+        .iter()
+        .map(|part| MenuRow::Entry(Entry::new(format!("{UI_GEOMETRY}#{part}"), part.clone()).enabled(editable).checked(shown.contains(part))))
+        .collect();
     rows.push(separator());
     rows.push(item(app, "Show on all parts", UI_GEOMETRY_ALL, None, layer.geometry_mask.is_some(), false));
     Some(MenuRow::Submenu(tr("Geometry mask").into(), rows))
@@ -477,7 +483,7 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
         UI_GEOMETRY => {
             let ts = app.session.doc.project.locate(id).map_or(app.session.ts(), |(ts, _, _)| ts);
             let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
-            let shown = layer.geometry_mask.clone().unwrap_or_else(|| parts.clone());
+            let shown = layer.geometry_mask.as_ref().and_then(|mask| mask.parts()).unwrap_or(parts.as_slice());
             let next: Vec<&String> = parts.iter().filter(|part| if part.as_str() == variant { !shown.contains(part) } else { shown.contains(part) }).collect();
             let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
             app.run("layer.set", json!({"layer": id.0, "geometryMask": value}));

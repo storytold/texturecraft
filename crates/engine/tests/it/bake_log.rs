@@ -158,7 +158,7 @@ fn a_canceled_bake_at_a_new_output_size_keeps_none_of_its_maps_so_the_sets_other
     let mut session = sample_session(256, 64).unwrap();
     let before = session.baked(0).cloned().unwrap();
     let resolution = before.resolution * 2;
-    let data = std::sync::Arc::new(vec![0.5; (resolution * resolution) as usize * BakedMap::Normal.components()]);
+    let data = std::sync::Arc::new(vec![0.5; (resolution * resolution) as usize * BakedMap::Normal.components()].into());
     let finished = BakedMaps { resolution, maps: [(BakedMap::Normal, data)].into() };
 
     let kept = session.keep_canceled_bake(0, finished, &Default::default(), 0).unwrap();

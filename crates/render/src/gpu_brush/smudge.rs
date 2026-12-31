@@ -793,6 +793,8 @@ mod tests {
                     backface_culling: false,
                     angle_fade: settings.angle_fade,
                     shape,
+                    facing: texturecraft_paint::Facing::Front,
+                    reach: texturecraft_paint::Reach::Plane,
                 };
 
                 // Two batches: the lanes and the previous centers carry over between appends
@@ -1025,6 +1027,8 @@ mod tests {
             backface_culling: false,
             angle_fade: settings.angle_fade,
             shape,
+            facing: texturecraft_paint::Facing::Front,
+            reach: texturecraft_paint::Reach::Plane,
         };
         rasterize(&mut cpu, &context, &stamps);
         let tiles = stroke.append_world(&stamps).unwrap();

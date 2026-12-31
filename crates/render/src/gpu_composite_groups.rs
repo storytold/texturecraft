@@ -4,6 +4,7 @@ use super::{Operation, channel_slot};
 
 pub(super) const BEGIN_GROUP: u32 = 200;
 pub(super) const END_GROUP: u32 = 201;
+pub(super) const PASSTHROUGH_GROUP: u32 = u32::MAX;
 
 /// The bit of a BEGIN_GROUP's `ids[3]` (beside its END_GROUP's operation) that draws the folder
 /// whole for a flatten probe: its mask still publishes its anchor points, but counts as 1

@@ -37,6 +37,7 @@ impl UvStrokeState {
         mut consume: impl FnMut(&mut Vec<UvStamp>) -> Result<(), E>,
     ) -> Result<(), E> {
         let radius = settings.uv_stamp_radius(pressure);
+        let flow = settings.flow * texturecraft_paint::pressure_scale(settings.min_flow, pressure.clamp(0.0, 1.0));
         let step = stamp_step(settings, radius);
         let angle = match self.last {
             Some(previous) if settings.follow_path && uv != previous => {
@@ -58,7 +59,7 @@ impl UvStrokeState {
             while distance <= length && batch.len() < UV_STAMP_BATCH {
                 let center = start + segment * (distance / length.max(f32::MIN_POSITIVE));
                 let seed = self.stamps.wrapping_add((stamped + batch.len()) as u32);
-                batch.push(UvStamp { clip: None, center, radius, angle, flow: settings.flow, hardness: settings.hardness, seed, source: None });
+                batch.push(UvStamp { clip: None, center, radius, angle, flow, hardness: settings.hardness, seed, source: None });
 
                 // Far from the origin a step no longer moves the distance, so the end is never reached
                 stalled = distance + step <= distance;

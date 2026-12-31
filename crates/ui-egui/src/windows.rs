@@ -28,6 +28,14 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         return;
     }
 
+    // The import's windows hold the app; `unsaved` asks its own question first (its caller runs after the dialog host)
+    if crate::import_ui::active(app) {
+        if app.ui.windows.unsaved.is_none() {
+            crate::import_ui::show(app, &ctx);
+        }
+        return;
+    }
+
     crate::new_project_advanced::poll(app, &ctx);
     about_links(app, &ctx);
     crate::settings_window::show(app, ui);
@@ -43,6 +51,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     #[cfg(target_arch = "wasm32")]
     export_mesh(app, ui);
     crate::pbr_import::poll(app);
+    crate::import_ui::show(app, &ctx);
     reset_ui(app);
     crate::named_layouts::show(app, ui);
     crate::generator_preview_window::show(app, ui);
@@ -202,9 +211,15 @@ pub(crate) fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
             }
 
             // Going ahead anyway: the changes are let go
-            let discard_after_create = matches!(pending, Unsaved::CreateProject(_)) && app.session.modified;
+            let discarding = app.session.modified;
+            let discard_after_create = matches!(pending, Unsaved::CreateProject(_)) && discarding;
+            let import_was_active = crate::import_ui::active(app);
             app.session.modified = false;
             finish_prompt(app, ctx, pending, discard_after_create);
+            // Conversion can still be cancelled or fail without replacing the project
+            if discarding && !import_was_active && crate::import_ui::active(app) {
+                app.session.modified = true;
+            }
             return;
         }
         Some(CloseAnswer::Save) if !app.session.modified => {
@@ -534,6 +549,11 @@ pub fn file_action(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) -> 
             crate::import_resources::open(app, ctx);
             true
         }
+        "file.importProject" => {
+            let ext = texturecraft_engine::import_cmds::PROJECT_EXT;
+            app.ask_file(PickRequest::open("project").filter(tr("Project to convert"), &[ext]), Bound::App, open_picked);
+            true
+        }
         "file.importMaterialX" => {
             app.ask_file(PickRequest::open("material").filter(tr("MaterialX materials"), &[MATERIALX_EXT]), Bound::Project, |app, paths| {
                 if let Some(path) = paths.first() {
@@ -629,6 +649,10 @@ fn reimport_mesh(app: &mut TextureCraftApp, path: String) {
 /// Open a project or mesh by path (menus, Recent projects, drag and drop).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_path(app: &mut TextureCraftApp, path: &str) {
+    if crate::import_ui::active(app) {
+        return;
+    }
+
     if app.loading() {
         app.toast(tr("A project is already loading"), true);
         return;
@@ -690,6 +714,13 @@ fn finish_recovery_open(app: &mut TextureCraftApp, copy: &texturecraft_engine::a
 
 #[cfg(not(target_arch = "wasm32"))]
 fn open_project(app: &mut TextureCraftApp, path: &str, remaining: std::collections::VecDeque<std::path::PathBuf>) {
+    // A project file of the reference app is converted, behind the import's notice
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext == texturecraft_engine::import_cmds::PROJECT_EXT {
+        crate::import_ui::ask(app, texturecraft_engine::import_cmds::ImportTask::path(path));
+        return;
+    }
+
     let after = crate::background_load::AfterLoad::Open { path: path.into() };
     if !app.start_load(json!({"path": path}), after, remaining) {
         app.recovery_failed(path);
@@ -703,6 +734,7 @@ pub fn file_action(app: &mut TextureCraftApp, _ctx: &egui::Context, id: &str) ->
     match id {
         "file.open" => crate::web_files::open(app),
         "project.sample" => crate::web_files::open_sample_project(app),
+        "file.importProject" => crate::web_files::import_project(app),
         "file.importResources" | "resource.import" => crate::web_files::import_images(app),
         "material.load" => crate::web_files::import_material(app),
         "file.save" | "file.saveAs" | "file.saveCopy" => crate::web_files::save_project(app),

@@ -28,6 +28,15 @@ pub(crate) enum CliError {
     AlreadyProject(PathBuf),
     #[error("{0}")]
     Serve(std::io::Error),
+    /// A failure of the import, verify and graph commands, as they word it.
+    #[error("{0}")]
+    Message(String),
+}
+
+impl From<String> for CliError {
+    fn from(message: String) -> Self {
+        CliError::Message(message)
+    }
 }
 
 /// A path as the text the engine's commands take.

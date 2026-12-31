@@ -1,7 +1,6 @@
 //! A fill's Material section: the channel strip, the orb with the Material | Channels switch, then one slot card per channel that is on (Channels) or the fill's whole material (Material)
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -27,10 +26,10 @@ use craft::ui::value_drag::SliderFill;
 use egui::{Color32, Ui};
 use serde_json::{Value, json};
 use texturecraft_engine::Session;
-use texturecraft_engine::compose::ImageRes;
+use texturecraft_engine::compose::ImageStore;
 use texturecraft_engine::core::{
-    Channel, ChannelKind, CookResolution, Fill, LayerId, LinkParam, MaterialLink, NormalFormat, OutputResolution, Procedural, ProceduralKind, ResolutionMode,
-    Source,
+    Channel, ChannelKind, CookResolution, Fill, GraphRef, LayerId, LinkParam, MaterialLink, NormalFormat, OutputResolution, Procedural, ProceduralKind,
+    ResolutionMode, Source,
 };
 use texturecraft_engine::fill_material_cmds::whole_materials;
 use texturecraft_engine::materials::find;
@@ -44,7 +43,7 @@ use crate::dock::{anchors_below, project_effect_anchors_below, with};
 use crate::edit_merge::merged;
 use crate::fill_panel::fill_key;
 use crate::filter_rows::slider_row;
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::material_orb::orb_picture;
 use crate::orb_material::OrbMaterial;
 use crate::pattern_panel::tile_generator_sections;
@@ -173,7 +172,21 @@ fn material_rows(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Val
         }
         (None, FillMaterialMode::Material) => whole_material_card(app, ui, fill, base),
         _ => {
-            for channel in channels.into_iter().filter(|channel| on.contains(channel)) {
+            let shown: Vec<Channel> = channels.into_iter().filter(|channel| on.contains(channel)).collect();
+
+            // A graph that feeds several channels shows its parameters once
+            let mut graphs: Vec<&GraphRef> = Vec::new();
+            for channel in &shown {
+                if let Some(graph) = fill.sources.get(channel).and_then(Source::graph)
+                    && !graphs.iter().any(|other| other.shares_parameters_with(graph))
+                {
+                    graphs.push(graph);
+                    let target = with(base, json!({"channel": channel.id()}));
+                    ui.push_id(("graph", channel.id()), |ui| crate::graph_params::show(app, ui, &target, graph));
+                }
+            }
+
+            for channel in shown {
                 source_card(app, ui, &fill.source(channel), base, SourceSlot::Channel(channel), reader, false);
             }
         }
@@ -184,7 +197,7 @@ fn material_rows(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Val
 const LINK_EDITABLE: bool = cfg!(not(target_arch = "wasm32"));
 
 /// What the orb shows instead of the whole material, following the Layers panel's channel list: the channel picked there alone (None: the whole material)
-fn channel_orb_look(ui: &UiState, fill: &Fill, on: &[Channel], images: &HashMap<String, Arc<ImageRes>>) -> Option<OrbMaterial> {
+fn channel_orb_look(ui: &UiState, fill: &Fill, on: &[Channel], images: &ImageStore) -> Option<OrbMaterial> {
     (!ui.layer_material_view).then(|| OrbMaterial::of_channel(fill, ui.layer_channel, on, images))
 }
 
@@ -221,6 +234,7 @@ pub(crate) fn source_line(app: &TextureCraftApp, source: &Source) -> String {
             let name = app.session.doc.project.effect(*anchor).map_or_else(|| tr("missing").to_owned(), |(_, effect)| effect.name.clone());
             format!("{} · {name}", tr("Anchor"))
         }
+        Source::Graph(graph) => trf("Graph: {name}", &[("name", &graph.name)]),
     }
 }
 
@@ -249,8 +263,8 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
     // PLAN: `DropAction::new` needs an accept test that is `Send + Sync + 'static`; as.A14 gives `slot_takes` a plain `impl Fn(&ShelfDrag) -> bool`, so its return type takes those bounds
     let thumbs = &app.thumbs;
     let shown = DropAction::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
-        resource_picker::show(ui, slot_of.name(), Bind::given(Some(current.clone())), &tabs, thumbs, |picker| {
-            let picker = picker.field(PickerField::Card).detail(line.clone()).reveal_current(current != SourceChoice::Uniform);
+        resource_picker::show(ui, slot_of.name(), Bind::given(current.clone()), &tabs, thumbs, |picker| {
+            let picker = picker.field(PickerField::Card).detail(line.clone()).reveal_current(current != Some(SourceChoice::Uniform));
             let picker = if uniform { picker } else { picker.clear_part(tr("Clear")) };
             match reset {
                 Some(changed) => picker.reset_part(changed),
@@ -270,7 +284,7 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
     if let SourceSlot::Channel(channel) = slot_of {
         copy_settings_menu(app, ui, &picker.edit.response, base, channel);
     }
-    if let Some(choice) = picker.picked.as_ref().filter(|choice| replaces_source(source, &current, choice)) {
+    if let Some(choice) = picker.picked.as_ref().filter(|choice| replaces_source(source, current.as_ref(), choice)) {
         pick_source(app, ui, slot_of, choice.clone(), &set);
     }
     if picker.cleared {
@@ -314,7 +328,7 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
         Source::Anchor { anchor, channel, .. } if slot_of == SourceSlot::Grayscale && !crate::dock::anchor_in_mask(app, *anchor) => {
             anchor_channel_row(app, ui, base, reader, *channel);
         }
-        Source::Image { .. } | Source::ImageTiles { .. } | Source::Anchor { .. } => {}
+        Source::Image { .. } | Source::ImageTiles { .. } | Source::Anchor { .. } | Source::Graph(_) => {}
     }
 }
 
@@ -389,13 +403,13 @@ fn pick_source(app: &mut TextureCraftApp, ui: &Ui, slot_of: SourceSlot, choice: 
 
 /// Whether picking `choice` changes the slot showing `source` (its picker choice `current`): any
 /// image picked for UV tiles replaces them, though the picker shows the tiles as their first image
-pub(crate) fn replaces_source(source: &Source, current: &SourceChoice, choice: &SourceChoice) -> bool {
-    matches!(source, Source::ImageTiles { .. }) || choice != current
+pub(crate) fn replaces_source(source: &Source, current: Option<&SourceChoice>, choice: &SourceChoice) -> bool {
+    matches!(source, Source::ImageTiles { .. }) || Some(choice) != current
 }
 
-/// The picker's choice `source` is: a library alpha's image is its alpha
-pub(crate) fn source_choice(session: &Session, source: &Source) -> SourceChoice {
-    match source {
+/// The picker's choice `source` is: a library alpha's image is its alpha; a graph's output is none of the tiles
+pub(crate) fn source_choice(session: &Session, source: &Source) -> Option<SourceChoice> {
+    Some(match source {
         Source::Uniform(_) => SourceChoice::Uniform,
         Source::Procedural { pattern, .. } => SourceChoice::Procedural(pattern.kind),
         Source::Image { name, .. } => {
@@ -403,7 +417,8 @@ pub(crate) fn source_choice(session: &Session, source: &Source) -> SourceChoice 
         }
         Source::ImageTiles { tiles, .. } => SourceChoice::Image(tiles.values().next().cloned().unwrap_or_default()),
         Source::Anchor { anchor, .. } => SourceChoice::Anchor(*anchor),
-    }
+        Source::Graph(_) => return None,
+    })
 }
 
 /// The source picker's tabs: Resources (Procedurals, Textures with Import... first, Alphas in their shelf groups, Uniform) and the stack's Anchor points
@@ -438,7 +453,7 @@ fn tile(id: SourceChoice, label: &str, caption: Option<&'static str>, picture: T
 /// A uniform source: the colour bar (a click opens the picker) or the gray slider with its Invert button
 fn uniform_rows(app: &mut TextureCraftApp, ui: &mut Ui, slot_of: SourceSlot, value: [f32; 3], set: &impl Fn(Value) -> Value) {
     let label = slot_of.name();
-    if slot_of.kind() == ChannelKind::Color {
+    if matches!(slot_of.kind(), ChannelKind::Color | ChannelKind::Data) {
         if let Some(changed) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
             app.run("layer.fill.set", set(json!({"color": changed.color, "merge": changed.merge})));
         }
@@ -521,7 +536,7 @@ fn procedural_rows(
         }
         let ends = [("low", tr("Low"), low), ("high", tr("High"), high)];
         for (key, label, value) in ends {
-            if slot_of.kind() == ChannelKind::Color {
+            if matches!(slot_of.kind(), ChannelKind::Color | ChannelKind::Data) {
                 if let Some(changed) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
                     edits.push((key, json!(changed.color), changed.merge));
                 }
@@ -768,11 +783,11 @@ mod tests {
         let mut ui = UiState::default();
         let on = [Channel::BaseColor, Channel::Roughness];
 
-        let whole = OrbMaterial::of_fill(&Fill::default(), &on, &HashMap::new());
-        let starting = channel_orb_look(&ui, &Fill::default(), &on, &HashMap::new());
+        let whole = OrbMaterial::of_fill(&Fill::default(), &on, &ImageStore::default());
+        let starting = channel_orb_look(&ui, &Fill::default(), &on, &ImageStore::default());
         ui.layer_material_view = false;
         ui.layer_channel = Channel::Roughness;
-        let roughness = channel_orb_look(&ui, &Fill::default(), &on, &HashMap::new()).unwrap();
+        let roughness = channel_orb_look(&ui, &Fill::default(), &on, &ImageStore::default()).unwrap();
 
         assert!(starting.is_none(), "the list starts on Material: the whole material");
         assert_eq!(whole.alone(), None);
@@ -786,7 +801,7 @@ mod tests {
         let first = SourceChoice::Image("a.png".into());
         let single = Source::Image { name: "a.png".into(), normal_format: Default::default() };
 
-        assert!(replaces_source(&tiles, &first, &first), "the tiles' first image picked alone replaces the tiles");
-        assert!(!replaces_source(&single, &first, &first), "the image already shown stays");
+        assert!(replaces_source(&tiles, Some(&first), &first), "the tiles' first image picked alone replaces the tiles");
+        assert!(!replaces_source(&single, Some(&first), &first), "the image already shown stays");
     }
 }

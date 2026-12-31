@@ -62,7 +62,7 @@ pub(crate) enum AppPicture {
     /// The stencil overlay of an image resource.
     Stencil(Arc<ImageRes>),
     /// A texture set's ID mesh map and its width in texels, its colours as stored.
-    IdMap(Arc<Vec<f32>>, u32),
+    IdMap(Arc<texturecraft_engine::compose::Texels>, u32),
     /// A picture the user picked as an asset's preview.
     Custom(PathBuf),
     /// A brush picture of the brush panels.
@@ -146,7 +146,7 @@ impl AppThumbKey {
     }
 
     /// The preview of texture set `set`'s ID mesh map; None while it has none.
-    // PLAN: as.A9 gives `id_map(set, &Arc<Vec<f32>>)`; the map alone lacks its width, so properties-w16 passes the
+    // PLAN: as.A9 gives `id_map(set, &Arc<Texels>)`; the map alone lacks its width, so properties-w16 passes the
     // texture set's `BakedMaps`
     pub(crate) fn id_map(set: usize, baked: &BakedMaps) -> Option<Self> {
         let map = baked.maps.get(&BakedMap::Id)?;
@@ -475,7 +475,7 @@ impl ThumbSource<AppThumbKey> for AppThumbs {
                 let image = Arc::clone(image);
                 ThumbRender::Later(Box::new(move |_: &Cancel| Ok(LoadedPicture::Image(stencil_image(&image, side)))))
             }
-            AppPicture::IdMap(map, width) => ThumbRender::Ready(id_map_image(map, *width, side)),
+            AppPicture::IdMap(map, width) => ThumbRender::Ready(id_map_image(&map.to_f32(), *width, side)),
             AppPicture::Custom(file) => {
                 let file = file.clone();
                 ThumbRender::Later(Box::new(move |_: &Cancel| custom_image(&file)))
@@ -1014,7 +1014,7 @@ mod tests {
         let thumbs = thumbs();
         let dirt = Generator::new(GeneratorKind::Dirt);
         let revisions = |session: &Session| {
-            let image = Arc::clone(&session.images["plate.png"]);
+            let image = Arc::clone(session.images.get("plate.png").unwrap());
             let generator = AppThumbKey::generator_preview(1, ShelfPreview::generator_set(&dirt, &session.images));
             let image = AppThumbKey::shelf(ShelfPreview::Image("plate.png".into(), image));
             (thumbs.source.revision(&generator, &request()).get(), thumbs.source.revision(&image, &request()).get())
@@ -1077,7 +1077,7 @@ mod tests {
 
     /// A 2 × 2 ID map of one red, in a map of its own
     fn id_map() -> BakedMaps {
-        BakedMaps { resolution: 2, maps: BTreeMap::from([(BakedMap::Id, Arc::new([1.0, 0.0, 0.0].repeat(4)))]) }
+        BakedMaps { resolution: 2, maps: BTreeMap::from([(BakedMap::Id, Arc::new([1.0, 0.0, 0.0].repeat(4).into()))]) }
     }
 
     #[test]

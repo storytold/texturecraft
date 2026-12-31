@@ -21,7 +21,7 @@ struct Globals {
     shadow: vec4<f32>,   // x shadows on (1), y shadow map texel (uv), z normal offset (world units), w shadow opacity (0..1)
     material: vec4<f32>, // specular workflow, parallax occlusion, sample index, transmission IOR
     scatter: vec4<f32>,  // rgb diffuse wrap at full scatter (0 for Lambert), w write scattering light
-    fwd: vec4<f32>,      // xyz unit camera direction, w unused
+    fwd: vec4<f32>,      // xyz unit camera direction, w normal tilt per texel of an imported project's height filter
     disp: vec4<f32>,     // displacement enabled, world units per height, UV vertex spacing, mix UV normals
     refr: vec4<f32>,     // screen refraction enabled, background LOD count, world depth, dielectric F0 scale
     highlight: vec4<f32>, // rgb highlighted set's edge color in the scene (before exposure and tone mapping), a opacity
@@ -36,7 +36,7 @@ struct Globals {
     bake_neutral: vec4<f32>, // x roughness, y metallic, z AO intensity of the neutral material, w on (1)
     bake_bent_normal: vec4<f32>, // xy bent normal influence on diffuse and reflections, zw unused
     uv_rotation: vec4<f32>, // xy cosine and sine of screen CCW turn, z aspect, w Sobel (1) or sharp (0)
-    height_slope: vec4<f32>, // xy slope factors (y scales by UV grid columns over rows), zw unused
+    height_slope: vec4<f32>, // xy slope factors (y scales by UV grid columns over rows), z an imported project's height filter (0 none, 1 Sobel, 2 backward), w unused
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -465,6 +465,35 @@ fn height_slope(uv: vec2<f32>, ts: vec2<f32>, use_sobel: bool) -> vec2<f32> {
     return select(sharp, sobel, use_sobel);
 }
 
+// The height channel's tangent-space normal: the set's height to normal method over 1/16 of a block, or an imported
+// project's measured 3×3 Sobel or backward differences at its measured slope (the project's rule, as texture export)
+fn height_normal_at(uv: vec2<f32>, ts: vec2<f32>, dims: vec2<f32>, strength: vec2<f32>, use_sobel: bool) -> vec3<f32> {
+    let height_filter = i32(g.height_slope.z + 0.5);
+    var slope = height_slope(uv, ts, use_sobel);
+    var per_unit = 1.0 / 16.0;
+    if (height_filter == 1) {
+        let r = textureSample(t_height, samp, uv + vec2<f32>(ts.x, 0.0)).r;
+        let l = textureSample(t_height, samp, uv - vec2<f32>(ts.x, 0.0)).r;
+        let d = textureSample(t_height, samp, uv + vec2<f32>(0.0, ts.y)).r;
+        let u = textureSample(t_height, samp, uv - vec2<f32>(0.0, ts.y)).r;
+        let ru = textureSample(t_height, samp, uv + vec2<f32>(ts.x, -ts.y)).r;
+        let rd = textureSample(t_height, samp, uv + ts).r;
+        let lu = textureSample(t_height, samp, uv - ts).r;
+        let ld = textureSample(t_height, samp, uv + vec2<f32>(-ts.x, ts.y)).r;
+        slope = vec2<f32>(ru + 2.0 * r + rd - lu - 2.0 * l - ld, ld + 2.0 * d + rd - lu - 2.0 * u - ru) / 8.0;
+    } else if (height_filter == 2) {
+        let c = textureSample(t_height, samp, uv).r;
+        let l = textureSample(t_height, samp, uv - vec2<f32>(ts.x, 0.0)).r;
+        let u = textureSample(t_height, samp, uv - vec2<f32>(0.0, ts.y)).r;
+        slope = vec2<f32>(c - l, c - u);
+    }
+    if (height_filter != 0) {
+        per_unit = g.fwd.w;
+    }
+    let k = strength * dims * per_unit * tile_scale(uv);
+    return normalize(vec3<f32>(-slope.x * k.x, slope.y * k.y, 1.0));
+}
+
 fn shade_mesh(i: VOut, front: bool) -> Shaded {
     var n_geo = normalize(i.nrm);
     if (!front) {
@@ -512,10 +541,8 @@ fn shade_mesh(i: VOut, front: bool) -> Shaded {
     let hgt = textureSample(t_height, samp, uv);
     let hc = hgt.r;
 
-    // Match export's 45° slope for unit height across 1/16 of a block
-    let k = set_height.strength * set_height.in_normal * dims * vec2<f32>(1.0, set_height.y_factor) / 16.0 * tile_scale(uv);
-    let slope = height_slope(uv, ts, set_height.use_sobel > 0.5);
-    let n_height = normalize(vec3<f32>(-slope.x * k.x, slope.y * k.y, 1.0));
+    let k = set_height.strength * set_height.in_normal * vec2<f32>(1.0, set_height.y_factor);
+    let n_height = height_normal_at(uv, ts, dims, k, set_height.use_sobel > 0.5);
 
     // The Normal texture holds the signed normal in half floats (flat is exactly +z)
     var n_detail = clamp(nrm_s, vec3<f32>(-1.0), vec3<f32>(1.0));
@@ -756,10 +783,7 @@ fn fs_uv(i: VOut) -> @location(0) vec4<f32> {
         // The tangent-space normal the shading uses: the height slope turned by the normal channel
         let dims = vec2<f32>(textureDimensions(t_height));
         let ts = 1.0 / dims;
-        let k = g.mode.z * g.disp.w * dims * g.height_slope.xy / 16.0 * tile_scale(i.uv);
-        let slope = height_slope(i.uv, ts, g.uv_rotation.w > 0.5);
-        let n_height = normalize(vec3<f32>(-slope.x * k.x, slope.y * k.y, 1.0));
-
+        let n_height = height_normal_at(i.uv, ts, dims, g.mode.z * g.disp.w * g.height_slope.xy, g.uv_rotation.w > 0.5);
         var n_detail = clamp(textureSample(t_nrm, samp, i.uv).rgb, vec3<f32>(-1.0), vec3<f32>(1.0));
         n_detail.y *= g.mode.w;
         return raw_out(rnm(n_height, normalize(n_detail)) * 0.5 + 0.5);

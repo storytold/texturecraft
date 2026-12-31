@@ -82,3 +82,10 @@ is derived from another product's presets, shaders, materials or images.
 The [modal file-drop test](crates/ui-egui/tests/it/modal_dialogs.rs) generates its temporary
 `.tcraft` input with TextureCraft's `sample_session(256, 64)` and serializes it with
 `to_project_bytes`. The generated project is original TextureCraft content (MIT OR Apache-2.0).
+
+## Code derived from other projects
+
+| Path | What | Author | Source | License |
+|---|---|---|---|---|
+| Shared SPP reader and material graph runtime in craft-libs | SPP project reading and graph decompilation by xilefenko. The graph runtime is derived from [PiJellyPin/MaterialCraft](https://github.com/PiJellyPin/MaterialCraft). The shared crates retain the original notices. | xilefenko, PiJellyPin and contributors | [Original importer PR #521](https://github.com/storytold/texturecraft/pull/521) | MIT OR Apache-2.0 |
+| `crates/compose/src/placed/warp.rs` (`BezierMesh`) | The Bézier patch evaluation of the warp projection, copied and generalised to 3D control points with derivatives | ArtCraft Team and the PhotoCraft contributors | PhotoCraft, `crates/geom/src/warp.rs` (revision 5f65579) | MIT OR Apache-2.0 |

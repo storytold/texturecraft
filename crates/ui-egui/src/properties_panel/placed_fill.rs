@@ -82,6 +82,10 @@ pub(crate) fn placed_fill_properties(
                 }
                 Source::Image { .. } | Source::ImageTiles { .. } => projection_editor(app, ui, projection, id),
                 Source::Uniform(_) | Source::Procedural { .. } => Vec::new(),
+                Source::Graph(graph) => {
+                    crate::graph_params::show(app, ui, &base, graph);
+                    Vec::new()
+                }
             };
             if no_anchors {
                 Text::new(tr("Add an anchor point to a layer below to use its stack as a mask.")).shade(Shade::Muted).show(ui);
@@ -146,7 +150,7 @@ fn projection_transform(app: &mut TextureCraftApp, ui: &mut Ui, projection: &Pro
         | Projection::Spherical { uv, .. }
         | Projection::Cylindrical { uv, .. }
         | Projection::Warp { uv, .. } => (uv.tiling, uv.rotation, uv.offset, "uvOffset"),
-        Projection::UvTile => return Vec::new(),
+        Projection::UvTile | Projection::Placed(_) => return Vec::new(),
     };
 
     let mut edits = Vec::new();
@@ -161,7 +165,7 @@ fn projection_transform(app: &mut TextureCraftApp, ui: &mut Ui, projection: &Pro
             edits.extend(offset_sliders(ui, AXES, *offset).into_iter().map(|(offset, merge)| json!({"offset": offset, "merge": merge})));
         }
         Projection::Spherical { scale, .. } | Projection::Cylindrical { scale, .. } => edits.extend(world_scale(ui, *scale)),
-        Projection::Uv { .. } | Projection::UvTile | Projection::Warp { .. } => {}
+        Projection::Uv { .. } | Projection::UvTile | Projection::Warp { .. } | Projection::Placed(_) => {}
     }
     edits
 }

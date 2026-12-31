@@ -253,8 +253,13 @@ fn channel_list(ui: &mut Ui, ts: usize, set: &TextureSet) -> Vec<Edit> {
     List::new(tr("Channel formats")).select(SelectMode::None).natural_height(true).show_items(ui, &source, &mut |key: &usize, _| {
         let (_, channel, format) = rows[*key];
         let name = tr(channel.label());
+        // The set's own name for the channel comes first
+        let shown = match set.channel_names.get(&channel) {
+            Some(own) => format!("{own} ({name})"),
+            None => name.to_string(),
+        };
         let gear = IconButton::new(IconId::new("settings")).label(trf("{channel} format", &[("channel", &name)]));
-        let mut row = ListRow::new(name).strong(true).layer(true).detail(format.label()).trailing_field(gear, move |out| {
+        let mut row = ListRow::new(shown).strong(true).layer(true).detail(format.label()).trailing_field(gear, move |out| {
             gear_sink.borrow_mut().push((channel, format, out.response.clone()));
         });
         let remove = IconButton::new(IconId::new("close")).label(trf("Remove {channel}", &[("channel", &name)]));

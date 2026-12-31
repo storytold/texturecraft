@@ -228,16 +228,17 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
         },
     );
 
-    let opacity_fields = |settings: &BrushSettings| (settings.flow, settings.opacity);
+    let opacity_fields = |settings: &BrushSettings| (settings.flow, settings.opacity, settings.min_flow);
     band(
         ui,
         &queue,
         "Opacity",
         true,
         opacity_fields(&brush) != opacity_fields(&defaults),
-        json!({"flow": percent(defaults.flow), "opacity": percent(defaults.opacity)}),
+        json!({"flow": percent(defaults.flow), "opacity": percent(defaults.opacity), "minFlow": percent(defaults.min_flow)}),
         |ui| {
             percent_slider(ui, &queue, "Flow", "flow", brush.flow, FRACTION_PERCENT);
+            percent_slider(ui, &queue, "Minimum flow (%)", "minFlow", brush.min_flow, FRACTION_PERCENT);
             percent_slider(ui, &queue, "Stroke opacity", "opacity", brush.opacity, FRACTION_PERCENT);
         },
     );

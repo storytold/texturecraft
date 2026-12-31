@@ -5,23 +5,26 @@
 mod draw_placement;
 mod evaluation_inputs;
 mod layers_at;
+mod outside;
 pub(crate) mod thumbnail;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::prelude::*;
 use texturecraft_core::{
-    AnisotropicKuwahara, BakedMap, Bevel, BevelSmooth, BlendMode, BlockScales, Channel, ChannelFormat, ChannelKind, ColorMatch, CompareSource, ContentsOffset,
-    CurvatureDetail, CurvatureMode, Effect, EffectKind, FLAT_CURVATURE, Fill, Filter, Filtering, Generator, GeneratorGlobal, GeneratorKind,
-    GrayscaleConversionParameters, HeightMask, HeightToNormal, HeightToNormalMethod, HighpassSpace, ImageInput, KindControls, Layer, LayerId, LayerKind, Mask,
-    MaskBackground, MaskOutline, Mirror, NormalFormat, PreparedColorMatch, PreparedGradient, Project, Projection, RepeatMode, Sampling, SectionParameters,
-    ShapeCrop, Source, SourceColorMode, SourceSlopeBlur, SourceWarp, StylizedShading, TargetColorMode, TextureSet, TileGrid, TileTransform, WarpSourceMode,
-    WearParameters, blend1, blend3, lum, mix3, per_unit, posterize,
+    AnisotropicKuwahara, BakedMap, Bevel, BevelSmooth, BlendMode, BlockScales, Channel, ChannelFormat, ChannelKind, ColorMatch, CompareSource, CompositeRules,
+    ContentsOffset, CurvatureDetail, CurvatureMode, Effect, EffectKind, FLAT_CURVATURE, Fill, Filter, Filtering, Generator, GeneratorGlobal, GeneratorKind,
+    GeometryMask, GraphInput, GraphRef, GrayscaleConversionParameters, HeightMask, HeightToNormal, HeightToNormalMethod, HighpassSpace, ImageInput,
+    KindControls, Layer, LayerId, LayerKind, Mask, MaskBackground, MaskOutline, MinifiedReads, Mirror, NormalFormat, PlacedProjection, PreparedColorMatch,
+    PreparedGradient, Project, Projection, RepeatMode, Sampling, SectionParameters, ShapeCrop, SharedUvs, Source, SourceColorMode, SourceSlopeBlur, SourceWarp,
+    StylizedShading, TargetColorMode, TextureSet, TileGrid, TileTransform, UvPaddingMode, WarpSourceMode, WearParameters, blend1, blend3, lum, mix3, per_unit,
+    posterize,
+    rules::{BlendRules, mix_over},
 };
 use texturecraft_geom::glam::{Vec2, Vec3};
-use texturecraft_geom::{Mesh, NO_TRI, Surface, UvGBuffer};
+use texturecraft_geom::{Mesh, NO_TRI, SharedTexel, Surface, UvGBuffer};
 use texturecraft_texel::{TILE, TILE_AREA, TileImage, from_u16, noise, to_u16, to_u16_signed};
 
 use crate::ProjectorDepthCache;
@@ -30,17 +33,20 @@ use crate::curvature_sizes::{CurvatureSizes, LEVEL_RADII};
 use crate::dripping_rust;
 use crate::effect_histogram::EffectHistogram;
 use crate::environment_sh::EnvironmentSh;
+use crate::field_cache::SetFieldCache;
 use crate::fill_copies::FillCopies;
 use crate::fill_copy::FillCopy;
 use crate::fill_depth::FillDepth;
 use crate::fill_place::FillPlace;
 use crate::flatten_folder_error::FlattenFolderError;
 use crate::generator_maps::GeneratorMaps;
+use crate::graphs::{self, Cooked, Given, GraphStore, GraphUse, RenderEnv, TileCook};
 use crate::held_fields::HeldFields;
 use crate::mask_gray::MaskGray;
 use crate::micro_detail::AnchorHeights;
-use crate::pattern::{Coords, image_samples, mesh_frame, pattern_pixels, placement, procedural_in, world_noise};
+use crate::pattern::{Coords, image_samples_with_rules, mesh_frame, pattern_pixels, placement, procedural_in, world_noise};
 use crate::pattern_context::PatternContext;
+use crate::placed::{self, Taps};
 use crate::projector_cover::{framed_cover, projector_cover, projector_covers_all};
 use crate::sections;
 use crate::shape_distance::distance_filter;
@@ -55,8 +61,33 @@ use crate::wear_inputs::WearInputs;
 use draw_placement::DrawPlacement;
 use evaluation_inputs::EvaluationInputs;
 pub use layers_at::layers_at;
+use outside::Outside;
+use texturecraft_graph::tex::Tex;
 
 const NCH: usize = Channel::ALL.len();
+
+/// [`Channel::default_value`] of every channel, by its index: a texel reads them for every folder it composites, and
+/// the call showed in profiles
+const DEFAULTS: [[f32; 3]; NCH] = {
+    let mut d = [[0.0; 3]; NCH];
+    let mut i = 0;
+    while i < NCH {
+        d[i] = Channel::ALL[i].default_value();
+        i += 1;
+    }
+    d
+};
+
+thread_local! {
+    /// Anchor buffers of the texels done on this thread, for the next ones: every texel records its anchors afresh,
+    /// and growing a new buffer for each showed in profiles
+    static ANCHOR_BUFFERS: std::cell::RefCell<Vec<Vec<(LayerId, Acc, bool)>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The same for the channels texels put aside ([`Texel::saved`])
+    static SAVED_BUFFERS: std::cell::RefCell<Vec<Vec<Saved>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A channel of the stack put aside: its index, value and coverage.
+type Saved = (usize, [f32; 3], f32);
 
 /// Coverage past which a symmetric fill's remaining copies would not show under the ones above
 const COVERED: f32 = 0.9999;
@@ -67,8 +98,49 @@ const SEAM_JUMP_SHARE: f32 = 0.25;
 /// Narrowest extent of the mesh's bounds a position is normalised across
 const MIN_BOUNDS_EXTENT: f32 = 1e-6;
 
-/// Stack values being composited, per channel.
-type Acc = [[f32; 3]; NCH];
+/// Stack values being composited, per channel, with the coverage each holds. Only the measured blend rules
+/// ([`BlendRules::Measured`]) read the coverage: there a layer's mode applies only where something is below, and a
+/// folder that does not pass through composites its children from nothing. It reads as the values alone.
+#[derive(Clone, Copy)]
+struct Acc {
+    v: [[f32; 3]; NCH],
+    cov: [f32; NCH],
+}
+
+impl Acc {
+    /// The channel defaults, covering nothing.
+    fn defaults() -> Acc {
+        Acc { v: DEFAULTS, cov: [0.0; NCH] }
+    }
+
+    /// What an anchor point inside a mask records: the mask's value on every channel, fully covered.
+    fn uniform(value: f32) -> Acc {
+        Acc { v: [[value; 3]; NCH], cov: [1.0; NCH] }
+    }
+
+    /// What an effect layer's channel `c` starts from ([`starts_from_below`]): the stack's shown value and its
+    /// coverage. None on other channels.
+    fn below(&self, c: &ChanPlan) -> Option<([f32; 3], f32)> {
+        if !c.from_below {
+            return None;
+        }
+        Some((*self.v.get(c.ch)?, self.cov.get(c.ch).copied().unwrap_or(0.0)))
+    }
+}
+
+impl std::ops::Deref for Acc {
+    type Target = [[f32; 3]; NCH];
+
+    fn deref(&self) -> &Self::Target {
+        &self.v
+    }
+}
+
+impl std::ops::DerefMut for Acc {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.v
+    }
+}
 
 /// What the live stroke's stencil lets through at a texel ([`Stencil::paint_world`])
 type StencilPaint = Option<(Option<[f32; 3]>, f32)>;
@@ -202,6 +274,8 @@ pub struct Inputs<'a> {
     pub preview: Option<&'a StrokePreview>,
     /// Imported image resources (fill sources).
     pub images: &'a ImageStore,
+    /// Graph texts and cooked graph outputs (graph sources and effects).
+    pub graphs: &'a GraphStore,
     /// Mesh bounds, for scale-independent procedural coordinates.
     pub bounds: (Vec3, Vec3),
 }
@@ -223,6 +297,104 @@ impl Inputs<'_> {
         let (cols, rows) = self.tile_grid().map_or((1, 1), |g| (g.cols.max(1), g.rows.max(1)));
         [self.gbuf.width / cols, self.gbuf.height / rows]
     }
+
+    /// What graphs of this set are rendered with.
+    fn render_env(&self) -> RenderEnv<'_> {
+        RenderEnv { baked: self.baked, images: self.images, size: RenderEnv::size_for(self.block_size().into(), self.tile_grid().is_some()), signed: false }
+    }
+
+    /// The cook graph `g` shows for layer or effect `id` (read for `channel`) through `projection`; None for a graph
+    /// that reads the stack (computed with the neighbourhood fields) or that could not be rendered. A graph reading the
+    /// mesh (its baked maps or the UV mask) laid on 1:1 on a set of several UV tiles is cooked tile by tile, each tile
+    /// at its own side with its own maps and mask, as the reference app computes each tile as a texture of its own (a
+    /// distance to an island's border is a share of the tile, and no island of another tile is near).
+    fn static_cook(&self, id: LayerId, channel: Option<Channel>, g: &GraphRef, projection: &Projection) -> Option<Arc<Cooked>> {
+        if g.reads_stack() {
+            return None;
+        }
+        let use_ = GraphUse { set: self.ts, id, channel };
+        let size = (self.gbuf.width, self.gbuf.height);
+        let count = self.tile_grid().map_or(1, |grid| grid.cols * grid.rows);
+        let tiles = cooked_per_uv_tile(g, projection, count).then(|| uv_tiles_in(self, (0, 0, size.0, size.1))).flatten();
+        if let Some(tiles) = tiles {
+            let tiles: Vec<TileCook> = tiles.into_iter().map(|tile| tile_cook(self, g, &[], (0, 0, size.0), tile)).collect();
+            return self.graphs.cook_tiles_for(use_, g, &self.render_env(), size, &tiles);
+        }
+        let env = self.render_env();
+        let given = self.mesh_given(g, (0, 0, size.0, size.1), env.size);
+        self.graphs.cook_for(use_, g, &env, &given)
+    }
+
+    /// What graph `g` reads of the mesh itself (the UV mask, the surface's position) over atlas region `(x0, y0, w, h)`, by
+    /// its slot of a cook's `given`.
+    fn mesh_given(&self, g: &GraphRef, region: (u32, u32, u32, u32), size: [usize; 2]) -> Vec<(u32, Tex)> {
+        let mask = g.reads_uv_mask().then(|| (graphs::UV_MASK_GIVEN, self.uv_mask(region, size)));
+        let position = g.reads_mesh_position().then(|| (graphs::MESH_POSITION_GIVEN, self.mesh_position(region, size)));
+        mask.into_iter().chain(position).collect()
+    }
+
+    /// Where the set's surface is over atlas region `(x0, y0, w, h)` at `across` × `down` (nearest texel), in the mesh's
+    /// coordinates: the last triangle's where several cover the texel's centre (measured on parts sharing their UVs: the
+    /// surface nearest to the origin gave the noise of another copy), 0 where none does.
+    fn mesh_position(&self, (x0, y0, w, h): (u32, u32, u32, u32), [across, down]: [usize; 2]) -> Tex {
+        let g = self.gbuf;
+        let texel = |i: usize| {
+            let x = x0 + ((i % across) as u64 * u64::from(w) / across as u64) as u32;
+            let y = y0 + ((i / across) as u64 * u64::from(h) / down as u64) as u32;
+            let surface = (x < g.width).then(|| g.surface_last(self.mesh, (y * g.width + x) as usize)).flatten();
+            surface.map_or([0.0, 0.0, 0.0, 1.0], |s| [s.pos.x, s.pos.y, s.pos.z, 1.0])
+        };
+        Tex { w: across, h: down, px: (0..across * down).map(texel).collect() }
+    }
+
+    /// The set's UV mask over atlas region `(x0, y0, w, h)` at `across` × `down` (nearest texel): white where one of its
+    /// triangles covers the texel's centre, black elsewhere.
+    fn uv_mask(&self, (x0, y0, w, h): (u32, u32, u32, u32), [across, down]: [usize; 2]) -> Tex {
+        let g = self.gbuf;
+        let px = (0..across * down)
+            .map(|i| {
+                let x = x0 + ((i % across) as u64 * u64::from(w) / across as u64) as u32;
+                let y = y0 + ((i / across) as u64 * u64::from(h) / down as u64) as u32;
+                let on = x < g.width && g.tri.get((y * g.width + x) as usize).is_some_and(|t| *t != NO_TRI);
+                if on { [1.0, 1.0, 1.0, 1.0] } else { [0.0, 0.0, 0.0, 1.0] }
+            })
+            .collect();
+        Tex { w: across, h: down, px }
+    }
+}
+
+/// The sides of a texel `side` wide in an image it lies straight in.
+fn square(side: f32) -> [Vec2; 2] {
+    [Vec2::new(side, 0.0), Vec2::new(0.0, side)]
+}
+
+/// Whether `projection` lays an image on 1:1: each texel reads its own texel of an image as large as the working atlas.
+pub fn laid_one_to_one(projection: &Projection) -> bool {
+    matches!(projection, Projection::Uv { scale, rotation, offset } if *scale == [1.0, 1.0] && *rotation == 0.0 && *offset == [0.0, 0.0])
+}
+
+/// Whether graph `g`, laid on through `projection` on a set of `tiles` UV tiles, is cooked tile by tile (see
+/// `Inputs::static_cook`): read 1:1 on several tiles, it reads the mesh (a baked map, the UV mask or the surface's position).
+fn cooked_per_uv_tile(g: &GraphRef, projection: &Projection, tiles: u32) -> bool {
+    tiles > 1 && laid_one_to_one(projection) && (reads_mesh(g) || g.inputs.values().any(|i| matches!(i, GraphInput::Baked(_))))
+}
+
+/// Whether the cook of graph `g` (reading nothing of the stack), laid on through `projection` on a set of `tiles` UV
+/// tiles, is made from what only the compositor knows (the set's UV mask or surface position, or each UV tile's baked maps): the GPU reads
+/// the cook its use notes, as it does a graph reading the stack's.
+pub fn cooked_by_compositor(g: &GraphRef, projection: &Projection, tiles: u32) -> bool {
+    reads_mesh(g) || cooked_per_uv_tile(g, projection, tiles)
+}
+
+/// Whether the cook of graph `g`, laid on through `projection` on a set of `tiles` UV tiles, holds the set's whole atlas,
+/// each tile's own cook where the tile sits; any other is one render every UV tile shows whole.
+pub fn cook_spans_atlas(g: &GraphRef, projection: &Projection, tiles: u32) -> bool {
+    g.reads_stack() || cooked_per_uv_tile(g, projection, tiles)
+}
+
+/// Whether `g` reads what the compositor draws from the mesh (`Inputs::mesh_given`).
+fn reads_mesh(g: &GraphRef) -> bool {
+    g.reads_uv_mask() || g.reads_mesh_position()
 }
 
 /// The composited channels of one texture set.
@@ -270,6 +442,15 @@ pub fn all_tiles(width: u32, height: u32) -> Vec<(u32, u32)> {
     (0..ny).flat_map(|y| (0..nx).map(move |x| (x, y))).collect()
 }
 
+/// The surface under every texel of a texture set, [`Inputs::gbuf`]: where UVs overlap, the one the project's rules give.
+pub fn uv_surfaces(mesh: &Mesh, material: usize, (width, height): (u32, u32), rules: CompositeRules) -> texturecraft_geom::Result<UvGBuffer> {
+    let shared = match rules.shared_uvs {
+        SharedUvs::Native => SharedTexel::Last,
+        SharedUvs::NearestToOrigin => SharedTexel::NearestToOrigin,
+    };
+    texturecraft_geom::build_shared_uv_gbuffer(mesh, material, width, height, shared)
+}
+
 /// Tiles that hold at least one covered texel.
 pub fn covered_tiles(gbuf: &UvGBuffer) -> Vec<(u32, u32)> {
     let (tw, th) = (gbuf.width.div_ceil(TILE), gbuf.height.div_ceil(TILE));
@@ -302,6 +483,14 @@ struct ChanPlan<'a> {
     /// A content neighbourhood filter precomputed over the region: continue the effects after
     /// effect `.0` starting from the field's value.
     start: Option<(usize, &'a Field)>,
+    /// The cook of a fill's graph source on this channel.
+    graph: Option<Arc<Cooked>>,
+    /// An effect layer's channel ([`starts_from_below`]): its content starts from the stack below it.
+    from_below: bool,
+    /// The project's blend rules.
+    rules: BlendRules,
+    /// The channel stores 0..1 (the measured rules clamp blends to it before the opacity).
+    unit: bool,
 }
 
 enum Content<'a> {
@@ -346,6 +535,10 @@ struct EffectPlan<'a> {
     input: Option<Source>,
     /// Custom stops shared across tile plans and channels
     gradient: Option<Arc<PreparedGradient>>,
+    /// The cook of a graph effect, or of a fill effect's graph source on the channel planned.
+    graph: Option<Arc<Cooked>>,
+    /// The effect acts on the content channel planned ([`Effect::acts_on`]); always true in a mask.
+    acts: bool,
 }
 
 impl EffectPlan<'_> {
@@ -376,25 +569,87 @@ struct MaskPlan<'a> {
 
 /// A layer's mask (one value per texel) or one content channel (straight value and coverage)
 /// after its last neighbourhood filter, over a texel region.
+#[derive(Clone)]
 pub struct Field {
     x0: u32,
     y0: u32,
     w: u32,
     h: u32,
     comps: usize,
-    data: Vec<f32>,
+    data: FieldData,
+    /// A content field held as one grey value beside the coverage (see [`Field::compact`]): read back as three.
+    grey: bool,
     /// Intermediate mask stages needed by anchors, owned by this drawn layer's final field.
-    anchor_stages: Vec<(usize, Field)>,
+    anchor_stages: Vec<(usize, Arc<Field>)>,
+    /// The same whatever tiles are composited, and exact (its graph was cooked): a composite may keep it for every
+    /// block (see [`SetFieldCache`]).
+    shared: bool,
+}
+
+/// A field's values: floats while it is made; once it covers the whole set, 16-bit steps of 0..1 when every value
+/// lies there (see [`Field::compact`]).
+#[derive(Clone)]
+enum FieldData {
+    F32(Vec<f32>),
+    U16(Vec<u16>),
+}
+
+impl FieldData {
+    fn bytes(&self) -> usize {
+        match self {
+            FieldData::F32(d) => d.len() * 4,
+            FieldData::U16(d) => d.len() * 2,
+        }
+    }
 }
 
 impl Field {
-    fn get(&self, x: u32, y: u32) -> Option<&[f32]> {
+    /// Bytes the field holds.
+    pub(crate) fn bytes(&self) -> usize {
+        self.data.bytes() + self.anchor_stages.iter().map(|(_, stage)| stage.bytes()).sum::<usize>()
+    }
+
+    /// Holds the values as 16-bit steps of 0..1 when every value lies there (a field that covers the whole set, one
+    /// per layer and channel that reads the stack through a graph, is 268 MB at 4096 as floats): half the memory, each
+    /// value within 1/131070 of what it was. A field with any value outside 0..1 stays floats. A content field whose
+    /// three components are the same at every texel (a grey channel's) keeps one of them beside the coverage first:
+    /// half again, exactly.
+    fn compact(&mut self) {
+        if self.comps == 4
+            && !self.grey
+            && let FieldData::F32(d) = &self.data
+            && d.as_chunks::<4>().0.iter().all(|t| t[0].to_bits() == t[1].to_bits() && t[1].to_bits() == t[2].to_bits())
+        {
+            self.data = FieldData::F32(d.as_chunks::<4>().0.iter().flat_map(|t| [t[0], t[3]]).collect());
+            self.comps = 2;
+            self.grey = true;
+        }
+        if let FieldData::F32(d) = &self.data
+            && d.iter().all(|v| (0.0..=1.0).contains(v))
+        {
+            self.data = FieldData::U16(d.iter().map(|v| (v * 65535.0).round() as u16).collect());
+        }
+    }
+
+    fn index(&self, x: u32, y: u32) -> Option<usize> {
         if x < self.x0 || y < self.y0 || x >= self.x0 + self.w || y >= self.y0 + self.h {
             return None;
         }
+        Some(((y - self.y0) * self.w + (x - self.x0)) as usize)
+    }
 
-        let i = ((y - self.y0) * self.w + (x - self.x0)) as usize * self.comps;
-        self.data.get(i..i + self.comps)
+    /// The texel's `comps` values (zeros past them).
+    fn get(&self, x: u32, y: u32) -> Option<[f32; 4]> {
+        let i = self.index(x, y)? * self.comps;
+        let mut out = [0.0; 4];
+        match &self.data {
+            FieldData::F32(d) => out.iter_mut().zip(d.get(i..i + self.comps)?).for_each(|(o, v)| *o = *v),
+            FieldData::U16(d) => out.iter_mut().zip(d.get(i..i + self.comps)?).for_each(|(o, v)| *o = f32::from(*v) / 65535.0),
+        }
+        if self.grey {
+            out = [out[0], out[0], out[0], out[1]];
+        }
+        Some(out)
     }
 }
 
@@ -420,10 +675,10 @@ impl FieldKey {
         if instance != 0
             && let Some(field) = fields.get(&self.in_instance(instance))
         {
-            return Some(field);
+            return Some(field.as_ref());
         }
 
-        fields.get(&self)
+        fields.get(&self).map(Arc::as_ref)
     }
 
     /// The key of layer `id`'s mask field under the folders' offset `around`
@@ -437,7 +692,7 @@ impl FieldKey {
     }
 }
 
-pub type Fields = HashMap<FieldKey, Field>;
+pub type Fields = HashMap<FieldKey, Arc<Field>>;
 
 /// How a neighbourhood filter reads around a texel
 #[derive(Clone, Copy)]
@@ -464,6 +719,8 @@ enum Op {
     Edge,
     /// Average downhill along a noise height field
     Slope { scale: f32, seed: u32 },
+    /// A graph reading the stack: rendered from the whole texture set ([`graph_region`]).
+    Graph,
     /// Box blurs, then the effect's own point filter on the blurred value (a gradient's Blur Intensity)
     PreBlur,
     /// A halo from the box blur of the shapes, laid around (or inside) them
@@ -511,7 +768,7 @@ fn neighbourhood_filters(effects: &[Effect], res: u32, channel: Option<Channel>)
         .iter()
         .filter(|effect| effect.visible)
         .enumerate()
-        .filter(move |(_, effect)| channel.is_none_or(|channel| effect.blend_of(Some(channel)).mode != BlendMode::Disable))
+        .filter(move |(_, effect)| channel.is_none_or(|channel| effect.acts_on(channel) && effect.blend_of(Some(channel)).mode != BlendMode::Disable))
         .filter_map(move |(index, effect)| match &effect.kind {
             EffectKind::Filter(Filter::Blur { radius, .. }) if *radius > 0.0 => Some((index, texels(*radius), Op::Blur(None))),
             EffectKind::Filter(Filter::Sharpen { amount }) => {
@@ -591,16 +848,22 @@ fn neighbourhood_filters(effects: &[Effect], res: u32, channel: Option<Channel>)
             EffectKind::Filter(Filter::SlopeBlur { radius, scale, seed, divider }) if *radius > 0.0 => {
                 Some((index, texels(divided(*radius, *divider)), Op::Slope { scale: *scale, seed: *seed }))
             }
+
+            // Reads the whole set: the radius is clamped to the set's longest side
+            EffectKind::Graph { graph, .. } if graph.reads_stack() && channel.is_none_or(|channel| graph.output_for(channel).is_some()) => {
+                Some((index, f32::MAX, Op::Graph))
+            }
             _ => None,
         })
 }
+
+/// The resolution neighbourhood effects are probed at when only whether they read neighbours matters.
+const NEIGHBOUR_PROBE_RESOLUTION: u32 = 2048;
 
 /// Whether any mask or content effect in a texture set reads neighbouring texels. Includes
 /// filters, blurred generators and reduced-resolution generators. Hidden layers and disabled
 /// masks count too, so partial invalidation remains conservative.
 pub fn stack_reads_neighbours(project: &Project, texture_set_index: usize) -> bool {
-    const NEIGHBOUR_PROBE_RESOLUTION: u32 = 2048;
-
     let Some(set) = project.texture_sets.get(texture_set_index) else {
         return false;
     };
@@ -627,6 +890,14 @@ pub fn painted_tile_margin(project: &Project, ts: usize, target: PaintTarget) ->
         let lit = layer.content_effects.iter().any(|effect| effect.visible && lights_material(&effect.kind));
         if layer.reads_stack() || lit {
             return (!stack_reads_neighbours(project, ts)).then_some(0);
+        }
+        // A passthrough layer's filter acts on the stack below it, painted pixels included
+        if project.rules.blend.is_measured()
+            && owner != layer.id
+            && layer.channels.values().any(|blend| blend.mode == BlendMode::Passthrough)
+            && neighbourhood(&layer.content_effects, NEIGHBOUR_PROBE_RESOLUTION).is_some()
+        {
+            return None;
         }
 
         if owner == layer.id {
@@ -875,7 +1146,8 @@ fn gather(
                 | Op::Halo
                 | Op::Shadow { .. }
                 | Op::Outline(_)
-                | Op::Distance => {}
+                | Op::Distance
+                | Op::Graph => {}
             }
             if acc[4] > MIN_READ_WEIGHT
                 && let Some(px) = line.get_mut(col * comps..(col + 1) * comps)
@@ -921,7 +1193,7 @@ fn input_colors(
                     texel.anchors_below(&anchors, draw);
                 }
 
-                *pixel = texel.source(source, &Projection::default(), Sampling::default(), ChannelKind::Color);
+                *pixel = texel.source(source, &Projection::default(), Sampling::default(), ChannelKind::Color, None);
             }
         }
     });
@@ -1462,6 +1734,61 @@ fn below_plan<'a>(
     stack_plan_below(inp, draw, channels, (tile_x, tile_y), fields)
 }
 
+/// The channels of `channels` the stack below a draw evaluates for `job` and the anchor points `asked`: the job's
+/// own channel, the asked anchors' channels, and what those read across channels, closed over: a channel's fill or
+/// material source reading an anchor point on another channel adds it, and what masks, height masks, effects laid on
+/// every channel and their image inputs read is added whichever channel is evaluated. Every channel where a layer
+/// lights its base colour by its material. The others would come out of the stack unread, so leaving them out changes
+/// nothing.
+fn below_channels(project: &Project, ts: usize, channels: &[Channel], job: Job, asked: &[(LayerId, Channel)]) -> Vec<Channel> {
+    let Ok(set) = project.texture_set(ts) else { return channels.to_vec() };
+    let anchor_channel = |source: &Source| match source {
+        Source::Anchor { channel, .. } => Some(*channel),
+        _ => None,
+    };
+    let layers: Vec<&Layer> = project.render_tree(&set.stack).iter().filter_map(|id| project.layers.get(id)).collect();
+    if layers.iter().any(|layer| layer.content_effects.iter().any(|effect| lights_material(&effect.kind))) {
+        return channels.to_vec();
+    }
+
+    let mut wanted: Vec<Channel> = asked.iter().map(|(_, channel)| *channel).collect();
+    if let Job::Content(channel) = job {
+        wanted.push(channel);
+    }
+    let mut per_channel: Vec<(Channel, Channel)> = Vec::new();
+    for layer in &layers {
+        if layer.height_mask.enabled {
+            wanted.push(Channel::Height);
+        }
+        if let LayerKind::Fill(fill) = &layer.kind {
+            per_channel.extend(fill.sources.iter().filter_map(|(channel, source)| Some((*channel, anchor_channel(source)?))));
+        }
+        for effect in layer.mask.iter().flat_map(|mask| mask.effects.iter()).chain(&layer.content_effects) {
+            wanted.extend(effect.inputs.values().filter_map(anchor_channel));
+            match &effect.kind {
+                EffectKind::Material(fill) => {
+                    per_channel.extend(fill.sources.iter().filter_map(|(channel, source)| Some((*channel, anchor_channel(source)?))));
+                }
+                EffectKind::Compare { channel, .. } => wanted.push(*channel),
+                kind => {
+                    wanted.extend(kind.anchors_read().into_iter().map(|(_, channel)| channel));
+                    if let EffectKind::Generator(generator) = kind
+                        && generator.earlier_micro().is_some()
+                    {
+                        wanted.push(Channel::Height);
+                    }
+                }
+            }
+        }
+    }
+
+    // A channel evaluated reads its sources' anchor points on theirs, which may read on more
+    while let Some(read) = per_channel.iter().find(|(channel, read)| wanted.contains(channel) && !wanted.contains(read)).map(|(_, read)| *read) {
+        wanted.push(read);
+    }
+    channels.iter().copied().filter(|channel| wanted.contains(channel)).collect()
+}
+
 /// Plan the whole stack up to a draw, whatever the draw reads
 fn stack_plan_below<'a>(
     inp: &EvaluationInputs<'a>,
@@ -1536,9 +1863,36 @@ pub(crate) fn reads_stack(p: &Project, id: LayerId) -> bool {
     p.layers.get(&id).is_some_and(Layer::reads_stack) || p.content_layer(id).is_some_and(Layer::reads_stack)
 }
 
+/// Whether the measured blend rules make `l` an effect layer on `channel`: a paint or fill layer (not a folder) with visible content effects that
+/// blends the channel with `Passthrough`. Its content starts from the stack below it instead of from nothing (its own
+/// paint or fill laid over that), its effects work on that, and the result takes the stack's place by the layer's
+/// strength: a filter on such a layer filters what is below it. Without content effects the result is the same as a
+/// normal blend.
+fn starts_from_below(rules: BlendRules, l: &Layer, channel: Channel) -> bool {
+    rules.is_measured() && !l.is_group() && l.content_effects.iter().any(|e| e.visible) && l.blend(channel).is_some_and(|b| b.mode == BlendMode::Passthrough)
+}
+
 /// The mask layer `id` draws with: its own, or an instance source's.
 fn layer_mask(p: &Project, id: LayerId) -> Option<&Mask> {
     p.layers.get(&p.mask_owner(id))?.mask.as_ref()
+}
+
+/// Whether layer `id` (or, for a folder, a layer inside it) holds an anchor point: a visible one among its content effects,
+/// or one inside its enabled mask.
+fn holds_anchor(p: &Project, id: LayerId, depth: usize) -> bool {
+    if depth > texturecraft_core::project::MAX_DEPTH {
+        return false;
+    }
+    layer_mask(p, id).is_some_and(|m| m.enabled && mask_anchors(m).next().is_some())
+        || p.content_layer(id).is_some_and(|l| {
+            (!l.is_group() && l.content_effects.iter().any(|e| e.visible && matches!(e.kind, EffectKind::Anchor)))
+                || l.children().iter().any(|c| holds_anchor(p, *c, depth + 1))
+        })
+}
+
+/// Hidden layers still need fields when their anchors can be read by the measured stack.
+fn contributes_fields(project: &Project, id: LayerId) -> bool {
+    project.layers.get(&id).is_some_and(|layer| layer.visible) || project.rules.blend.is_measured() && holds_anchor(project, id, 0)
 }
 
 /// Layers of `list` in drawing order (bottom → top, folder and instanced folder contents after
@@ -1567,7 +1921,10 @@ enum Job<'a> {
     Content(Channel),
 }
 
-/// A layer's mask or content channel after every neighbourhood filter of its stack, over `tiles`.
+/// A layer's mask or content channel after every neighbourhood filter of its stack, over `tiles`. With `cache`, the
+/// filters of a chain holding a graph filter that reads the stack (their regions cover the whole set) are taken from
+/// it or kept in it when they are the same whatever the tiles (see [`SetFieldCache`]).
+#[allow(clippy::too_many_arguments)]
 fn field(
     inp: &EvaluationInputs,
     channels: &[Channel],
@@ -1576,7 +1933,8 @@ fn field(
     job: Job,
     tiles: &[(u32, u32)],
     (reader_margin, reader_wrap): (u32, bool),
-) -> Option<Field> {
+    cache: Option<&Mutex<&mut SetFieldCache>>,
+) -> Option<Arc<Field>> {
     let (effects, channel) = match job {
         Job::Mask(mask) => (&mask.effects, None),
         Job::Content(channel) => (&inp.project.content_layer(id)?.content_effects, Some(channel)),
@@ -1596,15 +1954,28 @@ fn field(
         wrapping[index] |= wrapping[index + 1];
     }
 
-    let mut previous: Option<(usize, Field)> = None;
-    let mut anchor_stages = Vec::new();
-    for (((&filter, &margin), &wrap), &own_wrap) in filters.iter().zip(&margins).zip(&wrapping).zip(&own_wraps) {
-        let region = region_around(inp, tiles, reader_margin.saturating_add(margin), reader_wrap || wrap)?;
-        let start = previous.as_ref().map(|(index, field)| (*index, field));
-        let filtered = filter_region(inp, channels, below, (id, place), job, effects, filter, own_wrap, region, start)?;
+    // Only chains holding a graph filter that reads the stack (the others reach a few tiles around the block)
+    let whole_set = filters.iter().any(|filter| matches!(filter.2, Op::Graph));
+    let cache_slot = match job {
+        Job::Mask(_) => FieldKey::mask(id, place.offset),
+        Job::Content(channel) => FieldKey::content(id, channel, place.offset),
+    }
+    .in_instance(place.instance);
 
+    // What the fields read: the layer, and every layer drawn before it when it reads the stack below
+    let reads_below = reads_stack_below(inp, id, job);
+    let deps_shared = below.iter().filter(|(key, _)| reads_below || field_layer(key) == id).all(|(_, field)| field.shared);
+    // An instanced draw of a layer reading the stack reads other layers than its first draw: it is not kept
+    let read = match &cache {
+        Some(_) if whole_set && deps_shared && (place.instance == 0 || !reads_below) => fields_read(inp, id, reads_below),
+        _ => None,
+    };
+
+    let mut previous: Option<(usize, Arc<Field>)> = None;
+    let mut anchor_stages = Vec::new();
+    for (stage, (((&filter, &margin), &wrap), &own_wrap)) in filters.iter().zip(&margins).zip(&wrapping).zip(&own_wraps).enumerate() {
         // Preserve only stages with anchors before the next filter overwrites their value
-        if let Some((previous_index, previous_field)) = previous.take() {
+        if let Some((previous_index, previous_field)) = &previous {
             let records_anchor = effects
                 .iter()
                 .filter(|effect| effect.visible)
@@ -1612,17 +1983,92 @@ fn field(
                 .take(filter.0 - previous_index - 1)
                 .any(|effect| matches!(effect.kind, EffectKind::Anchor));
             if records_anchor {
-                anchor_stages.push((previous_index, previous_field));
+                anchor_stages.push((*previous_index, previous_field.clone()));
             }
         }
+
+        // The last stage carries the stages kept for anchors, also in the cache
+        let last = stage + 1 == filters.len();
+        let region = region_around(inp, tiles, reader_margin.saturating_add(margin), reader_wrap || wrap)?;
+        let start_shared = previous.as_ref().is_none_or(|(_, field)| field.shared);
+        let shareable = region == (0, 0, inp.gbuf.width, inp.gbuf.height) && start_shared;
+        let kept = match (&read, cache) {
+            (Some((roots, tree)), Some(cache)) if shareable => cache.lock().unwrap_or_else(PoisonError::into_inner).get(inp, (cache_slot, stage), roots, tree),
+            _ => None,
+        };
+        let filtered = match kept {
+            Some(kept) if last && kept.anchor_stages.len() != anchor_stages.len() => {
+                let mut field = Arc::unwrap_or_clone(kept);
+                field.anchor_stages = std::mem::take(&mut anchor_stages);
+                Arc::new(field)
+            }
+            Some(kept) => kept,
+            None => {
+                let start = previous.as_ref().map(|(index, field)| (*index, field.as_ref()));
+                let mut filtered = filter_region(inp, channels, below, (id, place), job, effects, filter, own_wrap, region, start)?;
+                filtered.shared &= shareable && deps_shared;
+
+                // A whole-set chain is held as 16-bit steps where it can be
+                if whole_set {
+                    filtered.compact();
+                }
+
+                if last {
+                    filtered.anchor_stages = std::mem::take(&mut anchor_stages);
+                }
+
+                let filtered = Arc::new(filtered);
+                if let (Some((roots, tree)), Some(cache)) = (&read, cache)
+                    && filtered.shared
+                {
+                    cache.lock().unwrap_or_else(PoisonError::into_inner).put(inp, (cache_slot, stage), roots, tree, &filtered);
+                }
+                filtered
+            }
+        };
 
         previous = Some((filter.0, filtered));
     }
 
-    previous.map(|(_, mut field)| {
-        field.anchor_stages = anchor_stages;
-        field
-    })
+    previous.map(|(_, field)| field)
+}
+
+/// The layer a field belongs to.
+fn field_layer(key: &FieldKey) -> LayerId {
+    match key {
+        FieldKey::Mask(id, _) | FieldKey::Content(id, ..) | FieldKey::InstanceMask(id, ..) | FieldKey::InstanceContent(id, ..) => *id,
+    }
+}
+
+/// Whether a field of layer `id` evaluates the stack below the layer (see [`stack_region`]): an effect layer starts
+/// from it, anchor and compare readers read it, and lighting reads the material below. Otherwise it reads only the
+/// layer's own fields.
+fn reads_stack_below(inp: &Inputs, id: LayerId, job: Job) -> bool {
+    let content = inp.project.content_layer(id);
+    let effect_layer = match job {
+        Job::Mask(_) => false,
+        Job::Content(_) => content.is_some_and(|layer| Channel::ALL.iter().any(|channel| starts_from_below(inp.project.rules.blend, layer, *channel))),
+    };
+    let lit = content.is_some_and(|layer| layer.content_effects.iter().any(|effect| effect.visible && lights_material(&effect.kind)));
+    effect_layer || lit || reads_stack(inp.project, id)
+}
+
+/// The layers a field of layer `id` is computed from, drawn as the returned roots arrange them: the layer itself, or
+/// with `below` every layer drawn before it in the set (with their folders) as well. None when `id` is not drawn.
+fn fields_read(inp: &EvaluationInputs, id: LayerId, below: bool) -> Option<(Vec<LayerId>, std::collections::BTreeSet<LayerId>)> {
+    let roots = if below {
+        let stack = inp.project.texture_set(inp.ts).ok()?;
+        let mut order = Vec::new();
+        draw_order(inp, &stack.stack, 0, DrawPlacement::default(), false, &mut order);
+        let mut order: Vec<LayerId> = order.into_iter().map(|(layer, _)| layer).collect();
+        let at = order.iter().position(|layer| *layer == id)?;
+        order.truncate(at + 1);
+        order
+    } else {
+        vec![id]
+    };
+    let tree = inp.project.render_tree(&roots);
+    Some((roots, tree))
 }
 
 /// The tile-aligned texel region `(x0, y0, w, h)` around `tiles` plus `margin` tiles, clipped to the set; with `wrap`, an axis the margin crosses an edge of spans the whole set (the filter reads the far side there)
@@ -1766,6 +2212,25 @@ fn filter_region(
         Job::Content(_) => 4,
     };
 
+    // A graph reading the stack renders the region at once (see [`graph_region`])
+    if let Op::Graph = op {
+        let effect = filter_effect?;
+        let (mut data, cooked) = graph_region(inputs, channels, below, (id, place), job, index, effect, (region_x, region_y, width, height), start)?;
+        unpremultiply(&mut data, components);
+        let data = FieldData::F32(data);
+        return Some(Field {
+            x0: region_x,
+            y0: region_y,
+            w: width,
+            h: height,
+            comps: components,
+            data,
+            grey: false,
+            anchor_stages: Vec::new(),
+            shared: cooked,
+        });
+    }
+
     // The gray the filter's image input reads (its first; the filters that read one have one)
     let input = filter_effect.zip(filter).and_then(|(effect, filter)| {
         // Color Match reads each input as linear color separately
@@ -1779,6 +2244,9 @@ fn filter_region(
     let lit_prefix =
         channel == Some(Channel::BaseColor) && effects.iter().filter(|effect| effect.visible).take(index).any(|effect| lights_material(&effect.kind));
 
+    // An effect layer's content starts from the stack below it (see [`starts_from_below`])
+    let from_below = matches!(job, Job::Content(channel) if inputs.project.content_layer(id).is_some_and(|layer| starts_from_below(inputs.project.rules.blend, layer, channel)));
+
     // Evaluate the stack up to the filter, tile by tile (content premultiplied by coverage), and its image input
     let (region_right, region_bottom) = (region_x + width, region_y + height);
     let texel_count = width as usize * height as usize;
@@ -1786,13 +2254,14 @@ fn filter_region(
     let mut cover = vec![0.0f32; texel_count];
     let band = TILE as usize * width as usize;
 
+    let below_channels = below_channels(inputs.project, inputs.ts, channels, job, &[]);
     let sample_band = |row: usize, (values, coverage): (&mut [f32], &mut [f32]), grays: &mut [f32]| {
         let tile_y = region_y / TILE + row as u32;
         for tile_x in region_x / TILE..region_right.div_ceil(TILE) {
             let draw = (id, place.instance);
             let lit_layer =
                 if lit_prefix { plan_node(inputs, id, channels, tile_x, tile_y, 0, Some(below), false, place, None).filter(|node| node.lights) } else { None };
-            let anchor_nodes = below_plan(inputs, draw, channels, (tile_x, tile_y), Some(below), lit_layer.is_some());
+            let anchor_nodes = below_plan(inputs, draw, &below_channels, (tile_x, tile_y), Some(below), lit_layer.is_some() || from_below);
             let preview_tile = inputs.preview.and_then(|preview| preview.alpha.tile(tile_x, tile_y));
             let height_nodes = if heights { plan_in(inputs, &[id], &[Channel::Height], tile_x, tile_y, 0, Some(below), place, None) } else { Vec::new() };
             let mut mask = None;
@@ -1818,9 +2287,7 @@ fn filter_region(
             }
             for (x, y, offset) in tile_texels(inputs.gbuf, tile_x, tile_y) {
                 let mut texel = Texel::new(inputs, x, y, offset, stroke_at(preview_tile, offset));
-                if !anchor_nodes.is_empty() {
-                    texel.anchors_below(&anchor_nodes, (id, place.instance));
-                }
+                let stack_below = if anchor_nodes.is_empty() { None } else { Some(texel.anchors_below(&anchor_nodes, draw)) };
 
                 if let Some(layer) = &lit_layer {
                     texel.light(layer);
@@ -1832,7 +2299,10 @@ fn filter_region(
                         let texture = generator.and_then(|(generator, _)| texel.generator_texture(generator)).unwrap_or(0.0);
                         [texel.mask(mask_stack), ramp, texture, 0.0]
                     }
-                    (None, Some(node)) => match node.chans.first().and_then(|channel_plan| texel.content(&node.content, channel_plan)) {
+                    (None, Some(node)) => match node.chans.first().and_then(|channel_plan| {
+                        let below = stack_below.and_then(|acc| acc.below(channel_plan));
+                        texel.content_over(&node.content, channel_plan, usize::MAX, below)
+                    }) {
                         Some((color, coverage)) => [color[0] * coverage, color[1] * coverage, color[2] * coverage, coverage],
                         None => [0.0; 4],
                     },
@@ -1852,7 +2322,7 @@ fn filter_region(
                         }
                         None => input
                             .as_ref()
-                            .map_or(1.0, |source| texel.source(source, &Projection::default(), Sampling::default(), ChannelKind::Scalar)[0])
+                            .map_or(1.0, |source| texel.source(source, &Projection::default(), Sampling::default(), ChannelKind::Scalar, None)[0])
                             .clamp(0.0, 1.0),
                     };
                 }
@@ -1892,7 +2362,8 @@ fn filter_region(
         }
 
         unpremultiply(&mut stack_values, components);
-        return Some(Field { x0: region_x, y0: region_y, w: width, h: height, comps: components, data: stack_values, anchor_stages: Vec::new() });
+        let data = FieldData::F32(stack_values);
+        return Some(Field { x0: region_x, y0: region_y, w: width, h: height, comps: components, data, grey: false, anchor_stages: Vec::new(), shared: true });
     }
 
     // High pass centers on the channel's middle value (0 for signed channels like height)
@@ -1925,7 +2396,15 @@ fn filter_region(
         let tile_resolution = ((inputs.tile_res() as f32 * scale).round() as u32).max(1);
         if let Some((generator, blend)) = generator {
             let texture_set = inputs.project.texture_set(inputs.ts).map_or(inputs.tile_res(), |set| set.resolution);
-            return generator_region(generator, blend, opacity, &stack_values, &cover, (region_x, region_y, width, height), (tile_resolution, texture_set));
+            return generator_region(
+                generator,
+                (blend, inputs.project.rules.blend),
+                opacity,
+                &stack_values,
+                &cover,
+                (region_x, region_y, width, height),
+                (tile_resolution, texture_set),
+            );
         }
 
         let scaled = neighbourhood_filters(effects, tile_resolution, channel).find(|filter| filter.0 == index);
@@ -1978,29 +2457,32 @@ fn filter_region(
         blur_with_wrap(&mut weights, columns, rows, blur_radius, wrap_axes);
         let mut filtered_values = stack_values.to_vec();
         for component in 0..components {
-            let mut sums: Vec<f32> = stack_values.par_chunks(components).map(|pixel| pixel.get(component).copied().unwrap_or(0.0)).collect();
+            let mut sums: Vec<f32> =
+                stack_values.par_chunks(components).with_min_len(MIN_PARALLEL_TEXELS).map(|pixel| pixel.get(component).copied().unwrap_or(0.0)).collect();
             blur_with_wrap(&mut sums, columns, rows, blur_radius, wrap_axes);
-            filtered_values.par_chunks_mut(components).zip(sums.par_iter()).zip(weights.par_iter()).for_each(|((pixel, sum), weight)| {
-                // Content is premultiplied, so the middle value is too (coverage itself is kept)
-                let coverage = if components == 4 { pixel.get(3).copied().unwrap_or(0.0) } else { 1.0 };
-                if *weight > MIN_READ_WEIGHT
-                    && let Some(slot) = pixel.get_mut(component)
-                {
-                    let (original, blurred) = (*slot, sum / weight);
-                    let result = match op {
-                        Op::Blur(Some(amount)) => original + amount * (original - blurred),
-                        Op::HighPass { .. } if component < 3 => original - blurred + middle * coverage,
-                        Op::HighPass { alpha: true, .. } => (original - blurred + 0.5).clamp(0.0, 1.0),
+            filtered_values.par_chunks_mut(components).with_min_len(MIN_PARALLEL_TEXELS).zip(sums.par_iter()).zip(weights.par_iter()).for_each(
+                |((pixel, sum), weight)| {
+                    // Content is premultiplied, so the middle value is too (coverage itself is kept)
+                    let coverage = if components == 4 { pixel.get(3).copied().unwrap_or(0.0) } else { 1.0 };
+                    if *weight > MIN_READ_WEIGHT
+                        && let Some(slot) = pixel.get_mut(component)
+                    {
+                        let (original, blurred) = (*slot, sum / weight);
+                        let result = match op {
+                            Op::Blur(Some(amount)) => original + amount * (original - blurred),
+                            Op::HighPass { .. } if component < 3 => original - blurred + middle * coverage,
+                            Op::HighPass { alpha: true, .. } => (original - blurred + 0.5).clamp(0.0, 1.0),
 
-                        // Away from 0 by at most the value itself: 0 at the edge, full inside
-                        Op::Bevel if component < 3 => original.signum() * original.abs().min((2.0 * blurred * original.signum() - original.abs()).max(0.0)),
-                        Op::Glow(amount) if component < 3 => original + amount * blurred,
-                        Op::HighPass { .. } | Op::Bevel | Op::Glow(_) => original,
-                        _ => blurred,
-                    };
-                    *slot = original + (result - original) * blurred_opacity;
-                }
-            });
+                            // Away from 0 by at most the value itself: 0 at the edge, full inside
+                            Op::Bevel if component < 3 => original.signum() * original.abs().min((2.0 * blurred * original.signum() - original.abs()).max(0.0)),
+                            Op::Glow(amount) if component < 3 => original + amount * blurred,
+                            Op::HighPass { .. } | Op::Bevel | Op::Glow(_) => original,
+                            _ => blurred,
+                        };
+                        *slot = original + (result - original) * blurred_opacity;
+                    }
+                },
+            );
         }
         if matches!(op, Op::PreBlur)
             && let Some(filter) = filter
@@ -2043,7 +2525,811 @@ fn filter_region(
     }
     recode(&mut result, field_components, |rgb| space.decode(rgb));
     unpremultiply(&mut result, field_components);
-    Some(Field { x0: region_x, y0: region_y, w: width, h: height, comps: field_components, data: result, anchor_stages: Vec::new() })
+    let data = FieldData::F32(result);
+    Some(Field { x0: region_x, y0: region_y, w: width, h: height, comps: field_components, data, grey: false, anchor_stages: Vec::new(), shared: true })
+}
+
+/// A region's stack values, whether each texel was evaluated, and the anchor values asked for (see [`stack_region`]).
+type StackRegion = (Vec<f32>, Vec<f32>, Vec<Vec<[f32; 3]>>);
+
+/// One texel of a region: its position, its stack value and the anchor values recorded below it.
+type RegionTexel = (u32, u32, [f32; 4], Vec<[f32; 3]>);
+
+/// The stack of layer `id` up to effect `index` over texel `region` (content premultiplied by coverage), continued from
+/// `start` when given, as a graph filter reading the stack reads it (see [`graph_region`]): one value per texel (1 for
+/// a mask, 4 for content), whether each texel was evaluated, and the values of `asked` (an anchor point and channel
+/// each) recorded below the layer.
+#[allow(clippy::too_many_arguments)]
+fn stack_region(
+    inputs: &EvaluationInputs,
+    channels: &[Channel],
+    below: &Fields,
+    (id, place): (LayerId, DrawPlacement),
+    job: Job,
+    index: usize,
+    (region_x, region_y, width, height): (u32, u32, u32, u32),
+    start: Option<(usize, &Field)>,
+    asked: &[(LayerId, Channel)],
+) -> StackRegion {
+    let components = match job {
+        Job::Mask(_) => 1,
+        Job::Content(_) => 4,
+    };
+    let draw = (id, place.instance);
+
+    // Content reading an anchor point inside the layer's own mask: the mask is evaluated first, recording it
+    let own_mask = match job {
+        Job::Content(_) => layer_mask(inputs.project, id).filter(|mask| mask_anchors(mask).any(|anchor| asked.iter().any(|(at, _)| *at == anchor))),
+        Job::Mask(_) => None,
+    };
+
+    // An effect layer starts from the whole stack below it; anchor readers record what they read there
+    let from_below = matches!(job, Job::Content(channel) if inputs.project.content_layer(id).is_some_and(|layer| starts_from_below(inputs.project.rules.blend, layer, channel)));
+    let plans_below = from_below || !asked.is_empty();
+    let below_channels = below_channels(inputs.project, inputs.ts, channels, job, asked);
+
+    // Evaluate the stack up to the filter, tile by tile (content premultiplied by coverage)
+    let (region_right, region_bottom) = (region_x + width, region_y + height);
+    let region_tiles: Vec<(u32, u32)> =
+        (region_y / TILE..region_bottom.div_ceil(TILE)).flat_map(|y| (region_x / TILE..region_right.div_ceil(TILE)).map(move |x| (x, y))).collect();
+    let parts: Vec<Vec<RegionTexel>> = region_tiles
+        .par_iter()
+        .map(|&(tile_x, tile_y)| {
+            let full = below_plan(inputs, draw, &below_channels, (tile_x, tile_y), Some(below), plans_below);
+            let preview_tile = inputs.preview.and_then(|preview| preview.alpha.tile(tile_x, tile_y));
+            let own_mask = own_mask.map(|mask| mask_plan(inputs, id, mask, tile_x, tile_y, Some(below), place));
+            let mut mask = None;
+            let mut nodes = Vec::new();
+            match job {
+                Job::Mask(layer_mask) => {
+                    let mut mask_stack = mask_plan(inputs, id, layer_mask, tile_x, tile_y, Some(below), place);
+                    mask_stack.effects.truncate(index);
+                    mask_stack.start = start;
+                    mask = Some(mask_stack);
+                }
+                Job::Content(channel) => {
+                    nodes = plan_in(inputs, &[id], &[channel], tile_x, tile_y, 0, Some(below), place, None);
+                    if let Some(channel_plan) = nodes.first_mut().and_then(|node| node.chans.first_mut()) {
+                        channel_plan.effects.truncate(index);
+                        channel_plan.start = start;
+                    }
+                }
+            }
+            tile_texels(inputs.gbuf, tile_x, tile_y)
+                .map(|(x, y, offset)| {
+                    let mut texel = Texel::new(inputs, x, y, offset, stroke_at(preview_tile, offset));
+                    let stack_below = if full.is_empty() { None } else { Some(texel.anchors_below(&full, draw)) };
+                    if let Some(own_mask) = &own_mask {
+                        texel.mask(own_mask);
+                    }
+
+                    let value = match (&mask, nodes.first()) {
+                        (Some(mask_stack), _) => [texel.mask(mask_stack), 0.0, 0.0, 0.0],
+                        (None, Some(node)) => match node.chans.first().and_then(|channel_plan| {
+                            let below = stack_below.and_then(|acc| acc.below(channel_plan));
+                            texel.content_over(&node.content, channel_plan, usize::MAX, below)
+                        }) {
+                            Some((color, coverage)) => [color[0] * coverage, color[1] * coverage, color[2] * coverage, coverage],
+                            None => [0.0; 4],
+                        },
+                        (None, None) => [0.0; 4],
+                    };
+                    let recorded = asked.iter().map(|(anchor, channel)| texel.anchored(*anchor, *channel)).collect();
+                    (x, y, value, recorded)
+                })
+                .collect()
+        })
+        .collect();
+
+    // Scatter into the region
+    let texel_count = (width * height) as usize;
+    let mut stack_values = vec![0.0f32; texel_count * components];
+    let mut cover = vec![0.0f32; texel_count];
+    let mut recorded: Vec<Vec<[f32; 3]>> = asked.iter().map(|(_, channel)| vec![channel.default_value(); texel_count]).collect();
+    for (x, y, value, values) in parts.iter().flatten() {
+        let texel = ((y - region_y) * width + (x - region_x)) as usize;
+        if let (Some(covered), Some(pixel)) = (cover.get_mut(texel), stack_values.get_mut(texel * components..(texel + 1) * components)) {
+            *covered = 1.0;
+            pixel.copy_from_slice(&value[..components]);
+        }
+        for (image, value) in recorded.iter_mut().zip(values) {
+            if let Some(slot) = image.get_mut(texel) {
+                *slot = *value;
+            }
+        }
+    }
+    (stack_values, cover, recorded)
+}
+
+/// Most bytes [`batched_stack_region`] keeps for the channels still to come (values and coverage, as `f32`).
+const STACK_BATCH_BUDGET: usize = 2 << 30;
+
+/// What a stack kept by [`batched_stack_region`] was evaluated for: the fields below (by address: the fields of one
+/// [`fields_of`]), the layer's draw, the filter, the region and the channel.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct StackBatchKey {
+    below: usize,
+    id: LayerId,
+    instance: usize,
+    offset: [u32; 2],
+    index: usize,
+    region: (u32, u32, u32, u32),
+    channel: Channel,
+}
+
+impl StackBatchKey {
+    fn new(below: &Fields, (id, place): (LayerId, DrawPlacement), index: usize, region: (u32, u32, u32, u32), channel: Channel) -> Self {
+        let offset = [place.offset.scale.to_bits(), place.offset.rotation.to_bits()];
+        Self { below: std::ptr::from_ref(below) as usize, id, instance: place.instance, offset, index, region, channel }
+    }
+}
+
+/// [`stack_region`] of channel `channel`'s content up to its first filter (nothing started from a field, no anchor point
+/// asked). The stack below the layer, its masks and what its anchor points record are the same on every channel, so
+/// the layer's channels still to come that reach the same filter over the same region ([`stack_batch`]) are evaluated
+/// with it, texel by texel, and kept for them; a channel kept by an earlier one is taken from there. Also gives the
+/// channels kept for now (none when it was kept itself).
+fn batched_stack_region(
+    inputs: &EvaluationInputs,
+    channels: &[Channel],
+    below: &Fields,
+    (id, place): (LayerId, DrawPlacement),
+    channel: Channel,
+    index: usize,
+    region: (u32, u32, u32, u32),
+) -> (StackRegion, Vec<Channel>) {
+    let key = |channel| StackBatchKey::new(below, (id, place), index, region, channel);
+    if let Some(kept) = inputs.stack_batches.lock().unwrap_or_else(PoisonError::into_inner).remove(&key(channel)) {
+        return (kept, Vec::new());
+    }
+
+    let mut batch = stack_batch(inputs, channels, below, (id, place), channel, region);
+    if batch.len() < 2 {
+        return (stack_region(inputs, channels, below, (id, place), Job::Content(channel), index, region, None, &[]), Vec::new());
+    }
+
+    let mut regions = stack_regions(inputs, channels, below, (id, place), &batch, index, region).into_iter();
+    let own = regions.next().unwrap_or_default();
+    batch.remove(0);
+    let mut kept = inputs.stack_batches.lock().unwrap_or_else(PoisonError::into_inner);
+    for (channel, region) in batch.iter().zip(regions) {
+        kept.insert(key(*channel), region);
+    }
+    (own, batch)
+}
+
+/// The channels [`batched_stack_region`] evaluates with `channel` (first): layer `id`'s channels after it in the order
+/// their fields are built ([`field_channel_order`]) and not built yet, whose neighbourhood filters are the same stages
+/// (the same effects reaching as far: their first is the same filter over the same region) and which start from the
+/// stack below the layer as it does, as many as [`STACK_BATCH_BUDGET`] keeps. `channel` alone where a channel reads
+/// another one's field (Height To Normal reads the Height's, lighting by the material the other channels'), and over a
+/// region not starting on a tile (the batch writes whole tile rows).
+fn stack_batch(
+    inputs: &EvaluationInputs,
+    channels: &[Channel],
+    below: &Fields,
+    (id, place): (LayerId, DrawPlacement),
+    channel: Channel,
+    (x0, y0, width, height): (u32, u32, u32, u32),
+) -> Vec<Channel> {
+    let mut batch = vec![channel];
+    let Some(layer) = inputs.project.content_layer(id).filter(|_| x0 % TILE == 0 && y0 % TILE == 0) else { return batch };
+    let effects = &layer.content_effects;
+    let crossed =
+        effects.iter().any(|effect| effect.visible && (lights_material(&effect.kind) || matches!(effect.kind, EffectKind::Filter(Filter::HeightToNormal(_)))));
+    if crossed {
+        return batch;
+    }
+
+    let stages = |channel| -> Vec<(usize, u32, bool)> {
+        neighbourhood_filters(effects, inputs.tile_res(), Some(channel))
+            .map(|(index, radius, op)| (index, filter_extent(radius, op, inputs).1, wraps(effects, index)))
+            .collect()
+    };
+    let own = stages(channel);
+    let from_below = starts_from_below(inputs.project.rules.blend, layer, channel);
+    let built = |channel| {
+        let key = FieldKey::content(id, channel, place.offset);
+        below.contains_key(&key) || below.contains_key(&key.in_instance(place.instance))
+    };
+    let room = STACK_BATCH_BUDGET / (width as usize * height as usize * 5 * size_of::<f32>()).max(1);
+    let order = field_channel_order(layer, channels);
+    let after = order.into_iter().skip_while(|other| *other != channel).skip(1);
+    batch.extend(
+        after
+            .filter(|other| {
+                layer.channels.contains_key(other)
+                    && !built(*other)
+                    && starts_from_below(inputs.project.rules.blend, layer, *other) == from_below
+                    && stages(*other) == own
+            })
+            .take(room),
+    );
+    batch
+}
+
+/// A tile row of [`stack_regions`]: its index, its coverage and each channel's values.
+type RowSlices<'v> = (usize, &'v mut [f32], Vec<&'v mut [f32]>);
+
+/// The texels of a tile [`stack_regions`] evaluated, and their values on each channel in turn.
+type TileValues = (Vec<(u32, u32)>, Vec<[f32; 4]>);
+
+/// What [`graph_region`] gives: the region's values, and whether they are exact (the graph was cooked).
+pub(super) type GraphRegion = Option<(Vec<f32>, bool)>;
+
+/// [`stack_region`] of the content of each of `batch` (channels of layer `id`, none started from a field or asked for
+/// anchors) evaluated together: each texel evaluates the stack below the layer once, on every channel they read, and
+/// the layer's content on each channel over it.
+fn stack_regions(
+    inputs: &EvaluationInputs,
+    channels: &[Channel],
+    below: &Fields,
+    (id, place): (LayerId, DrawPlacement),
+    batch: &[Channel],
+    index: usize,
+    (region_x, region_y, width, height): (u32, u32, u32, u32),
+) -> Vec<StackRegion> {
+    let draw = (id, place.instance);
+    let from_below =
+        inputs.project.content_layer(id).is_some_and(|layer| batch.iter().any(|channel| starts_from_below(inputs.project.rules.blend, layer, *channel)));
+    let mut wanted: Vec<Channel> = Vec::new();
+    for channel in batch {
+        for read in below_channels(inputs.project, inputs.ts, channels, Job::Content(*channel), &[]) {
+            if !wanted.contains(&read) {
+                wanted.push(read);
+            }
+        }
+    }
+    let below_channels: Vec<Channel> = channels.iter().copied().filter(|channel| wanted.contains(channel)).collect();
+
+    // Each tile row writes its own rows of every channel, its tiles evaluated in parallel
+    let texel_count = width as usize * height as usize;
+    let band = TILE as usize * width as usize;
+    let mut values: Vec<Vec<f32>> = batch.iter().map(|_| vec![0.0f32; texel_count * 4]).collect();
+    let mut cover = vec![0.0f32; texel_count];
+    let mut rows: Vec<RowSlices> = cover.chunks_mut(band).enumerate().map(|(row, cover)| (row, cover, Vec::new())).collect();
+    for channel_values in &mut values {
+        for (row, chunk) in rows.iter_mut().zip(channel_values.chunks_mut(band * 4)) {
+            row.2.push(chunk);
+        }
+    }
+    let region_right = region_x + width;
+    rows.into_par_iter().for_each(|(row, cover, mut row_values)| {
+        let tile_y = region_y / TILE + row as u32;
+        let tiles: Vec<TileValues> = (region_x / TILE..region_right.div_ceil(TILE))
+            .into_par_iter()
+            .map(|tile_x| {
+                let full = below_plan(inputs, draw, &below_channels, (tile_x, tile_y), Some(below), from_below);
+                let preview_tile = inputs.preview.and_then(|preview| preview.alpha.tile(tile_x, tile_y));
+                let plans: Vec<Vec<Node>> = batch
+                    .iter()
+                    .map(|channel| {
+                        let mut nodes = plan_in(inputs, &[id], &[*channel], tile_x, tile_y, 0, Some(below), place, None);
+                        if let Some(channel_plan) = nodes.first_mut().and_then(|node| node.chans.first_mut()) {
+                            channel_plan.effects.truncate(index);
+                            channel_plan.start = None;
+                        }
+                        nodes
+                    })
+                    .collect();
+                let mut at = Vec::new();
+                let mut texel_values = Vec::new();
+                for (x, y, offset) in tile_texels(inputs.gbuf, tile_x, tile_y) {
+                    let mut texel = Texel::new(inputs, x, y, offset, stroke_at(preview_tile, offset));
+                    let stack_below = if full.is_empty() { None } else { Some(texel.anchors_below(&full, draw)) };
+                    let recorded = texel.anchors.len();
+                    for nodes in &plans {
+                        // each channel reads the anchors recorded below the layer, as evaluated alone
+                        texel.anchors.truncate(recorded);
+                        let content =
+                            nodes.first().and_then(|node| node.chans.first().map(|channel_plan| (node, channel_plan))).and_then(|(node, channel_plan)| {
+                                let below = stack_below.and_then(|acc| acc.below(channel_plan));
+                                texel.content_over(&node.content, channel_plan, usize::MAX, below)
+                            });
+                        texel_values.push(match content {
+                            Some((color, coverage)) => [color[0] * coverage, color[1] * coverage, color[2] * coverage, coverage],
+                            None => [0.0; 4],
+                        });
+                    }
+                    at.push((x, y));
+                }
+                (at, texel_values)
+            })
+            .collect();
+
+        // Scatter into the row
+        for (at, texel_values) in &tiles {
+            for (k, &(x, y)) in at.iter().enumerate() {
+                let texel = ((y - tile_y * TILE) * width + (x - region_x)) as usize;
+                if let Some(covered) = cover.get_mut(texel) {
+                    *covered = 1.0;
+                }
+                for (channel, channel_values) in row_values.iter_mut().enumerate() {
+                    if let (Some(value), Some(pixel)) = (texel_values.get(k * batch.len() + channel), channel_values.get_mut(texel * 4..(texel + 1) * 4)) {
+                        pixel.copy_from_slice(value);
+                    }
+                }
+            }
+        }
+    });
+    values.into_iter().map(|values| (values, cover.clone(), Vec::new())).collect()
+}
+
+/// Whether anchor point `anchor` sits inside a layer's mask (imported projects only).
+fn in_a_mask(p: &Project, anchor: LayerId) -> bool {
+    p.layers.values().any(|l| l.mask.as_ref().is_some_and(|m| m.effects.iter().any(|e| e.id == anchor)))
+}
+
+/// The visible anchor points inside a mask.
+fn mask_anchors(m: &Mask) -> impl Iterator<Item = LayerId> + '_ {
+    m.effects.iter().filter(|e| e.visible && matches!(e.kind, EffectKind::Anchor)).map(|e| e.id)
+}
+
+/// Mask `mask` of layer `id` up to effect `index` at the texels of `region` outside the UV islands (those `outside`
+/// sends elsewhere), written into `given`: evaluated at the texel itself for what filters give there, with the surface
+/// (position, normal, UV) of the nearest island texel for what fills, generators and graphs read (a graph laid on 1:1
+/// at that texel) and that texel's paint.
+#[allow(clippy::too_many_arguments)]
+fn mask_outside(
+    inp: &EvaluationInputs,
+    channels: &[Channel],
+    below: &Fields,
+    (id, place): (LayerId, DrawPlacement),
+    mask: &Mask,
+    index: usize,
+    (rx0, ry0, w, h): (u32, u32, u32, u32),
+    start: Option<(usize, &Field)>,
+    outside: &Outside,
+    given: &mut [f32],
+) {
+    let (rx1, ry1) = (rx0 + w, ry0 + h);
+    let region_tiles: Vec<(u32, u32)> = (ry0 / TILE..ry1.div_ceil(TILE)).flat_map(|y| (rx0 / TILE..rx1.div_ceil(TILE)).map(move |x| (x, y))).collect();
+    let (gw, gh) = (inp.gbuf.width, inp.gbuf.height);
+    let values: Vec<(usize, f32)> = region_tiles
+        .par_iter()
+        .flat_map_iter(|&(tx, ty)| {
+            let mut out = Vec::new();
+            let plans_for = |tx: u32, ty: u32| {
+                let mut plan = mask_plan(inp, id, mask, tx, ty, Some(below), place);
+                plan.effects.truncate(index);
+                plan.start = start;
+                let full = anchor_plan(inp, (id, place.instance), channels, tx, ty, Some(below));
+                (plan, full)
+            };
+            let (plan, full) = plans_for(tx, ty);
+            // the plans of the tiles holding the nearest island texels, where they lie in another tile
+            let mut others: HashMap<(u32, u32), _> = HashMap::new();
+            for ly in 0..TILE {
+                for lx in 0..TILE {
+                    let (x, y) = (tx * TILE + lx, ty * TILE + ly);
+                    if x < rx0 || y < ry0 || x >= rx1 || y >= ry1 || x >= gw || y >= gh {
+                        continue;
+                    }
+                    let i = ((y - ry0) * w + (x - rx0)) as usize;
+                    let Some(src) = outside.source(i) else { continue };
+                    if src == texturecraft_texel::dilate::NONE || src as usize == i {
+                        continue;
+                    }
+                    let (sx, sy) = (rx0 + src % w, ry0 + src / w);
+                    let surface = Texel::new(inp, sx, sy, 0, 0.0).coords();
+                    // the paint of the nearest island texel: its tile's plan, at its place in that tile
+                    let (stx, sty) = (sx / TILE, sy / TILE);
+                    let (plan, full) = if (stx, sty) == (tx, ty) {
+                        (&plan, &full)
+                    } else {
+                        let e = others.entry((stx, sty)).or_insert_with(|| plans_for(stx, sty));
+                        (&e.0, &e.1)
+                    };
+                    let mut texel = Texel::new(inp, x, y, ((sy % TILE) * TILE + sx % TILE) as usize, 0.0);
+                    texel.coords = Some(surface);
+                    texel.surface_texel = Some((sx, sy));
+                    if !full.is_empty() {
+                        texel.anchors_below(full, (id, place.instance));
+                    }
+                    out.push((i, texel.mask(plan)));
+                }
+            }
+            out
+        })
+        .collect();
+    for (i, v) in values {
+        if let Some(slot) = given.get_mut(i) {
+            *slot = v;
+        }
+    }
+}
+
+/// What each texel of `region` outside the UV islands (`evaluated` is 0 there) shows a graph reading the stack: the nearest
+/// island texel, never across the borders of a UV-tiled set's blocks; in an imported set padded across seams (3D), the
+/// surface past the seam.
+fn outside_of(inp: &EvaluationInputs, evaluated: &[f32], (rx0, ry0, w, h): (u32, u32, u32, u32)) -> Arc<Outside> {
+    let covered: Vec<bool> = evaluated.iter().map(|c| *c > 0.0).collect();
+    let whole = (rx0, ry0, w, h) == (0, 0, inp.gbuf.width, inp.gbuf.height);
+    let block = match inp.tile_grid {
+        Some(g) if whole => (w / g.cols.max(1), h / g.rows.max(1)),
+        _ => (0, 0),
+    };
+    if whole && let Some(kept) = inp.kept_outside(&covered) {
+        return kept;
+    }
+    let mut outside = Outside::new(&covered, (w, h), block);
+    if whole
+        && inp.project.rules.blend.is_measured()
+        && let Ok(set) = inp.project.texture_set(inp.ts)
+        && set.uv_padding == UvPaddingMode::Space3d
+    {
+        outside = outside.across_seams(inp.mesh, set.material, (w, h), block);
+    }
+    let outside = Arc::new(outside);
+    if whole {
+        inp.keep_outside(covered, &outside);
+    }
+    outside
+}
+
+/// Where a graph filter's result on a channel covers the layer (its alpha), measured on filters in a fill layer without
+/// height or normal (the reference app's results).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cover {
+    /// The filter's coverage output for the channel, on any channel (a threshold whose alpha output passes its input's
+    /// alpha through leaves height flat over an empty height).
+    Alpha,
+    /// A colour output's own alpha, on height and normal (a gradient filter passes its input's alpha, the stack's
+    /// coverage, on).
+    OutputAlpha,
+    /// What the filter makes of the coverage below, held by its cook as the output's alpha, on height
+    /// ([`GraphRef::filters_coverage`]): the result takes the content's place, coverage and all.
+    Filtered,
+    /// The whole layer, on height and normal, for a grey output of a graph that does not read the stack it runs on
+    /// (a shut-line filter's height leaves −1 over an empty height, whatever is below).
+    Whole,
+    /// What the content below covers: in masks, on the other channels, and on height and normal for a grey output of a
+    /// graph that reads its own stack (a bevel over an empty height leaves height flat).
+    Below,
+}
+
+impl Cover {
+    fn of(g: &GraphRef, channel: Channel, output: Option<&str>) -> Cover {
+        if g.output_alphas.contains_key(&channel) {
+            return Cover::Alpha;
+        }
+        if !matches!(channel.kind(), ChannelKind::Signed | ChannelKind::NormalMap) {
+            return Cover::Below;
+        }
+        if g.filters_coverage(channel.kind(), output) {
+            return Cover::Filtered;
+        }
+        if output.is_some_and(|o| g.colour_outputs.contains(o)) {
+            return Cover::OutputAlpha;
+        }
+        // only the filter's own input (no channel named) counts: an input named after the channel it runs on reads that
+        // channel like any other named input (a weathering filter's `height` input over an empty height lays its height
+        // on whole)
+        let own = g.inputs.values().any(|i| matches!(i, GraphInput::Stack { channel: None }));
+        if own { Cover::Below } else { Cover::Whole }
+    }
+}
+
+/// A graph filter (effect `index` of layer `id`, reading the stack) over texel `region`: the stack below it and what
+/// else it reads (other channels, coverage, anchors) given to the graph as images, the graph rendered (or found among
+/// the cooks), and its output laid over the stack with the effect's blending. Content comes back premultiplied (see
+/// [`stack_region`]). A graph that could not be rendered leaves the stack as it is.
+#[allow(clippy::too_many_arguments)]
+/// The texel squares `(x0, y0, side)` of a UV-tiled set's tiles in its atlas, when it has more than one and region
+/// `(x0, y0, w, h)` holds them all: a graph reading the stack, or the mesh 1:1, is cooked tile by tile there (see
+/// [`GraphStore::cook_tiles_for`]).
+fn uv_tiles_in(inp: &Inputs, (rx0, ry0, w, h): (u32, u32, u32, u32)) -> Option<Vec<(u32, u32, u32)>> {
+    let set = inp.project.texture_set(inp.ts).ok()?;
+    let grid = set.tile_grid()?;
+    if grid.cols * grid.rows < 2 {
+        return None;
+    }
+    let [block, _] = inp.block_size();
+    let mut tiles = Vec::new();
+    for &tile in &set.uv_tiles {
+        let Some((bx, by)) = grid.block(tile) else { continue };
+        let side = ((block as f32 * set.tile_scale(tile)).round() as u32).clamp(1, block);
+        let (x0, y0) = (bx * block, by * block);
+        if x0 < rx0 || y0 < ry0 || x0 + side > rx0 + w || y0 + side > ry0 + h {
+            return None;
+        }
+        tiles.push((x0, y0, side));
+    }
+    (!tiles.is_empty()).then_some(tiles)
+}
+
+/// What a graph cooked tile by tile is given on UV tile `(x0, y0, side)`: its square of the region's images (`given`, read
+/// from region corner `(rx0, ry0)`, `w` texels across), and the baked maps it reads under that tile (they are kept for
+/// the whole set).
+fn tile_cook(inp: &Inputs, graph: &GraphRef, given: &[(u32, Tex)], (rx0, ry0, w): (u32, u32, u32), (x0, y0, side): (u32, u32, u32)) -> TileCook {
+    let (dx, dy, s, w) = ((x0 - rx0) as usize, (y0 - ry0) as usize, side as usize, w as usize);
+    let mut cropped: Vec<(u32, Tex)> = given
+        .iter()
+        .map(|(k, image)| {
+            let px = (0..s * s).map(|i| image.px.get((dy + i / s) * w + dx + i % s).copied().unwrap_or([0.0; 4])).collect();
+            (*k, Tex { w: s, h: s, px })
+        })
+        .collect();
+    let size = (inp.gbuf.width, inp.gbuf.height);
+    for (k, input) in &graph.inputs {
+        let GraphInput::Baked(map) = input else { continue };
+        let normal = *map == BakedMap::Normal;
+        let px = (0..s * s)
+            .map(|i| {
+                let (x, y) = (x0 + (i % s) as u32, y0 + (i / s) as u32);
+                // normal maps with green pointing down, as the graph's own normals
+                let texel = |v: [f32; 3]| [v[0], if normal { 1.0 - v[1] } else { v[1] }, v[2], 1.0];
+                inp.baked.sample_working(*map, x, y, size, &inp.block_scales).map_or(graphs::UNBAKED, texel)
+            })
+            .collect();
+        cropped.push((*k, Tex { w: s, h: s, px }));
+    }
+    cropped.extend(inp.mesh_given(graph, (x0, y0, side, side), [s, s]));
+    TileCook { origin: (x0, y0), side, given: cropped }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn graph_region(
+    inp: &EvaluationInputs,
+    channels: &[Channel],
+    below: &Fields,
+    (id, place): (LayerId, DrawPlacement),
+    job: Job,
+    index: usize,
+    effect: &Effect,
+    (rx0, ry0, w, h): (u32, u32, u32, u32),
+    start: Option<(usize, &Field)>,
+) -> GraphRegion {
+    let EffectKind::Graph { graph, .. } = &effect.kind else { return None };
+    let own = match job {
+        Job::Mask(_) => None,
+        Job::Content(c) => Some(c),
+    };
+    let anchors: Vec<(LayerId, Channel)> = graph
+        .inputs
+        .values()
+        .filter_map(|i| match i {
+            GraphInput::Anchor { anchor, channel, .. } => Some((*anchor, channel.or(own).unwrap_or(Channel::Height))),
+            _ => None,
+        })
+        .collect();
+    // A content stack evaluated with the layer's other channels ([`batched_stack_region`]): a channel after the first
+    // was cooked with it
+    let batched = match job {
+        Job::Content(channel) if start.is_none() && anchors.is_empty() => Some(channel),
+        _ => None,
+    };
+    let region = (rx0, ry0, w, h);
+    if let Some(channel) = batched
+        && let Some(kept) =
+            inp.graph_batches.lock().unwrap_or_else(PoisonError::into_inner).remove(&StackBatchKey::new(below, (id, place), index, region, channel))
+    {
+        return kept;
+    }
+    let trace = inp.graphs.cook_trace();
+    if let Some(emit) = &trace {
+        (emit.line)(format!("Preparing {w}×{h} stack inputs for graph {:?} ({})", graphs::trace_name(&graph.name), own.map_or("mask", Channel::label)));
+    }
+    let comps = if own.is_some() { 4 } else { 1 };
+    let over_stack = |(orig, cover, mut recorded): StackRegion| {
+        // the graph reads the stack outside the UV islands too, where the reference app's stack holds values: there it
+        // reads the nearest island texel's, not empty
+        let outside = outside_of(inp, &cover, (rx0, ry0, w, h));
+        // tangent space normals stay on their side of a seam
+        let across = own != Some(Channel::Normal);
+        let given_orig = match job {
+            // under the measured rules a mask outside the islands holds what its fills and graphs give there (read at the
+            // nearest island texel's surface), and the nearest island texel's paint: a filter blurring a line painted
+            // along an island's border keeps it strongest at the border, as the reference does (measured on one project's
+            // scleras, whose gradient is such a line blurred), not fading into an empty outside
+            Job::Mask(mask) if !outside.is_empty() && inp.project.rules.blend.is_measured() => {
+                let mut given = outside.filled(&orig, comps, true);
+                mask_outside(inp, channels, below, (id, place), mask, index, (rx0, ry0, w, h), start, &outside, &mut given);
+                given
+            }
+            _ => outside.filled(&orig, comps, across),
+        };
+        for image in &mut recorded {
+            *image = outside.filled(image.as_flattened(), 3, across).as_chunks().0.to_vec();
+        }
+        let mut env = inp.render_env();
+        // height through an output holding floating point values is read and given as it is (measured: a filter
+        // multiplying the height by 1.296 leaves the flat surface where it was)
+        env.signed =
+            own.is_some_and(|c| c.kind() == ChannelKind::Signed && graph.output_for(c).flatten().is_some_and(|output| graph.float_outputs.contains(output)));
+        let [across, down] = env.size;
+        let working = inp.graphs.working_inputs(&graph.key);
+        let n = (w * h) as usize;
+        let at = |data: &[f32], i: usize, k: usize| data.get(i * comps + k).copied().unwrap_or(0.0);
+        // another channel's stack up to the filter, when the graph reads one
+        let mut others: BTreeMap<Channel, Vec<f32>> = BTreeMap::new();
+        for i in graph.inputs.values() {
+            if let GraphInput::Stack { channel: Some(c) } | GraphInput::StackAlpha { channel: Some(c) } = i
+                && Some(*c) != own
+                && own.is_some()
+                && !others.contains_key(c)
+            {
+                let (values, _, _) = stack_region(inp, channels, below, (id, place), Job::Content(*c), index, (rx0, ry0, w, h), None, &[]);
+                others.insert(*c, outside.filled(&values, 4, *c != Channel::Normal));
+            }
+        }
+        let to_size = |t: Tex| if (t.w, t.h) == (across, down) { t } else { Tex::from_fn(across, down, |u, v| t.sample(u, v)) };
+        let mut given: Vec<(u32, Tex)> = Vec::new();
+        let mut next_anchor = 0;
+        for (k, input) in &graph.inputs {
+            let linear = working.contains(k);
+            let image = match input {
+                GraphInput::Stack { channel } => {
+                    let c = channel.or(own);
+                    // the filter's own input (no channel named); an input named after the channel the filter runs on reads the
+                    // same stack but as a named input: 0 where nothing is below, opaque
+                    let is_own = channel.is_none();
+                    let data = if c == own { Some(&given_orig) } else { c.and_then(|c| others.get(&c)) };
+                    let Some(data) = data else { continue };
+                    let px = (0..n)
+                        .map(|i| match c {
+                            // a mask reads its value
+                            None => {
+                                let m = at(data, i, 0);
+                                [m, m, m, 1.0]
+                            }
+                            Some(c) => {
+                                let cov = at(data, i, 3);
+                                // the filter's own input carries the stack's coverage as its alpha
+                                let alpha = if is_own { cov.clamp(0.0, 1.0) } else { 1.0 };
+                                if cov <= 0.0 {
+                                    // nothing below: an input named after another channel reads 0; the filter's own reads the flat
+                                    // surface on height and normal
+                                    let empty = match c.kind() {
+                                        ChannelKind::Signed if is_own => [0.5; 3],
+                                        ChannelKind::NormalMap if is_own => [0.5, 0.5, 1.0],
+                                        _ => [0.0; 3],
+                                    };
+                                    [empty[0], empty[1], empty[2], alpha]
+                                } else {
+                                    let straight = [at(data, i, 0) / cov, at(data, i, 1) / cov, at(data, i, 2) / cov];
+                                    let g = graphs::channel_to_graph(c.kind(), straight, linear);
+                                    [g[0], g[1], g[2], alpha]
+                                }
+                            }
+                        })
+                        .collect();
+                    Tex { w: w as usize, h: h as usize, px }
+                }
+                GraphInput::StackAlpha { channel } => {
+                    let c = channel.or(own);
+                    let data = if c == own { Some(&given_orig) } else { c.and_then(|c| others.get(&c)) };
+                    let Some(data) = data else { continue };
+                    let px = (0..n).map(|i| if c.is_some() { at(data, i, 3) } else { 1.0 }).map(|a| [a, a, a, 1.0]).collect();
+                    Tex { w: w as usize, h: h as usize, px }
+                }
+                GraphInput::Anchor { anchor, channel, levels } => {
+                    // an anchor point inside a mask holds the mask's grey, whatever the channel
+                    let read = if in_a_mask(inp.project, *anchor) { ChannelKind::Scalar } else { channel.or(own).unwrap_or(Channel::Height).kind() };
+                    let Some(values) = recorded.get(next_anchor) else { continue };
+                    next_anchor += 1;
+                    let px = values
+                        .iter()
+                        .map(|v| {
+                            let v = levels.map_or(*v, |l| per_unit(read, *v, |x| l.apply(x)));
+                            let g = graphs::channel_to_graph(read, v, linear);
+                            [g[0], g[1], g[2], 1.0]
+                        })
+                        .collect();
+                    Tex { w: w as usize, h: h as usize, px }
+                }
+                _ => continue,
+            };
+            given.push((*k, image));
+        }
+        let use_ = GraphUse { set: inp.ts, id: effect.id, channel: own };
+        if let Some(emit) = &trace {
+            (emit.line)(format!("Stack inputs ready for graph {:?} ({})", graphs::trace_name(&graph.name), own.map_or("mask", Channel::label)));
+        }
+        let size = (inp.gbuf.width, inp.gbuf.height);
+        let laid_on = |given: Vec<(u32, Tex)>| match uv_tiles_in(inp, (rx0, ry0, w, h)) {
+            // a UV-tiled set: each tile cooked alone, on its share of the stack
+            Some(tiles) => Given::Tiles(tiles.into_iter().map(|tile| tile_cook(inp, graph, &given, (rx0, ry0, w), tile)).collect()),
+            None => {
+                let mut given: Vec<(u32, Tex)> = given.into_iter().map(|(k, image)| (k, to_size(image))).collect();
+                given.extend(inp.mesh_given(graph, (rx0, ry0, w, h), env.size));
+                Given::Whole(given)
+            }
+        };
+        let filtered = own.and_then(|c| graph.output_for(c).flatten().filter(|output| graph.filters_coverage(c.kind(), Some(output))));
+        let cooked = if let Some(output) = filtered {
+            // the stack's coverage (its image's alpha) as the graph reads a height
+            let coverage = given.iter().map(|(k, image)| match graph.inputs.get(k) {
+                Some(GraphInput::Stack { channel: None }) => {
+                    let px = image.px.iter().map(|p| [0.5 + 0.5 * p[3], 0.5 + 0.5 * p[3], 0.5 + 0.5 * p[3], 1.0]).collect();
+                    (*k, Tex { w: image.w, h: image.h, px })
+                }
+                _ => (*k, image.clone()),
+            });
+            let coverage = laid_on(coverage.collect());
+            inp.graphs.cook_covered_for(use_.clone(), graph, &env, size, [&laid_on(given), &coverage], output)
+        } else {
+            match laid_on(given) {
+                Given::Whole(given) => inp.graphs.cook_for(use_.clone(), graph, &env, &given),
+                Given::Tiles(tiles) => inp.graphs.cook_tiles_for(use_.clone(), graph, &env, size, &tiles),
+            }
+        };
+        // a cook that failed now (none, or the one the use read last) may be found later: not kept for other blocks
+        let exact = !inp.graphs.has_problem(&use_);
+        let Some(cooked) = cooked else { return Some((orig, exact)) };
+        // The effect's blend on the channel it runs on (a mask's shared one)
+        let blend = effect.applied_blend(own);
+        let opacity = blend.opacity.clamp(0.0, 1.0);
+        let mut data = orig.clone();
+        match own {
+            None => {
+                let Some(plane) = cooked.output(graph.output.as_deref()) else { return Some((orig, exact)) };
+                for i in 0..n {
+                    if cover.get(i).copied().unwrap_or(0.0) <= 0.0 {
+                        continue;
+                    }
+                    let (x, y) = (rx0 + i as u32 % w, ry0 + i as u32 / w);
+                    let m = at(&orig, i, 0);
+                    let g = graphs::at_texel(plane, x, y, size)[0];
+                    if let Some(slot) = data.get_mut(i) {
+                        *slot = m + (inp.project.rules.blend.blended1(blend.mode, m, g, true) - m) * opacity;
+                    }
+                }
+            }
+            Some(c) => {
+                // a filter naming outputs for other channels leaves this one as it is
+                let Some(output) = graph.output_for(c) else { return Some((orig, exact)) };
+                let Some(plane) = cooked.output(output) else { return Some((orig, exact)) };
+                let linear = cooked.is_linear(output);
+                let alpha_plane = graph.output_alphas.get(&c).and_then(|a| cooked.output(Some(a)));
+                let cover_rule = Cover::of(graph, c, output.or_else(|| cooked.outputs.keys().next().map(String::as_str)));
+                for i in 0..n {
+                    if cover.get(i).copied().unwrap_or(0.0) <= 0.0 {
+                        continue;
+                    }
+                    let (x, y) = (rx0 + i as u32 % w, ry0 + i as u32 / w);
+                    let cov = at(&orig, i, 3);
+                    let v_in = if cov > 0.0 { [at(&orig, i, 0) / cov, at(&orig, i, 1) / cov, at(&orig, i, 2) / cov] } else { [0.0; 3] };
+                    let g = graphs::at_texel(plane, x, y, size);
+                    let a = match cover_rule {
+                        Cover::Alpha => alpha_plane.map_or(1.0, |p| graphs::at_texel(p, x, y, size)[0].clamp(0.0, 1.0)),
+                        Cover::OutputAlpha => g[3].clamp(0.0, 1.0),
+                        Cover::Whole | Cover::Filtered => 1.0,
+                        Cover::Below => cov,
+                    };
+                    let p = graphs::graph_to_channel(c.kind(), g, linear);
+                    let (v, nc) = over_comps(c.components(), inp.project.rules.blend, stores_unit(inp, c), blend.mode, v_in, cov, p, a * opacity);
+                    let nc = if cover_rule == Cover::Filtered { cov + (g[3].clamp(0.0, 1.0) - cov) * opacity } else { nc };
+                    if let Some(px) = data.get_mut(i * 4..i * 4 + 4) {
+                        px.copy_from_slice(&[v[0] * nc, v[1] * nc, v[2] * nc, nc]);
+                    }
+                }
+            }
+        }
+        Some((data, exact))
+    };
+    let Some(channel) = batched else {
+        return over_stack(stack_region(inp, channels, below, (id, place), job, index, region, start, &anchors));
+    };
+    let (stack, others) = batched_stack_region(inp, channels, below, (id, place), channel, index, region);
+    if others.is_empty() {
+        return over_stack(stack);
+    }
+    // The batch's other channels cook alongside, each on the stack kept for it, and keep what they give
+    let (result, kept) = rayon::join(
+        || over_stack(stack),
+        || {
+            others
+                .par_iter()
+                .map(|&other| (other, graph_region(inp, channels, below, (id, place), Job::Content(other), index, effect, region, None)))
+                .collect::<Vec<_>>()
+        },
+    );
+    let mut batches = inp.graph_batches.lock().unwrap_or_else(PoisonError::into_inner);
+    for (other, kept) in kept {
+        batches.insert(StackBatchKey::new(below, (id, place), index, region, other), kept);
+    }
+    result
 }
 
 /// Where working texel (`x`, `y`) of `inp` is, for pattern evaluation (as [`Texel::coords`] sees it outside a fill copy)
@@ -2078,7 +3364,7 @@ const GENERATOR_STAGE_COMPONENTS: usize = 3;
 /// The mask over a region after a generator at its own resolution and blur: `stack` is (stack below, generator ramp, texture gray) per texel, sizes in texels per side
 fn generator_region(
     generator: &Generator,
-    blend: BlendMode,
+    (blend, rules): (BlendMode, BlendRules),
     opacity: f32,
     stack: &[f32],
     cover: &[f32],
@@ -2116,7 +3402,7 @@ fn generator_region(
         .map(|(texel, ramp)| {
             let below = texel.first().copied().unwrap_or(0.0);
             let generated = finish_generator(generator, *ramp);
-            below + (blend1(blend, below, generated) - below) * opacity
+            below + (rules.blended1(blend, below, generated, true) - below) * opacity
         })
         .collect()
 }
@@ -2409,12 +3695,22 @@ pub fn neighbourhood_fields(inputs: &Inputs, channels: &[Channel], tiles: &[(u32
 
 fn evaluation_fields(inp: &EvaluationInputs, channels: &[Channel], tiles: &[(u32, u32)]) -> Fields {
     let stack = inp.project.texture_set(inp.ts).map(|s| s.stack.as_slice()).unwrap_or_default();
-    fields_of(inp, channels, (stack, ContentsOffset::NONE), tiles)
+    fields_of(inp, channels, (stack, ContentsOffset::NONE), tiles, None)
 }
 
-/// [`neighbourhood_fields`] of the layers drawn by `list` only, held by folders whose Scale and Rotation make `around`
-fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[LayerId], ContentsOffset), tiles: &[(u32, u32)]) -> Fields {
+/// [`neighbourhood_fields`] of the layers drawn by `list` only, held by folders whose Scale and Rotation make `around`.
+/// `cache` (only for the whole stack: a field of a list holding part of it reads fewer fields below) keeps the fields
+/// that cover the whole set (see [`SetFieldCache`]).
+fn fields_of(
+    inp: &EvaluationInputs,
+    channels: &[Channel],
+    (list, around): (&[LayerId], ContentsOffset),
+    tiles: &[(u32, u32)],
+    cache: Option<&mut SetFieldCache>,
+) -> Fields {
     let mut out = Fields::new();
+    // shared by the masks built side by side
+    let cache = cache.map(Mutex::new);
     if tiles.is_empty() || inp.gbuf.width == 0 {
         return out;
     }
@@ -2424,6 +3720,10 @@ fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[La
     draw_order(inp, list, 0, around.into(), false, &mut order);
     let ids: Vec<LayerId> = order.iter().map(|(id, _)| *id).collect();
     prepare_curvature_sizes(inp, &ids);
+    prepare_graphs(inp, channels, &ids);
+
+    // A hidden layer's graphs are not rendered for fields nothing shows (unless the measured stack reads its anchors)
+    order.retain(|(id, _)| contributes_fields(inp.project, *id) || inp.project.content_layer(*id).is_none_or(|layer| layer.graphs().is_empty()));
 
     let field_mask =
         |id, place: DrawPlacement| layer_mask(inp.project, id).filter(|mask| mask.enabled || (place.instance == 0 && inp.sampled_disabled_mask == Some(id)));
@@ -2449,14 +3749,57 @@ fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[La
         })
         .collect();
 
+    // A mask reading nothing of the stack below is its layer's own (as the cache keeps it, see `fields_read`): those of
+    // layers drawn once are built side by side first, and the walk up the stack takes them. A mask whose graphs nest
+    // another is left to the walk: a render holding a graph's slot while it waits for the render budget could wait on
+    // one nesting that graph (as brush graphs render, see `texturecraft_engine::import_replay`).
+    let mut drawn: HashMap<LayerId, usize> = HashMap::new();
+    for (id, _) in &order {
+        *drawn.entry(*id).or_default() += 1;
+    }
+    let own_masks: Vec<_> = order
+        .iter()
+        .zip(margins.iter().rev())
+        .filter(|((id, place), _)| place.instance == 0 && drawn.get(id) == Some(&1) && inp.project.content_layer(*id).is_some())
+        .filter_map(|(&(id, place), &(mask_margin, _))| {
+            let mask = field_mask(id, place).filter(|mask| neighbourhood(&mask.effects, working_width).is_some())?;
+            let compares_content = mask.effects.iter().any(|effect| effect.visible && compares_this_layer(&effect.kind));
+            let nests = mask
+                .effects
+                .iter()
+                .filter(|effect| effect.visible)
+                .flat_map(|effect| effect.kind.graphs())
+                .any(|graph| graph.inputs.values().any(|input| matches!(input, GraphInput::Nested(_))));
+            (!compares_content && !nests && !reads_stack_below(inp, id, Job::Mask(mask))).then_some((id, place, mask, mask_margin))
+        })
+        .collect();
+    #[cfg(test)]
+    let one_by_one = tests::OWN_MASKS_ONE_BY_ONE.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let one_by_one = false;
+    let mut own_mask_fields: HashMap<LayerId, Option<Arc<Field>>> = if one_by_one || own_masks.len() < 2 {
+        HashMap::new()
+    } else {
+        own_masks
+            .par_iter()
+            .map(|&(id, place, mask, margin)| (id, field(inp, channels, &Fields::new(), (id, place), Job::Mask(mask), tiles, margin, cache.as_ref())))
+            .collect()
+    };
+    #[cfg(test)]
+    tests::OWN_MASKS_SIDE_BY_SIDE.with(|count| count.set(count.get() + own_mask_fields.len()));
+
     for ((id, place), (mask_margin, content_margin)) in order.into_iter().zip(margins.into_iter().rev()) {
         let Some(layer) = inp.project.content_layer(id) else { continue };
         let mask = field_mask(id, place).filter(|mask| neighbourhood(&mask.effects, working_width).is_some());
 
         // A mask comparing its own layer needs that layer's filtered content first
         let compares_content = mask.is_some_and(|mask| mask.effects.iter().any(|effect| effect.visible && compares_this_layer(&effect.kind)));
-        if !compares_content {
-            insert_mask_field(inp, channels, &mut out, (id, place), mask, tiles, mask_margin);
+        if let Some(built) = own_mask_fields.remove(&id) {
+            if let Some(built) = built {
+                out.insert(FieldKey::mask(id, place.offset), built);
+            }
+        } else if !compares_content {
+            insert_mask_field(inp, channels, &mut out, (id, place), mask, tiles, mask_margin, cache.as_ref());
         }
 
         if !layer.is_group() && neighbourhood(&layer.content_effects, working_width).is_some() {
@@ -2474,7 +3817,7 @@ fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[La
                 }
 
                 if !out.contains_key(&key)
-                    && let Some(filtered) = field(inp, channels, &out, (id, place), Job::Content(*channel), tiles, content_margin)
+                    && let Some(filtered) = field(inp, channels, &out, (id, place), Job::Content(*channel), tiles, content_margin, cache.as_ref())
                 {
                     out.insert(key, filtered);
                 }
@@ -2482,11 +3825,91 @@ fn fields_of(inp: &EvaluationInputs, channels: &[Channel], (list, around): (&[La
         }
 
         if compares_content {
-            insert_mask_field(inp, channels, &mut out, (id, place), mask, tiles, mask_margin);
+            insert_mask_field(inp, channels, &mut out, (id, place), mask, tiles, mask_margin, cache.as_ref());
         }
+
+        // Stacks and cooks kept for channels whose fields came from the cache are not read again
+        inp.stack_batches.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        inp.graph_batches.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     out
+}
+
+/// Cook the graphs of `layers` that read nothing of the stack, once, before tiles composite in parallel (the tiles then
+/// find them; renders run on the graph runtime's own pool). They cook side by side, but a graph nesting another cooks
+/// afterwards, alone: a render holding a graph's slot while it waits for the render budget could wait on one nesting that
+/// graph (as brush graphs render, see `texturecraft_engine::import_replay`).
+fn prepare_graphs(inp: &EvaluationInputs, channels: &[Channel], layers: &[LayerId]) {
+    let mut cooks: Vec<(LayerId, Option<Channel>, &GraphRef, &Projection)> = Vec::new();
+    for id in layers {
+        let (Some(own), Some(layer)) = (inp.project.layers.get(id), inp.project.content_layer(*id)) else { continue };
+        if !own.visible {
+            continue;
+        }
+        let used: Vec<Channel> = channels.iter().copied().filter(|c| layer.channels.contains_key(c)).collect();
+        if let LayerKind::Fill(f) = &layer.kind {
+            for c in &used {
+                if let Some(g) = f.sources.get(c).and_then(Source::graph) {
+                    cooks.push((layer.id, Some(*c), g, &f.projection));
+                }
+            }
+        }
+        if let Some(mask) = layer_mask(inp.project, *id).filter(|m| m.enabled) {
+            for e in mask.effects.iter().filter(|e| e.visible) {
+                let projection = match &e.kind {
+                    EffectKind::Graph { projection, .. } | EffectKind::Fill { projection, .. } | EffectKind::Material(Fill { projection, .. }) => projection,
+                    _ => continue,
+                };
+                for g in e.kind.graphs() {
+                    cooks.push((e.id, None, g, projection));
+                }
+            }
+        }
+        for e in layer.content_effects.iter().filter(|e| e.visible) {
+            for c in &used {
+                let g = match &e.kind {
+                    EffectKind::Graph { graph, projection } => Some((graph, projection)),
+                    EffectKind::Material(f) => f.sources.get(c).and_then(Source::graph).map(|g| (g, &f.projection)),
+                    _ => None,
+                };
+                if let Some((g, projection)) = g {
+                    cooks.push((e.id, Some(*c), g, projection));
+                }
+            }
+        }
+    }
+    let nests = |g: &GraphRef| g.inputs.values().any(|input| matches!(input, GraphInput::Nested(_)));
+    let (alone, side_by_side): (Vec<_>, Vec<_>) = cooks.into_iter().partition(|(_, _, g, _)| nests(g));
+    side_by_side.par_iter().for_each(|&(id, channel, g, projection)| {
+        inp.static_cook(id, channel, g, projection);
+    });
+    for (id, channel, g, projection) in alone {
+        inp.static_cook(id, channel, g, projection);
+    }
+}
+
+/// Prepare the independent graph sources for a texture set before planning its viewport composite.
+pub fn prepare_texture_set_graphs(inp: &Inputs) {
+    let Ok(set) = inp.project.texture_set(inp.ts) else { return };
+    let channels = set.channel_list();
+    let projectors = ProjectorDepthCache::default();
+    let evaluation = EvaluationInputs::new(inp, &projectors);
+    let mut order = Vec::new();
+    draw_order(&evaluation, &set.stack, 0, DrawPlacement::default(), false, &mut order);
+    let order: Vec<LayerId> = order.into_iter().map(|(id, _)| id).collect();
+    let reads_stack = order
+        .iter()
+        .filter(|&&id| contributes_fields(inp.project, id))
+        .filter_map(|&id| inp.project.content_layer(id))
+        .flat_map(Layer::graphs)
+        .any(GraphRef::reads_stack);
+    if reads_stack {
+        let tiles = all_tiles(inp.gbuf.width, inp.gbuf.height);
+        neighbourhood_fields(inp, &channels, &tiles);
+    } else {
+        prepare_graphs(&evaluation, &channels, &order);
+    }
 }
 
 /// The order a layer's content fields are built in: the set's channels, with Height before Normal
@@ -2513,6 +3936,7 @@ fn field_channel_order(layer: &Layer, channels: &[Channel]) -> Vec<Channel> {
 }
 
 /// Store a filtered mask once per transform, or per draw when it reads the stack.
+#[allow(clippy::too_many_arguments)]
 fn insert_mask_field(
     inp: &EvaluationInputs,
     channels: &[Channel],
@@ -2521,6 +3945,7 @@ fn insert_mask_field(
     mask: Option<&Mask>,
     tiles: &[(u32, u32)],
     margin: (u32, bool),
+    cache: Option<&Mutex<&mut SetFieldCache>>,
 ) {
     let Some(mask) = mask else { return };
     let mut key = FieldKey::mask(id, place.offset);
@@ -2529,7 +3954,7 @@ fn insert_mask_field(
     }
 
     if !fields.contains_key(&key)
-        && let Some(filtered) = field(inp, channels, fields, (id, place), Job::Mask(mask), tiles, margin)
+        && let Some(filtered) = field(inp, channels, fields, (id, place), Job::Mask(mask), tiles, margin, cache)
     {
         fields.insert(key, filtered);
     }
@@ -2743,11 +4168,39 @@ struct Node<'a> {
     anchors: Vec<(LayerId, Option<usize>)>,
     /// The node or one of its children records an anchor
     has_anchor: bool,
+    /// A hidden layer evaluated only for its anchor points: they record it applied, and the stack keeps what lay below
+    hidden: bool,
+    /// A folder's channels that its mix or the layers in it change, each once (empty for a layer)
+    touched: Vec<usize>,
     /// Its base colour has an effect lit by the layer's material (see [`lights_material`])
     lights: bool,
     height_mask: HeightMask,
-    /// Geometry mask: whether the layer shows on each mesh submesh (None: everywhere).
-    parts: Option<Vec<bool>>,
+    /// Geometry mask (None: everywhere).
+    geometry: Option<Geometry>,
+}
+
+/// A layer's geometry mask planned for the texture set.
+enum Geometry {
+    /// Whether the layer shows on each mesh submesh.
+    Parts(Vec<bool>),
+    /// Whether the layer shows on each atlas block (`cols` across, `block` texels each), row by row. A set without
+    /// UV tiles is one block, tile 1001.
+    Tiles { cols: u32, rows: u32, block: (u32, u32), allowed: Vec<bool> },
+}
+
+impl Geometry {
+    fn of(inp: &Inputs, mask: &GeometryMask) -> Geometry {
+        match mask {
+            GeometryMask::Parts(names) => Geometry::Parts(inp.mesh.submeshes.iter().map(|s| names.contains(&s.name)).collect()),
+            GeometryMask::UvTiles(tiles) => {
+                let grid = inp.tile_grid();
+                let (cols, rows) = grid.map_or((1, 1), |g| (g.cols.max(1), g.rows.max(1)));
+                let allowed =
+                    (0..rows).flat_map(|by| (0..cols).map(move |bx| (bx, by))).map(|(bx, by)| tiles.contains(&grid.map_or(1001, |g| g.udim(bx, by)))).collect();
+                Geometry::Tiles { cols, rows, block: ((inp.gbuf.width / cols).max(1), (inp.gbuf.height / rows).max(1)), allowed }
+            }
+        }
+    }
 }
 
 /// Plans of the visible effects of a stack: mask effects (`channel` None) or the content
@@ -2794,6 +4247,14 @@ fn effect_plans<'a>(
                 }
                 _ => None,
             };
+            let graph = match &effect.kind {
+                EffectKind::Graph { graph, projection } => inp.static_cook(effect.id, channel, graph, projection),
+                EffectKind::Fill { source: Source::Graph(g), projection, .. } => inp.static_cook(effect.id, None, g, projection),
+                EffectKind::Material(f) => {
+                    channel.and_then(|c| f.sources.get(&c)).and_then(Source::graph).and_then(|g| inp.static_cook(effect.id, channel, g, &f.projection))
+                }
+                _ => None,
+            };
             let stylized = match &effect.kind {
                 EffectKind::Filter(filter @ Filter::BakedLighting { .. }) => filter.stylized_lighting().map(|(settings, light)| settings.shading(light)),
                 _ => None,
@@ -2821,6 +4282,8 @@ fn effect_plans<'a>(
                     EffectKind::Filter(filter) => inp.gradient(filter),
                     _ => None,
                 },
+                graph,
+                acts: channel.is_none_or(|c| effect.acts_on(c)),
             }
         })
         .collect()
@@ -2856,7 +4319,7 @@ fn mask_plan<'a>(inp: &EvaluationInputs<'a>, id: LayerId, mask: &'a Mask, tx: u3
     let mut effects = effect_plans(inp, &mask.effects, tx, ty, None, place, id);
     let filtered = fields.and_then(|fields| FieldKey::mask(id, place.offset).field(fields, place.instance));
     for (index, effect) in effects.iter_mut().enumerate() {
-        effect.filtered_mask = filtered.and_then(|field| field.anchor_stages.iter().find(|(stage, _)| *stage == index).map(|(_, field)| field));
+        effect.filtered_mask = filtered.and_then(|field| field.anchor_stages.iter().find(|(stage, _)| *stage == index).map(|(_, field)| field.as_ref()));
     }
 
     let start = filtered.and_then(|field| neighbourhood(&mask.effects, inp.gbuf.width).map(|(index, _, _)| (index, field)));
@@ -2922,34 +4385,47 @@ fn plan_node<'a>(
             mask: None,
             anchors: Vec::new(),
             has_anchor: false,
+            hidden: false,
+            touched: Vec::new(),
             lights: false,
             height_mask: HeightMask::default(),
-            parts: None,
+            geometry: None,
         });
     }
 
     // Instances draw their source's content (a missing source draws nothing)
     let layer: &'a Layer = inp.project.content_layer(id)?;
-    if !own.visible {
+
+    // Under the measured rules a hidden layer still records its anchor points, as the reference app does, and draws nothing:
+    // the anchors of its content record it applied over the stack below (a hidden fill holding an anchor is a palette
+    // entry other layers read), a hidden folder records the anchors inside it and mixes nothing in
+    let anchors_only = !own.visible;
+    let holds = holds_anchor(inp.project, id, depth);
+    if anchors_only && !(holds && inp.project.rules.blend.is_measured()) {
         return None;
     }
 
-    let (content, chans) = plan_content(inp, id, layer, channels, tx, ty, depth, fields, kids, place, stop)?;
+    let (content, mut chans) = plan_content(inp, id, layer, channels, tx, ty, depth, fields, kids, place, stop)?;
+    if anchors_only && layer.is_group() {
+        chans.clear();
+    }
     let mask = layer_mask(inp.project, id).filter(|mask| mask.enabled).map(|mask| mask_plan(inp, id, mask, tx, ty, fields, place));
 
     // Anchors in the mask record even where the layer draws nothing
     let mask_anchor = mask.as_ref().is_some_and(|m| m.effects.iter().any(|e| matches!(*e.kind, EffectKind::Anchor)));
 
-    // An empty paint layer still matters if its mask records an anchor
-    if let Content::Paint { preview: false } = content
-        && chans.iter().all(|c| c.data.is_none() && c.effects.is_empty())
+    // An empty paint layer contributes nothing unless it holds anchor points
+    if !holds
         && !mask_anchor
+        && let Content::Paint { preview: false } = content
+        && chans.iter().all(|c| c.data.is_none() && c.effects.is_empty())
     {
         return None;
     }
 
+    // A layer blending none of the channels neither (unless it holds anchors)
     let probe_group = stop.is_some() && matches!(&content, Content::Group(children) if !children.is_empty());
-    if chans.is_empty() && !mask_anchor && !probe_group {
+    if chans.is_empty() && !holds && !mask_anchor && !probe_group {
         return None;
     }
 
@@ -2960,8 +4436,21 @@ fn plan_node<'a>(
     let lights = chans.iter().any(|chan_plan| chan_plan.ch == base && chan_plan.effects.iter().any(|effect| lights_material(effect.kind)));
 
     // The geometry mask is the layer's own (an instance in another set has other parts)
-    let parts = own.geometry_mask.as_ref().map(|names| inp.mesh.submeshes.iter().map(|s| names.contains(&s.name)).collect());
-    Some(Node { draw: (id, place.instance), content, chans, mask, anchors, has_anchor, lights, height_mask: layer.height_mask, parts })
+    let geometry = own.geometry_mask.as_ref().map(|mask| Geometry::of(inp, mask));
+    let hidden = anchors_only && !layer.is_group();
+    let touched = match &content {
+        Content::Group(children) => {
+            let mut touched: Vec<usize> = chans.iter().map(|c| c.ch).collect();
+            for child in children {
+                touched.extend(child.chans.iter().map(|c| c.ch).chain(child.touched.iter().copied()));
+            }
+            touched.sort_unstable();
+            touched.dedup();
+            touched
+        }
+        _ => Vec::new(),
+    };
+    Some(Node { draw: (id, place.instance), content, chans, mask, anchors, has_anchor, hidden, touched, lights, height_mask: layer.height_mask, geometry })
 }
 
 /// Whether a base colour effect reads the layer's other channels as its material: Baked Lighting Stylized's highlights, Environment Lighting, PBR Validate's metal
@@ -3003,7 +4492,26 @@ fn plan_content<'a>(
             let start = fields
                 .and_then(|fields| FieldKey::content(id, *c, place.offset).field(fields, place.instance))
                 .and_then(|field| neighbourhood_filters(&layer.content_effects, inp.tile_res(), Some(*c)).last().map(|(index, _, _)| (index, field)));
-            Some(ChanPlan { ch: c.index(), kind: c.kind(), comps: c.components(), blend: b.mode, opacity: b.opacity.clamp(0.0, 1.0), data, effects, start })
+            let graph = match &layer.kind {
+                LayerKind::Fill(fill) => {
+                    fill.sources.get(c).and_then(Source::graph).and_then(|graph| inp.static_cook(layer.id, Some(*c), graph, &fill.projection))
+                }
+                _ => None,
+            };
+            Some(ChanPlan {
+                ch: c.index(),
+                kind: c.kind(),
+                comps: c.components(),
+                blend: b.mode,
+                opacity: b.opacity.clamp(0.0, 1.0),
+                data,
+                effects,
+                start,
+                graph,
+                from_below: starts_from_below(inp.project.rules.blend, layer, *c),
+                rules: inp.project.rules.blend,
+                unit: stores_unit(inp, *c),
+            })
         })
         .collect::<Vec<_>>();
     let content = match &layer.kind {
@@ -3074,13 +4582,35 @@ fn blend_chan(c: &ChanPlan, mode: BlendMode, a: [f32; 3], b: [f32; 3]) -> [f32; 
     if c.comps == 3 { blend3(mode, a, b) } else { [blend1(mode, a[0], b[0]); 3] }
 }
 
+/// True if set channel `c` stores 0..1: not a float format, and not the signed height (stored as −1..1, which the
+/// measured clamp to 0..1 would cut in half).
+fn stores_unit(inp: &Inputs, c: Channel) -> bool {
+    use texturecraft_core::ChannelFormat as F;
+    if c.kind() == ChannelKind::Signed {
+        return false;
+    }
+    let format = inp.project.texture_set(inp.ts).ok().and_then(|s| s.channels.iter().find(|(ch, _)| *ch == c).map(|(_, f)| *f));
+    !matches!(format.unwrap_or_else(|| F::default_for(c)), F::L16F | F::Rgb16F | F::L32F | F::Rgb32F)
+}
+
 /// Lay value `p` with weight `a` over a straight value and coverage (premultiplied "over")
 fn over(c: &ChanPlan, mode: BlendMode, v: [f32; 3], cov: f32, p: [f32; 3], a: f32) -> ([f32; 3], f32) {
+    over_comps(c.comps, c.rules, c.unit, mode, v, cov, p, a)
+}
+
+/// [`over`] for a channel of `comps` components under `rules` (`unit`: the channel stores 0..1). Under the measured
+/// rules `mode` acts only as far as something is below, as between layers ([`texturecraft_core::rules::mix_over`]):
+/// over partial coverage the rest of `p` shows its own value (measured on one project, whose soft strokes under a
+/// multiplied fill had hard edges).
+#[allow(clippy::too_many_arguments)]
+fn over_comps(comps: usize, rules: BlendRules, unit: bool, mode: BlendMode, v: [f32; 3], cov: f32, p: [f32; 3], a: f32) -> ([f32; 3], f32) {
     if a <= 0.0 {
         return (v, cov);
     }
-
-    let b = if cov > 0.0 { blend_chan(c, mode, v, p) } else { p };
+    let mut b = if cov > 0.0 { if comps == 3 { rules.blended3(mode, v, p, unit) } else { [rules.blended1(mode, v[0], p[0], unit); 3] } } else { p };
+    if rules.is_measured() && cov > 0.0 && cov < 1.0 && mode != BlendMode::Disable {
+        b = mix3(p, b, cov);
+    }
     let nc = a + cov * (1.0 - a);
     (mix3(v, b, a / nc.max(1e-5)), nc)
 }
@@ -3092,7 +4622,7 @@ fn repeats_everywhere(proj: &Projection, sampling: Sampling) -> bool {
 
 /// Whether a fill placed by `proj` covers every texel: it repeats, nothing crops or culls it and it is not framed on the surface
 fn covers_every_texel(proj: &Projection, sampling: Sampling, depth: Option<&FillDepth>) -> bool {
-    let framed = matches!(proj, Projection::Planar { placed: Some(_), .. } | Projection::Warp { .. });
+    let framed = matches!(proj, Projection::Planar { placed: Some(_), .. } | Projection::Warp { .. } | Projection::Placed(_));
     let depth_culled = depth.is_some() && proj.depth_culling().is_some();
     !framed && !depth_culled && repeats_everywhere(proj, sampling) && projector_covers_all(proj)
 }
@@ -3106,7 +4636,8 @@ fn fill_coverage(inp: &EvaluationInputs, projection: &Projection, sampling: Samp
 
 /// Whether a fill placed by `proj` is sampled once per copy of `sampling`'s symmetry
 fn takes_symmetry(proj: &Projection, sampling: Sampling) -> bool {
-    sampling.symmetry.on && proj.takes_symmetry()
+    // A placed projection samples its own taps once per texel
+    sampling.symmetry.on && proj.takes_symmetry() && !matches!(proj, Projection::Placed(_))
 }
 
 /// Per-texel context.
@@ -3119,17 +4650,25 @@ struct Texel<'a, 'b> {
     o: usize,
     res: u32,
     coords: Option<Coords>,
+    /// The island texel whose surface this texel outside the islands takes (`mask_outside`): what is laid on 1:1
+    /// is read there, as everything else read at the surface
+    surface_texel: Option<(u32, u32)>,
     stroke: f32,
     /// `eval` stops when it reaches this layer.
     stop: Option<(LayerId, usize)>,
     /// Stack values recorded by the anchor points evaluated so far; true marks a mask anchor (gray, not channel values).
     anchors: Vec<(LayerId, Acc, bool)>,
+    /// The stack outside the folders and hidden layers `eval` is in, on the channels they change: each puts its own
+    /// aside on top and takes them back when done.
+    saved: Vec<Saved>,
     /// The stack below the layer whose mask compares its channels (recorded by `eval` there, or where it stops)
     below: Option<Acc>,
     /// The material Baked Lighting Stylized reads its highlights from: the stack with the layer it lights (its other channels) laid on
     lit: Option<Acc>,
     /// Where `eval` takes layer masks and content from.
     tape: Tape<'b>,
+    /// The taps of the placed projection last asked for at this texel, by its address.
+    placed: Option<(usize, Taps)>,
     /// The copy of a symmetric fill being sampled: the surface point and normal it sees, and its image's flip
     copy: Option<(usize, FillCopy)>,
     /// The live stroke's stencil sampled here once for every channel (None until a channel reads it)
@@ -3168,6 +4707,23 @@ impl<'t> Tape<'t> {
 /// Each channel's content (value and coverage) where the layer has one
 type ChannelContents = [Option<([f32; 3], f32)>; NCH];
 
+impl Drop for Texel<'_, '_> {
+    /// Hands the anchor and channel buffers, emptied, to the next texel on this thread ([`ANCHOR_BUFFERS`],
+    /// [`SAVED_BUFFERS`])
+    fn drop(&mut self) {
+        let mut anchors = std::mem::take(&mut self.anchors);
+        if anchors.capacity() > 0 {
+            anchors.clear();
+            let _ = ANCHOR_BUFFERS.try_with(|b| b.borrow_mut().push(anchors));
+        }
+        let mut saved = std::mem::take(&mut self.saved);
+        if saved.capacity() > 0 {
+            saved.clear();
+            let _ = SAVED_BUFFERS.try_with(|b| b.borrow_mut().push(saved));
+        }
+    }
+}
+
 impl<'a, 'b> Texel<'a, 'b> {
     fn new(inp: &'b EvaluationInputs<'a>, x: u32, y: u32, o: usize, stroke: f32) -> Self {
         Texel {
@@ -3177,14 +4733,17 @@ impl<'a, 'b> Texel<'a, 'b> {
             o,
             res: inp.gbuf.width,
             coords: None,
+            surface_texel: None,
             stroke,
             stop: None,
-            anchors: Vec::new(),
+            anchors: ANCHOR_BUFFERS.try_with(|b| b.borrow_mut().pop()).ok().flatten().unwrap_or_default(),
+            saved: SAVED_BUFFERS.try_with(|b| b.borrow_mut().pop()).ok().flatten().unwrap_or_default(),
             below: None,
             lit: None,
             tape: Tape::Off,
             copy: None,
             stencil_paint: None,
+            placed: None,
         }
     }
 
@@ -3210,7 +4769,7 @@ impl<'a, 'b> Texel<'a, 'b> {
     }
 
     /// [`Texel::content`] through the tape: the coverage (0 where empty), then the value.
-    fn tape_content(&mut self, content: &Content, c: &ChanPlan) -> Option<([f32; 3], f32)> {
+    fn tape_content(&mut self, content: &Content, c: &ChanPlan, below: Option<([f32; 3], f32)>) -> Option<([f32; 3], f32)> {
         if let Tape::Replay(..) = self.tape {
             let cov = self.tape.next();
             // Recorded as 0 where empty.
@@ -3221,8 +4780,7 @@ impl<'a, 'b> Texel<'a, 'b> {
             let v = if c.comps == 3 { [self.tape.next(), self.tape.next(), self.tape.next()] } else { [self.tape.next(); 3] };
             return Some((v, cov));
         }
-
-        let r = self.content(content, c);
+        let r = self.content_over(content, c, usize::MAX, below);
         if let Tape::Record(t) = &mut self.tape {
             match r {
                 Some((v, cov)) => {
@@ -3363,7 +4921,7 @@ impl<'a, 'b> Texel<'a, 'b> {
 
     /// Where `proj` reads images at `coords`, turned over as the fill copy being sampled says
     fn image_uvs(&self, proj: &Projection, coords: &Coords) -> [(Vec2, f32); 3] {
-        let samples = image_samples(proj, coords);
+        let samples = image_samples_with_rules(proj, coords, self.inp.project.rules.blend.is_measured());
         match self.copy {
             Some((_, copy)) => samples.map(|(uv, weight)| (copy.uv(uv), weight)),
             None => samples,
@@ -3473,9 +5031,9 @@ impl<'a, 'b> Texel<'a, 'b> {
         self.inp.baked.sample_working(map, self.x, self.y, (self.res, self.inp.gbuf.height), &self.inp.block_scales)
     }
 
-    /// This texel's ID color: from image resource `image` (nearest, as stored), or from the ID mesh map without one
-    fn id_color(&self, image: Option<&str>) -> Option<[f32; 3]> {
-        let Some(name) = image else { return self.baked_color(BakedMap::Id) };
+    /// This texel's ID color: from image resource `image` (nearest, as stored), or from mesh map `map` (the ID map) without one
+    fn id_color(&self, image: Option<&str>, map: BakedMap) -> Option<[f32; 3]> {
+        let Some(name) = image else { return self.baked_color(map) };
         let image = self.inp.images.get(name)?;
         let [red, green, blue, _] =
             image.sample_nearest((self.x as f32 + 0.5) / self.res.max(1) as f32, (self.y as f32 + 0.5) / self.inp.gbuf.height.max(1) as f32);
@@ -3498,19 +5056,20 @@ impl<'a, 'b> Texel<'a, 'b> {
     }
 
     /// `place`'s fill at this texel in channel `ch`, every symmetric copy laid over each other when its symmetry is on
+    /// (`cooked` holds a graph source's outputs)
     #[inline(always)]
-    fn fill_place_texel(&mut self, place: FillPlace, source: Option<&Source>, ch: Channel) -> ([f32; 3], f32) {
+    fn fill_place_texel(&mut self, place: FillPlace, source: Option<&Source>, ch: Channel, cooked: Option<&Cooked>) -> ([f32; 3], f32) {
         // Sample directly without symmetry to keep the common path free of the copy search
         if takes_symmetry(place.projection, place.fill.sampling) {
-            self.symmetric(place.projection, place.fill.sampling, |texel| texel.fill_texel(place, source, ch))
+            self.symmetric(place.projection, place.fill.sampling, |texel| texel.fill_texel(place, source, ch, cooked))
         } else {
-            self.fill_texel(place, source, ch)
+            self.fill_texel(place, source, ch, cooked)
         }
     }
 
     /// `place`'s fill sampled once at this texel: its value in channel `ch` (`source`, else the channel's default) and its coverage
     #[inline(always)]
-    fn fill_texel(&mut self, place: FillPlace, source: Option<&Source>, ch: Channel) -> ([f32; 3], f32) {
+    fn fill_texel(&mut self, place: FillPlace, source: Option<&Source>, ch: Channel, cooked: Option<&Cooked>) -> ([f32; 3], f32) {
         let FillPlace { fill, projection, depth, covers_all } = place;
         let sampling = fill.sampling;
 
@@ -3531,16 +5090,23 @@ impl<'a, 'b> Texel<'a, 'b> {
         }
 
         let value = match source {
-            Some(source) => self.source(source, projection, sampling, ch.kind()),
+            Some(source) => self.source(source, projection, sampling, ch.kind(), cooked),
             None => ch.default_value(),
         };
-        (value, cover)
+
+        // A graph source's alpha output, or an image's own alpha, limits where the fill lays
+        (value, cover * self.content_alpha(source, cooked, projection, sampling))
     }
 
     /// How much a fill projected by `proj` covers this texel: [`Texel::shape_cover`], then depth culling through the projector's `depth` map
     fn cover<'s>(&mut self, sources: impl Iterator<Item = &'s Source>, proj: &Projection, sampling: Sampling, depth: Option<&FillDepth>) -> f32 {
         #[cfg(test)]
         tests::COVER_CALLS.with(|count| count.set(count.get() + 1));
+
+        // A placed projection covers its own volume and image
+        if let Projection::Placed(placed) = proj {
+            return self.placed_cover(placed);
+        }
 
         let cover = self.shape_cover(sources, proj, sampling);
         match depth.zip(proj.depth_culling()) {
@@ -3599,6 +5165,275 @@ impl<'a, 'b> Texel<'a, 'b> {
         self.anchors.iter().rev().find(|(id, ..)| *id == anchor).is_some_and(|(_, _, mask)| *mask)
     }
 
+    /// Output `output` of a cook of `graph` sampled through `projection`, as the graph holds it (RGBA); None without it.
+    /// `light`: the output is sRGB colour, read and returned in linear light (only where [`Self::minified`]).
+    fn graph_sample(&mut self, cooked: Option<&Cooked>, graph: &GraphRef, output: Option<&str>, projection: &Projection, light: bool) -> Option<[f32; 4]> {
+        if let Projection::Placed(p) = projection {
+            return self.placed_graph(cooked?, output, p, graph.unfiltered, light);
+        }
+        let image = cooked?.output(output)?;
+
+        // Laid on 1:1: the very texel (the render covers the texture set, or each of its UV tiles; interpolated mesh UVs would
+        // blur it at island edges and seams)
+        if laid_one_to_one(projection) {
+            let (x, y) = self.surface_texel.unwrap_or((self.x, self.y));
+            if self.inp.tile_grid.is_none_or(|grid| cook_spans_atlas(graph, projection, grid.cols * grid.rows)) {
+                return Some(graphs::at_texel(image, x, y, (self.inp.gbuf.width, self.inp.gbuf.height)));
+            }
+            // each UV tile shows the whole render
+            let (block, side) = (self.inp.tile_res().max(1), self.inp.tile_res_at(x, y));
+            return Some(graphs::at_texel(image, x % block, y % block, (side, side)));
+        }
+
+        let (coords, _) = self.projected(projection);
+        let cooked = cooked?;
+        if let Some(reads) = self.minified(graph, projection) {
+            let sides = self.uv_sides(projection).unwrap_or_else(|| square(self.footprint(projection)));
+            let mut sum = [0.0f32; 4];
+            for (uv, weight) in self.image_uvs(projection, &coords).into_iter().filter(|(_, weight)| *weight > 0.0) {
+                let value = cooked.sample_minified(output, uv, sides, [true, true], light, reads).unwrap_or([0.0; 4]);
+                for (total, value) in sum.iter_mut().zip(value) {
+                    *total += value * weight;
+                }
+            }
+            return Some(sum);
+        }
+        let footprint = if graph.unfiltered { 0.0 } else { self.footprint(projection) };
+        let mut sum = [0.0f32; 4];
+        for (uv, weight) in self.image_uvs(projection, &coords).into_iter().filter(|(_, weight)| *weight > 0.0) {
+            let value = cooked.sample_filtered(output, uv.x, uv.y, footprint).unwrap_or_else(|| graphs::sample(image, uv.x, uv.y));
+            for (total, value) in sum.iter_mut().zip(value) {
+                *total += value * weight;
+            }
+        }
+        Some(sum)
+    }
+
+    /// How the project's fills read a minified image where the rules are measured ([`crate::minify::Minify`]).
+    fn measured_reads(&self) -> Option<MinifiedReads> {
+        let reads = self.inp.project.rules.minified;
+        (!reads.is_native()).then_some(reads)
+    }
+
+    /// [`Self::measured_reads`] of `graph` laid through `projection`: only resampled and not set to one read per texel.
+    fn minified(&self, graph: &GraphRef, projection: &Projection) -> Option<MinifiedReads> {
+        self.measured_reads().filter(|_| !graph.unfiltered && !laid_one_to_one(projection))
+    }
+
+    /// `output` of `graph` laid through `projection`, read as a channel of `kind`.
+    fn graph_channel(
+        &mut self,
+        cooked: Option<&Cooked>,
+        graph: &GraphRef,
+        output: Option<&str>,
+        projection: &Projection,
+        kind: ChannelKind,
+    ) -> Option<[f32; 3]> {
+        let linear = cooked.is_some_and(|cook| cook.is_linear(output));
+        let light = kind == ChannelKind::Color && !linear && self.minified(graph, projection).is_some();
+        let value = self.graph_sample(cooked, graph, output, projection, light)?;
+        Some(graphs::graph_to_channel(kind, value, linear || light))
+    }
+
+    /// This texel's sides across and down in the image a UV projection lays (`None` for the others).
+    fn uv_sides(&self, projection: &Projection) -> Option<[Vec2; 2]> {
+        let step = self.inp.mesh_uv_step(self.x, self.y);
+        let sides = [Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y)];
+        match projection {
+            Projection::Uv { scale, rotation, .. } => Some(sides.map(placement(Vec2::from(*scale), *rotation, Vec2::ZERO))),
+            Projection::UvTile => Some(sides),
+            _ => None,
+        }
+    }
+
+    /// [`Self::uv_sides`] where an image laid with `sampling` is filtered as the measured rules read a minified one: laid 1:1,
+    /// one larger than the texture set is read once, at its own level.
+    fn image_sides(&self, projection: &Projection, sampling: Sampling) -> Option<([Vec2; 2], MinifiedReads)> {
+        let reads = self.measured_reads().filter(|_| sampling.filtering == Filtering::BilinearHq && !laid_one_to_one(projection))?;
+        Some((self.uv_sides(projection)?, reads))
+    }
+
+    /// The size of this texel in the image coordinates `projection` reads ([`image_samples_with_rules`]): the UV tiling over the
+    /// texels across a UV tile, or a volume projection's scale times the texel's size in projection space (from its
+    /// triangle's area on the surface and in UV); 0 where it is not known (a texel off the mesh, the other projections).
+    fn footprint(&mut self, projection: &Projection) -> f32 {
+        let volume = match projection {
+            Projection::Uv { scale, .. } => return scale[0].abs().max(scale[1].abs()) / self.inp.tile_res().max(1) as f32,
+            Projection::Triplanar { scale, .. } => *scale,
+            Projection::Planar { scale, .. } => 0.5 * *scale,
+            // Placed projections filter per tap (`placed_graph`)
+            _ => return 0.0,
+        };
+        let g = self.inp.gbuf;
+        let Some(&t) = g.tri.get((self.y * g.width + self.x) as usize) else { return 0.0 };
+        let Some([a, b, c]) = self.inp.mesh.tri(t as usize) else { return 0.0 };
+        let m = self.inp.mesh;
+        let (Some(pa), Some(pb), Some(pc), Some(ta), Some(tb), Some(tc)) =
+            (m.positions.get(a), m.positions.get(b), m.positions.get(c), m.uvs.get(a), m.uvs.get(b), m.uvs.get(c))
+        else {
+            return 0.0;
+        };
+        let (lo, hi) = self.inp.bounds;
+        let r = ((hi - lo).length() * 0.5).max(1e-4);
+        let surface = (*pb - *pa).cross(*pc - *pa).length() / (r * r);
+        let uv = (*tb - *ta).perp_dot(*tc - *ta).abs();
+        let len = (surface / uv).sqrt() / g.width.max(1) as f32;
+        let f = volume.abs() * len;
+        if f.is_finite() { f } else { 0.0 }
+    }
+
+    /// Where placed projection `p` samples this texel (computed once per texel and projection).
+    fn placed_taps(&mut self, p: &PlacedProjection) -> Taps {
+        let key = std::ptr::from_ref(p) as usize;
+        if let Some((k, taps)) = self.placed
+            && k == key
+        {
+            return taps;
+        }
+        let taps = placed::taps(p, self.inp.bounds, &self.placed_point(p));
+        self.placed = Some((key, taps));
+        taps
+    }
+
+    /// What placed projection `p` needs of this texel: its UVs, surface point and normal, its two axes on the surface.
+    /// Where an imported project's UVs overlap, a volume moved off the origin takes the surface nearest to its own centre.
+    fn placed_point(&mut self, p: &PlacedProjection) -> placed::Point {
+        let uv = self.coords().uv;
+        let texel_len = 1.0 / self.inp.tile_res().max(1) as f32;
+        let i = (self.y * self.inp.gbuf.width + self.x) as usize;
+        let (gbuf, mesh) = (self.inp.gbuf, self.inp.mesh);
+        let centre = if gbuf.hidden.is_empty() { None } else { placed::moved_centre(&p.volume, self.inp.bounds) };
+        let Some(s) = centre.map_or_else(|| gbuf.surface(mesh, i), |centre| gbuf.surface_nearest(mesh, i, centre)) else {
+            return placed::Point { uv, nrm: Vec3::Y, texel_len, ..placed::Point::default() };
+        };
+        let (axes, world_len) = self.texel_axes(s.tri).unwrap_or(([Vec3::ZERO; 2], 0.0));
+        placed::Point { uv, pos: s.pos, nrm: s.nrm, axes, world_len, texel_len }
+    }
+
+    /// The world displacement of one texel step along x and along y on `triangle` (the surface's derivatives over its
+    /// UVs), and the texel's isotropic size there; None on a degenerate triangle.
+    fn texel_axes(&self, triangle: u32) -> Option<([Vec3; 2], f32)> {
+        let g = self.inp.gbuf;
+        let m = self.inp.mesh;
+        let [a, b, c] = m.tri(triangle as usize)?;
+        let (pa, pb, pc) = (*m.positions.get(a)?, *m.positions.get(b)?, *m.positions.get(c)?);
+        let (ta, tb, tc) = (*m.uvs.get(a)?, *m.uvs.get(b)?, *m.uvs.get(c)?);
+        let (e1, e2, d1, d2) = (pb - pa, pc - pa, tb - ta, tc - ta);
+        let det = d1.x * d2.y - d2.x * d1.y;
+        if !det.is_finite() || det.abs() < 1e-14 {
+            return None;
+        }
+        let (w, h) = (g.width.max(1) as f32, g.height.max(1) as f32);
+        let du = (e1 * d2.y - e2 * d1.y) / det;
+        let dv = (e2 * d1.x - e1 * d2.x) / det;
+        let len = (e1.cross(e2).length() / det.abs()).sqrt() / w;
+        let axes = [du / w, dv / h];
+        (axes.iter().all(|a| a.is_finite()) && len.is_finite()).then_some((axes, len))
+    }
+
+    /// How much placed projection `p` covers this texel: its coverage (clip, falloffs) times the share of its taps on
+    /// the image (a tap outside a non-repeating image covers nothing).
+    fn placed_cover(&mut self, p: &PlacedProjection) -> f32 {
+        let taps = self.placed_taps(p);
+        let axes = p.sampling_repeat().axes();
+        let on: f32 = taps.used().iter().filter(|t| placed::covered(t.uv, axes)).map(|t| t.weight).sum();
+        let c = taps.coverage * on;
+        if c.is_finite() { c.clamp(0.0, 1.0) } else { 0.0 }
+    }
+
+    /// [`Self::placed_cover`] for a placed projection, 1 for the others (a graph laid on through `projection`).
+    fn projection_cover(&mut self, projection: &Projection) -> f32 {
+        match projection {
+            Projection::Placed(p) => self.placed_cover(p),
+            _ => 1.0,
+        }
+    }
+
+    /// The taps of `p` read through `read` (a value at an image coordinate with a footprint, `None` outside), each
+    /// weighted; the taps without a value are left out (their coverage is in [`Self::placed_cover`]).
+    fn placed_read(&mut self, p: &PlacedProjection, mut read: impl FnMut(&placed::Tap) -> Option<[f32; 4]>) -> [f32; 4] {
+        let taps = self.placed_taps(p);
+        let (mut sum, mut total) = ([0.0f32; 4], 0.0f32);
+        for tap in taps.used().iter().filter(|t| t.weight > 0.0) {
+            if let Some(v) = read(tap) {
+                for (s, v) in sum.iter_mut().zip(v) {
+                    *s += v * tap.weight;
+                }
+                total += tap.weight;
+            }
+        }
+        if total > 0.0 { sum.map(|s| s / total) } else { [0.0; 4] }
+    }
+
+    /// Output `output` of a cook through placed projection `p`: each tap prefiltered by its own footprint
+    /// (`unfiltered`: one bilinear read; `light`: as [`Self::graph_sample`]).
+    fn placed_graph(&mut self, cooked: &Cooked, output: Option<&str>, p: &PlacedProjection, unfiltered: bool, light: bool) -> Option<[f32; 4]> {
+        cooked.output(output)?;
+        let wrap = p.sampling_repeat().axes();
+        let reads = self.measured_reads().filter(|_| !unfiltered);
+        Some(self.placed_read(p, |tap| {
+            if let Some(reads) = reads {
+                return cooked.sample_minified(output, tap.uv, tap.sides, wrap, light, reads);
+            }
+            let footprint = if unfiltered { 0.0 } else { tap.footprint };
+            cooked.sample_wrapped(output, tap.uv.x, tap.uv.y, footprint, wrap)
+        }))
+    }
+
+    /// An image through placed projection `p`: with [`Filtering::BilinearHq`] each tap prefiltered by its own footprint
+    /// (`linear_color`: in linear light, an sRGB colour image's values come back linear); otherwise one bilinear read of
+    /// the full image per tap, as stored.
+    fn placed_image(&mut self, p: &PlacedProjection, image: &crate::store::ImageRes, sampling: Sampling, linear_color: bool) -> [f32; 4] {
+        let wrap = p.sampling_repeat().axes();
+        if sampling.filtering != Filtering::BilinearHq {
+            return self.placed_read(p, |tap| image.sample_wrapped(tap.uv.x, tap.uv.y, wrap));
+        }
+        if let Some(reads) = self.measured_reads() {
+            let covered = |uv: Vec2| (wrap[0] || (0.0..=1.0).contains(&uv.x)) && (wrap[1] || (0.0..=1.0).contains(&uv.y));
+            return self.placed_read(p, |tap| covered(tap.uv).then(|| image.sample_minified(tap.uv, tap.sides, (wrap[0], wrap[1]), linear_color, reads)));
+        }
+        let side = image.width.max(image.height);
+        self.placed_read(p, |tap| image.sample_filtered_wrapped(tap.uv.x, tap.uv.y, tap.footprint * side as f32, wrap, linear_color))
+    }
+
+    /// The coverage of a fill source: 1, or a graph source's alpha output. A source reading its alpha output itself (a
+    /// material's opacity output on the opacity channel) is laid whole: its value is the coverage, not gated by itself
+    /// (the reference app's cut-out leaves show the material's opacity, not opacity² over the channel's default).
+    fn source_alpha(&mut self, source: Option<&Source>, cooked: Option<&Cooked>, projection: &Projection) -> f32 {
+        match source {
+            Some(Source::Graph(graph)) if graph.alpha_output.is_some() && graph.output != graph.alpha_output => self
+                .graph_sample(cooked, graph, graph.alpha_output.as_deref(), projection, false)
+                .map_or(1.0, |alpha| if alpha[0].is_finite() { alpha[0].clamp(0.0, 1.0) } else { 0.0 }),
+            _ => 1.0,
+        }
+    }
+
+    /// A layer content source's coverage: [`Self::source_alpha`], and an image's own alpha (a fill laid with a
+    /// partly transparent image covers only where the image is opaque; a framed one's comes through [`Self::cover`]). Masks
+    /// read images by their value alone.
+    fn content_alpha(&mut self, source: Option<&Source>, cooked: Option<&Cooked>, projection: &Projection, sampling: Sampling) -> f32 {
+        match source {
+            Some(Source::Image { name, .. })
+                if matches!(projection, Projection::Placed(_)) || self.inp.project.rules.blend.is_measured() && projection.frame().is_none() =>
+            {
+                let Some(image) = self.inp.images.get(name) else { return 1.0 };
+                if let Projection::Placed(p) = projection {
+                    let alpha = self.placed_image(p, image, sampling, false)[3];
+                    return if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 0.0 };
+                }
+                let (coords, _) = self.projected(projection);
+                let alpha: f32 = self
+                    .image_uvs(projection, &coords)
+                    .into_iter()
+                    .filter(|(_, weight)| *weight > 0.0)
+                    .map(|(uv, weight)| image.sample(uv.x, uv.y)[3] * weight)
+                    .sum();
+                if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 0.0 }
+            }
+            _ => self.source_alpha(source, cooked, projection),
+        }
+    }
+
     /// 1 where a fill placed by `proj` at `coords` lands inside its 0..1 tile on every axis `sampling.wrap` does not repeat, else 0
     fn tile_cover(&self, proj: &Projection, coords: &Coords, sampling: Sampling) -> f32 {
         if repeats_everywhere(proj, sampling) {
@@ -3611,9 +5446,11 @@ impl<'a, 'b> Texel<'a, 'b> {
         if inside(uv.x, across) && inside(uv.y, down) { 1.0 } else { 0.0 }
     }
 
-    /// The value `source` gives this texel through `projection`, read as a channel of `kind`
-    fn source(&mut self, source: &Source, projection: &Projection, sampling: Sampling, kind: ChannelKind) -> [f32; 3] {
+    /// The value `source` gives this texel through `projection`, read as a channel of `kind` (`cooked` holds a graph source's outputs)
+    fn source(&mut self, source: &Source, projection: &Projection, sampling: Sampling, kind: ChannelKind, cooked: Option<&Cooked>) -> [f32; 3] {
         match source {
+            // `None`: not rendered (the reason is in the graph store's problems)
+            Source::Graph(graph) => self.graph_channel(cooked, graph, graph.output.as_deref(), projection, kind).unwrap_or([0.5; 3]),
             Source::Uniform(value) => *value,
 
             Source::Anchor { anchor, channel, ramp } if kind == ChannelKind::Color && !ramp.is_empty() => {
@@ -3633,7 +5470,12 @@ impl<'a, 'b> Texel<'a, 'b> {
                 } else {
                     None
                 };
-                let amount = procedural_in(pattern, projection, &coords, &PatternContext { pixels, images: Some(self.inp.images) });
+                let context = PatternContext { pixels, images: Some(self.inp.images) };
+                let amount = if let Projection::Placed(p) = projection {
+                    self.placed_read(p, |tap| Some([procedural_in(pattern, projection, &Coords { uv: tap.uv, ..coords }, &context); 4]))[0]
+                } else {
+                    procedural_in(pattern, projection, &coords, &context)
+                };
 
                 if kind == ChannelKind::Color && !ramp.is_empty() {
                     texturecraft_core::gradient(ramp, amount).unwrap_or_default()
@@ -3655,7 +5497,7 @@ impl<'a, 'b> Texel<'a, 'b> {
         match source {
             Source::Image { name, normal_format } => Some((name, *normal_format)),
             Source::ImageTiles { tiles, normal_format } => Some((self.tile_image(tiles), *normal_format)),
-            Source::Uniform(_) | Source::Procedural { .. } | Source::Anchor { .. } => None,
+            Source::Uniform(_) | Source::Procedural { .. } | Source::Anchor { .. } | Source::Graph(_) => None,
         }
     }
 
@@ -3685,6 +5527,21 @@ impl<'a, 'b> Texel<'a, 'b> {
     ) -> ([f32; 3], f32) {
         let Some(image) = self.inp.images.get(name) else { return ([0.5; 3], 0.0) };
 
+        // A placed projection reads each of its taps
+        if let Projection::Placed(placed) = projection {
+            let linear = kind == ChannelKind::Color && image.srgb && sampling.filtering == Filtering::BilinearHq;
+            let [red, green, blue, alpha] = self.placed_image(placed, image, sampling, linear);
+            let rgb = [red, green, blue];
+            let value = match kind {
+                ChannelKind::Color if image.srgb && !linear => rgb.map(texturecraft_texel::srgb_to_linear),
+                ChannelKind::NormalMap if normal_format == NormalFormat::DirectX => [rgb[0], 1.0 - rgb[1], rgb[2]],
+                ChannelKind::Color | ChannelKind::NormalMap | ChannelKind::Data => rgb,
+                ChannelKind::Scalar => [lum(rgb); 3],
+                ChannelKind::Signed => [lum(rgb) * 2.0 - 1.0; 3],
+            };
+            return (value, if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 0.0 });
+        }
+
         let (coords, _) = self.projected(projection);
         let samples = self.image_uvs(projection, &coords);
         let footprints = match sampling.filtering {
@@ -3692,15 +5549,22 @@ impl<'a, 'b> Texel<'a, 'b> {
             Filtering::BilinearSharp | Filtering::Nearest => [1.0; 3],
         };
 
-        // Blend projected planes in the same space when any of them reads a linear mip
+        // Blend projected planes in the same space when any of them reads a linear mip; the measured rules read every
+        // colour in linear light
+        let sides = self.image_sides(projection, sampling);
         let is_srgb_color = kind == ChannelKind::Color && image.srgb;
         let planes = samples.into_iter().zip(footprints).filter(|((_, weight), _)| *weight > 0.0);
-        let blend_linear = is_srgb_color && planes.clone().any(|(_, footprint)| crate::store::uses_mips(footprint));
+        let blend_linear = is_srgb_color && (sides.is_some() || planes.clone().any(|(_, footprint)| crate::store::uses_mips(footprint)));
         let mut rgb = [0.0; 3];
         let mut alpha = 0.0;
         for ((uv, weight), footprint) in planes {
-            let sampled =
-                if blend_linear { image.sample_srgb_color(uv.x, uv.y, sampling, footprint) } else { image.sample_filtered(uv.x, uv.y, sampling, footprint) };
+            let sampled = if let Some((sides, reads)) = sides {
+                image.sample_minified(uv, sides, sampling.wrap.repeats(), blend_linear, reads)
+            } else if blend_linear {
+                image.sample_srgb_color(uv.x, uv.y, sampling, footprint)
+            } else {
+                image.sample_filtered(uv.x, uv.y, sampling, footprint)
+            };
 
             for (total, value) in rgb.iter_mut().zip(sampled) {
                 *total += value * weight;
@@ -3715,7 +5579,7 @@ impl<'a, 'b> Texel<'a, 'b> {
 
             // Normal channels are OpenGL so a DirectX image's green flips
             ChannelKind::NormalMap if normal_format == NormalFormat::DirectX => [rgb[0], 1.0 - rgb[1], rgb[2]],
-            ChannelKind::Color | ChannelKind::NormalMap => rgb,
+            ChannelKind::Color | ChannelKind::NormalMap | ChannelKind::Data => rgb,
 
             // Scalar and signed channels read the image's luminance
             ChannelKind::Scalar => [lum(rgb); 3],
@@ -3729,7 +5593,8 @@ impl<'a, 'b> Texel<'a, 'b> {
     /// channel default.
     fn anchor_value(&self, anchor: LayerId, channel: Channel, kind: ChannelKind) -> [f32; 3] {
         let value = self.anchored(anchor, channel);
-        let needs_gray = matches!(channel.kind(), ChannelKind::Color | ChannelKind::NormalMap) && matches!(kind, ChannelKind::Scalar | ChannelKind::Signed);
+        let needs_gray = matches!(channel.kind(), ChannelKind::Color | ChannelKind::NormalMap | ChannelKind::Data)
+            && matches!(kind, ChannelKind::Scalar | ChannelKind::Signed);
         if needs_gray { [lum(value); 3] } else { value }
     }
 
@@ -3869,7 +5734,7 @@ impl<'a, 'b> Texel<'a, 'b> {
     /// The image in `generator`'s Position input, else this texel's position across the mesh's bounds: the baked Position map is not read, its normalisation is a bake setting
     fn position_input(&mut self, generator: &Generator) -> [f32; 3] {
         match generator.inputs.get(&BakedMap::Position) {
-            Some(source) => self.source(source, &Projection::default(), Sampling::default(), ChannelKind::NormalMap),
+            Some(source) => self.source(source, &Projection::default(), Sampling::default(), ChannelKind::NormalMap, None),
             None => self.bounds_position().to_array(),
         }
     }
@@ -3891,7 +5756,7 @@ impl<'a, 'b> Texel<'a, 'b> {
                 let [red, green, blue, _] = image.sample(at.x, at.y);
                 [red, green, blue]
             }),
-            other => self.source(other, &Projection::default(), Sampling::default(), ChannelKind::NormalMap),
+            other => self.source(other, &Projection::default(), Sampling::default(), ChannelKind::NormalMap, None),
         };
         let gray = grayscale.grayscale.gray(rgb).clamp(0.0, 1.0);
         GeneratorGlobal { balance: grayscale.balance, contrast: grayscale.contrast, ..GeneratorGlobal::default() }.apply(gray)
@@ -3900,7 +5765,7 @@ impl<'a, 'b> Texel<'a, 'b> {
     /// The image in `generator`'s Position input, else this texel's position across the mesh's bounds scaled evenly: the longest side spans 0..1, the others centred on 0.5
     fn uniform_position_input(&mut self, generator: &Generator) -> Vec3 {
         if let Some(source) = generator.inputs.get(&BakedMap::Position) {
-            return Vec3::from(self.source(source, &Projection::default(), Sampling::default(), ChannelKind::NormalMap));
+            return Vec3::from(self.source(source, &Projection::default(), Sampling::default(), ChannelKind::NormalMap, None));
         }
 
         let (low, high) = self.inp.bounds;
@@ -4000,7 +5865,7 @@ impl<'a, 'b> Texel<'a, 'b> {
             }
 
             // A value or an anchor reads the same wherever it is projected
-            other => Some(self.source(other, &Projection::default(), Sampling::default(), ChannelKind::NormalMap)),
+            other => Some(self.source(other, &Projection::default(), Sampling::default(), ChannelKind::NormalMap, None)),
         }
     }
 
@@ -4049,7 +5914,7 @@ impl<'a, 'b> Texel<'a, 'b> {
     fn generator_input(&mut self, generator: &Generator, map: BakedMap) -> Option<f32> {
         match generator.inputs.get(&map) {
             // Keep legacy sampling for generator inputs without a sampling setting
-            Some(source) => Some(self.source(source, &Projection::default(), Sampling::SAVED_BEFORE, ChannelKind::Scalar)[0]),
+            Some(source) => Some(self.source(source, &Projection::default(), Sampling::SAVED_BEFORE, ChannelKind::Scalar, None)[0]),
             None => self.baked(map),
         }
     }
@@ -4057,7 +5922,7 @@ impl<'a, 'b> Texel<'a, 'b> {
     /// Generator input `map` at this texel as three channels (an encoded normal or position): what replaces the mesh map, else the mesh map (None when not baked)
     fn generator_input_color(&mut self, generator: &Generator, map: BakedMap) -> Option<[f32; 3]> {
         match generator.inputs.get(&map) {
-            Some(source) => Some(self.source(source, &Projection::default(), Sampling::default(), ChannelKind::NormalMap)),
+            Some(source) => Some(self.source(source, &Projection::default(), Sampling::default(), ChannelKind::NormalMap, None)),
             None => self.baked_color(map),
         }
     }
@@ -4099,7 +5964,7 @@ impl<'a, 'b> Texel<'a, 'b> {
         let mut value = plan.background;
         let mut skip = 0;
         if let Some((filtered_index, field)) = plan.start
-            && let Some(filtered) = field.get(self.x, self.y).and_then(|texel| texel.first().copied())
+            && let Some([filtered, ..]) = field.get(self.x, self.y)
         {
             value = filtered;
             skip = filtered_index + 1;
@@ -4114,12 +5979,14 @@ impl<'a, 'b> Texel<'a, 'b> {
 
     /// Mask effects `from..to` of `plan` over `value`, recording the anchors among them
     fn mask_effects(&mut self, plan: &MaskPlan, mut value: f32, from: usize, to: usize) -> f32 {
+        let rules = self.inp.project.rules.blend;
+
         // Avoid amplifying rounding error when unpremultiplying faint paint
         const MIN_PAINT_COVERAGE: f32 = 1e-5;
 
         for effect in plan.effects.iter().take(to).skip(from) {
-            if let Some(filtered) = effect.filtered_mask.and_then(|field| field.get(self.x, self.y)).and_then(|texel| texel.first()) {
-                value = *filtered;
+            if let Some([filtered, ..]) = effect.filtered_mask.and_then(|field| field.get(self.x, self.y)) {
+                value = filtered;
                 continue;
             }
 
@@ -4159,11 +6026,12 @@ impl<'a, 'b> Texel<'a, 'b> {
 
                     if coverage > 0.0 {
                         let layer_value = painted / coverage.max(MIN_PAINT_COVERAGE);
-                        value += (blend1(effect.blend, value, layer_value) - value) * coverage * opacity;
+                        value += (rules.blended1(effect.blend, value, layer_value, true) - value) * coverage * opacity;
                     }
                 }
                 EffectKind::Fill { source, projection, sampling } => {
                     let projection = effect.projection.as_ref().unwrap_or(projection);
+                    let cooked = effect.graph.as_deref();
                     let once = |texel: &mut Self| {
                         // A UV tile without its image covers nothing, as in a fill layer
                         if let Source::ImageTiles { tiles, .. } = source
@@ -4172,18 +6040,18 @@ impl<'a, 'b> Texel<'a, 'b> {
                             return ([0.0; 3], 0.0);
                         }
 
-                        let fill = texel.source(source, projection, *sampling, ChannelKind::Scalar);
+                        let fill = texel.source(source, projection, *sampling, ChannelKind::Scalar, cooked);
                         let cover = if effect.covers_all { 1.0 } else { texel.cover(std::iter::once(source), projection, *sampling, effect.depth.as_deref()) };
-                        (fill, cover)
+                        (fill, cover * texel.source_alpha(Some(source), cooked, projection))
                     };
 
                     // Sampled directly without symmetry, as `Texel::fill_place_texel` is
                     let ([fill, ..], cover) = if takes_symmetry(projection, *sampling) { self.symmetric(projection, *sampling, once) } else { once(self) };
-                    value += (blend1(effect.blend, value, fill) - value) * opacity * cover;
+                    value += (rules.blended1(effect.blend, value, fill, true) - value) * opacity * cover;
                 }
                 EffectKind::Generator(generator) => {
                     let generated = self.generator(generator, &effect.maps);
-                    value += (blend1(effect.blend, value, generated) - value) * opacity;
+                    value += (rules.blended1(effect.blend, value, generated, true) - value) * opacity;
                 }
                 EffectKind::Levels(levels) => value += (levels.apply(value) - value) * opacity,
                 EffectKind::Filter(filter @ Filter::GradientMap { debug: true, .. }) => {
@@ -4192,7 +6060,7 @@ impl<'a, 'b> Texel<'a, 'b> {
                 }
                 EffectKind::Filter(Filter::GrayscaleConversion(conversion)) => {
                     let read = match &effect.input {
-                        Some(source) => self.source(source, &Projection::default(), Sampling::default(), ChannelKind::Color),
+                        Some(source) => self.source(source, &Projection::default(), Sampling::default(), ChannelKind::Color, None),
                         None => [value; 3],
                     };
                     value += (conversion.gray(read, 1.0) - value) * opacity;
@@ -4203,21 +6071,27 @@ impl<'a, 'b> Texel<'a, 'b> {
                     value += (filtered - value) * opacity;
                 }
                 EffectKind::ColorSelection(selection) => {
-                    let (selected, cover) = selection.value(self.id_color(selection.id_map.as_deref()));
-                    value += (blend1(effect.blend, value, selected) - value) * opacity * cover;
+                    let (selected, cover) = selection.value(self.id_color(selection.id_map.as_deref(), selection.map));
+                    value += (rules.blended1(effect.blend, value, selected, true) - value) * opacity * cover;
                 }
                 EffectKind::Compare { op, value: constant, tolerance, left, right, channel, hardness } => {
                     let left = self.compare_side(*left, *channel, plan, value, *constant);
                     let right = self.compare_side(*right, *channel, plan, value, *constant);
                     let compared = op.mask(left, right, *tolerance, *hardness);
-                    value += (blend1(effect.blend, value, compared) - value) * opacity;
+                    value += (rules.blended1(effect.blend, value, compared, true) - value) * opacity;
                 }
-
-                // Every channel of a mask anchor reads the mask's gray
-                EffectKind::Anchor => self.anchors.push((effect.id, [[value.clamp(0.0, 1.0); 3]; NCH], true)),
-
-                // Content-only effects
-                EffectKind::Material(_) => {}
+                // A graph reading the stack comes precomputed through `MaskPlan::start`; one that could not be rendered
+                // changes nothing
+                EffectKind::Graph { graph, projection } => {
+                    if let Some(v) = self.graph_sample(effect.graph.as_deref(), graph, graph.output.as_deref(), projection, false) {
+                        let cover = self.projection_cover(projection);
+                        value += (rules.blended1(effect.blend, value, v[0], true) - value) * opacity * cover;
+                    }
+                }
+                // An anchor point inside a mask (imported projects) records the mask so far for fills reading it
+                EffectKind::Anchor => self.anchors.push((effect.id, Acc::uniform(value.clamp(0.0, 1.0)), true)),
+                // Content-only effects; a placeholder passes the mask through unchanged
+                EffectKind::Material(_) | EffectKind::Placeholder { .. } => {}
             }
         }
         value.clamp(0.0, 1.0)
@@ -4243,10 +6117,28 @@ impl<'a, 'b> Texel<'a, 'b> {
             }
         };
         match channel.kind() {
-            ChannelKind::Color | ChannelKind::NormalMap => lum(read),
+            ChannelKind::Color | ChannelKind::NormalMap | ChannelKind::Data => lum(read),
             ChannelKind::Scalar => read[0],
             ChannelKind::Signed => read[0] * 0.5 + 0.5,
         }
+    }
+
+    /// Put `channels` of `acc` aside on top of [`Texel::saved`]; where they start there.
+    fn put_aside(&mut self, acc: &Acc, channels: impl Iterator<Item = usize>) -> usize {
+        let start = self.saved.len();
+        self.saved.extend(channels.filter_map(|ch| Some((ch, *acc.v.get(ch)?, *acc.cov.get(ch)?))));
+        start
+    }
+
+    /// Lay the channels put aside from `start` back into `acc`, in order, and drop them.
+    fn take_back(&mut self, acc: &mut Acc, start: usize) {
+        for &(ch, v, cov) in self.saved.get(start..).unwrap_or_default() {
+            if let (Some(slot), Some(slot_cov)) = (acc.v.get_mut(ch), acc.cov.get_mut(ch)) {
+                *slot = v;
+                *slot_cov = cov;
+            }
+        }
+        self.saved.truncate(start);
     }
 
     /// Composite `nodes` over `acc`, recording anchors; true when it reached the `stop` layer (`acc` then holds the stack below it)
@@ -4264,17 +6156,25 @@ impl<'a, 'b> Texel<'a, 'b> {
             match &node.content {
                 // Masked-out groups still run when they record anchors or hold the stop layer
                 Content::Group(children) if mask > 0.0 || node.has_anchor || self.stop.is_some() => {
-                    let mut inner = *acc;
-                    if self.eval(children, &mut inner) {
+                    // The folder's stack is laid in `acc` itself, the stack outside it put aside on the channels the
+                    // folder changes (the others are the same inside and out)
+                    let aside = self.put_aside(acc, node.touched.iter().copied());
+                    group_reset(acc, &node.chans);
+                    if self.eval(children, acc) {
+                        // stopped inside: the stack below the stop layer is the folder's inner stack
+                        self.saved.truncate(aside);
                         return true;
                     }
 
                     if mask > 0.0 {
-                        mix_group(acc, &inner, &node.chans, mask);
+                        mix_group_aside(self.saved.get_mut(aside..).unwrap_or_default(), acc, &node.chans, mask);
                     }
+                    self.take_back(acc, aside);
                 }
                 Content::Fill { .. } | Content::Paint { .. } if mask > 0.0 => {
                     let before = if node.anchors.iter().any(|(_, cut)| cut.is_some()) { Some(*acc) } else { None };
+                    // a hidden layer changes its channels only: those are put aside and taken back
+                    let shown = node.hidden.then(|| self.put_aside(acc, node.chans.iter().map(|c| c.ch)));
 
                     // A layer lit by its material evaluates its other channels first (see `Texel::lit_content`)
                     if node.lights {
@@ -4282,7 +6182,8 @@ impl<'a, 'b> Texel<'a, 'b> {
                     } else {
                         self.lit = None;
                         for chan_plan in &node.chans {
-                            if let Some((value, coverage)) = self.tape_content(&node.content, chan_plan) {
+                            let below = acc.below(chan_plan);
+                            if let Some((value, coverage)) = self.tape_content(&node.content, chan_plan, below) {
                                 apply(acc, chan_plan, value, coverage, mask);
                             }
                         }
@@ -4293,7 +6194,8 @@ impl<'a, 'b> Texel<'a, 'b> {
                         let recorded = match (cut, before) {
                             (Some(cut), Some(mut cut_acc)) => {
                                 for chan_plan in &node.chans {
-                                    if let Some((value, coverage)) = self.content_to(&node.content, chan_plan, *cut) {
+                                    let below = cut_acc.below(chan_plan);
+                                    if let Some((value, coverage)) = self.content_over(&node.content, chan_plan, *cut, below) {
                                         apply(&mut cut_acc, chan_plan, value, coverage, mask);
                                     }
                                 }
@@ -4302,6 +6204,9 @@ impl<'a, 'b> Texel<'a, 'b> {
                             _ => *acc,
                         };
                         self.anchors.push((*anchor, recorded, false));
+                    }
+                    if let Some(aside) = shown {
+                        self.take_back(acc, aside);
                     }
                     self.lit = None;
                     continue;
@@ -4325,7 +6230,7 @@ impl<'a, 'b> Texel<'a, 'b> {
         for chan_plan in &node.chans {
             let content = match others.get(chan_plan.ch) {
                 Some(other) if chan_plan.ch != base => *other,
-                _ => self.tape_content(&node.content, chan_plan),
+                _ => self.tape_content(&node.content, chan_plan, acc.below(chan_plan)),
             };
             if let Some((value, coverage)) = content {
                 apply(acc, chan_plan, value, coverage, mask);
@@ -4339,7 +6244,7 @@ impl<'a, 'b> Texel<'a, 'b> {
         let mut others = [None; NCH];
         let mut material = below;
         for chan_plan in node.chans.iter().filter(|chan_plan| chan_plan.ch != base) {
-            let content = self.tape_content(&node.content, chan_plan);
+            let content = self.tape_content(&node.content, chan_plan, below.below(chan_plan));
             if let Some((value, coverage)) = content {
                 apply(&mut material, chan_plan, value, coverage, mask);
             }
@@ -4352,7 +6257,7 @@ impl<'a, 'b> Texel<'a, 'b> {
 
     /// Light layer `node`'s base colour as the full render does, after [`Texel::anchors_below`] recorded the stack below it
     fn light(&mut self, node: &Node) {
-        let below = self.below.unwrap_or_else(|| Channel::ALL.map(Channel::default_value));
+        let below = self.below.unwrap_or_else(Acc::defaults);
         let mask = self.node_mask(node);
         self.lit = Some(self.material(node, below, mask).0);
     }
@@ -4422,7 +6327,7 @@ impl<'a, 'b> Texel<'a, 'b> {
     /// The mask of node `n` at this texel, combined with the layer's height when it masks with
     /// height.
     fn node_mask(&mut self, n: &Node) -> f32 {
-        if n.parts.as_ref().is_some_and(|p| !self.in_parts(p)) {
+        if n.geometry.as_ref().is_some_and(|g| !self.in_geometry(g)) {
             return 0.0;
         }
 
@@ -4437,6 +6342,17 @@ impl<'a, 'b> Texel<'a, 'b> {
         let height = Channel::Height.index();
         let h = n.chans.iter().find(|c| c.ch == height).and_then(|c| self.content(&n.content, c)).map_or(0.0, |(v, _)| v[0]);
         n.height_mask.apply(m, h)
+    }
+
+    /// Whether this texel lies in what geometry mask `g` shows.
+    fn in_geometry(&self, g: &Geometry) -> bool {
+        match g {
+            Geometry::Parts(allowed) => self.in_parts(allowed),
+            Geometry::Tiles { cols, rows, block, allowed } => {
+                let (bx, by) = ((self.x / block.0).min(cols.saturating_sub(1)), (self.y / block.1).min(rows.saturating_sub(1)));
+                allowed.get((by * cols + bx) as usize).copied().unwrap_or(true)
+            }
+        }
     }
 
     /// Whether this texel's triangle lies in a submesh `allowed` marks (uncovered texels and
@@ -4458,12 +6374,13 @@ impl<'a, 'b> Texel<'a, 'b> {
     }
 
     /// Record the anchors of the stack below layer `id` (`full` is the planned stack), to evaluate that layer on its own
-    fn anchors_below(&mut self, full: &[Node], draw: (LayerId, usize)) {
+    fn anchors_below(&mut self, full: &[Node], draw: (LayerId, usize)) -> Acc {
         self.anchors.clear();
         self.stop = Some(draw);
-        let mut acc = Channel::ALL.map(Channel::default_value);
+        let mut acc = Acc::defaults();
         self.eval(full, &mut acc);
         self.stop = None;
+        acc
     }
 
     /// Straight value and coverage of one channel of a paint or fill layer at this texel (content effects and live stroke preview included); None where the layer is empty
@@ -4473,30 +6390,47 @@ impl<'a, 'b> Texel<'a, 'b> {
 
     /// [`Texel::content`] with only the first `end` visible content effects
     fn content_to(&mut self, content: &Content, chan_plan: &ChanPlan, end: usize) -> Option<([f32; 3], f32)> {
+        self.content_over(content, chan_plan, end, None)
+    }
+
+    /// [`Texel::content_to`] starting from `below` when given (an effect layer's channel: the stack below it, shown
+    /// value and coverage, with the layer's own paint or fill laid over it before its effects). TextureCraft's own
+    /// rules take the stack as fully covered; the measured rules keep its coverage, so over nothing an effect layer
+    /// filters nothing and adds only its own paint or fill. A precomputed field already holds it.
+    fn content_over(&mut self, content: &Content, chan_plan: &ChanPlan, end: usize, below: Option<([f32; 3], f32)>) -> Option<([f32; 3], f32)> {
         let start = chan_plan.start.and_then(|(stage, field)| {
             if stage < end {
                 Some((stage, field))
             } else {
-                field.anchor_stages.iter().rev().find(|(stage, _)| *stage < end).map(|(stage, field)| (*stage, field))
+                field.anchor_stages.iter().rev().find(|(stage, _)| *stage < end).map(|(stage, field)| (*stage, field.as_ref()))
             }
         });
         let (mut value, mut coverage, skip) = match start.and_then(|(stage, field)| field.get(self.x, self.y).map(|texel| (stage, texel))) {
-            Some((stage, texel)) => {
-                let component = |i: usize| texel.get(i).copied().unwrap_or(0.0);
-                ([component(0), component(1), component(2)], component(3), stage + 1)
-            }
+            Some((stage, texel)) => ([texel[0], texel[1], texel[2]], texel[3], stage + 1),
             None => {
                 let (value, coverage) = match content {
                     Content::Fill { fill, projection, depth, covers_all } => {
                         let ch = Channel::ALL.get(chan_plan.ch).copied()?;
                         let source = fill.sources.get(&ch);
                         let projection = projection.as_deref().unwrap_or(&fill.projection);
-                        self.fill_place_texel(FillPlace { fill, projection, depth: depth.as_deref(), covers_all: *covers_all }, source, ch)
+                        let cooked = chan_plan.graph.as_deref();
+                        self.fill_place_texel(FillPlace { fill, projection, depth: depth.as_deref(), covers_all: *covers_all }, source, ch, cooked)
                     }
                     Content::Paint { preview } => self.painted(chan_plan.data.as_deref(), chan_plan, *preview),
                     Content::Group(_) => return None,
                 };
-                (value, coverage, 0)
+                match below {
+                    Some((below_value, below_coverage)) if chan_plan.rules.is_measured() => {
+                        let empty = DEFAULTS.get(chan_plan.ch).copied().unwrap_or([0.0; 3]);
+                        let below_coverage = if below_coverage.is_finite() { below_coverage.clamp(0.0, 1.0) } else { 0.0 };
+                        let below_value =
+                            if below_coverage > 0.0 { [0, 1, 2].map(|i| (below_value[i] - empty[i] * (1.0 - below_coverage)) / below_coverage) } else { empty };
+                        let (value, coverage) = over(chan_plan, BlendMode::Normal, below_value, below_coverage, value, coverage.clamp(0.0, 1.0));
+                        (value, coverage, 0)
+                    }
+                    Some((below_value, _)) => (mix3(below_value, value, coverage.clamp(0.0, 1.0)), 1.0, 0),
+                    None => (value, coverage, 0),
+                }
             }
         };
         for effect in chan_plan.effects.iter().take(end).skip(skip) {
@@ -4581,6 +6515,10 @@ impl<'a, 'b> Texel<'a, 'b> {
             return (value, coverage);
         }
 
+        if !effect.acts {
+            return (value, coverage);
+        }
+
         let opacity = effect.opacity.clamp(0.0, 1.0);
         match effect.kind {
             EffectKind::Paint | EffectKind::Path(_) => {
@@ -4591,7 +6529,7 @@ impl<'a, 'b> Texel<'a, 'b> {
                 Some((ch, source)) => {
                     let projection = effect.projection.as_ref().unwrap_or(&fill.projection);
                     let place = FillPlace { fill, projection, depth: effect.depth.as_deref(), covers_all: effect.covers_all };
-                    let (material_value, weight) = self.fill_place_texel(place, Some(source), ch);
+                    let (material_value, weight) = self.fill_place_texel(place, Some(source), ch, effect.graph.as_deref());
                     over(chan_plan, effect.blend, value, coverage, material_value, weight * opacity)
                 }
                 None => (value, coverage),
@@ -4614,8 +6552,8 @@ impl<'a, 'b> Texel<'a, 'b> {
                         Some(stylized) => {
                             let nrm = self.lit_normal(stylized.relief());
                             let curvature = self.baked(BakedMap::Curvature).unwrap_or(FLAT_CURVATURE);
-                            let material = self.lit.unwrap_or_else(|| Channel::ALL.map(Channel::default_value));
-                            stylized.shade(value, nrm, [ao, curvature], &material)
+                            let material = self.lit.unwrap_or_else(Acc::defaults);
+                            stylized.shade(value, nrm, [ao, curvature], &*material)
                         }
                         None => {
                             let factor = filter.baked_light(self.coords().nrm.to_array(), ao).unwrap_or(1.0);
@@ -4634,8 +6572,8 @@ impl<'a, 'b> Texel<'a, 'b> {
                         let nrm = Vec3::from(self.detail_normal(height_intensity / ENVIRONMENT_HEIGHT_UNIT));
                         let light = environment.irradiance(nrm, horizontal.to_radians(), vertical.to_radians())
                             * exposure.clamp(-Filter::ENVIRONMENT_EXPOSURE_STOPS, Filter::ENVIRONMENT_EXPOSURE_STOPS).exp2();
-                        let material = self.lit.unwrap_or_else(|| Channel::ALL.map(Channel::default_value));
-                        let lit = EnvironmentSh::shade(value, light, ao, [*ambient_occlusion, *specular_occlusion], &material);
+                        let material = self.lit.unwrap_or_else(Acc::defaults);
+                        let lit = EnvironmentSh::shade(value, light, ao, [*ambient_occlusion, *specular_occlusion], &*material);
                         (mix3(value, lit, opacity), coverage)
                     }
                     _ => (value, coverage),
@@ -4667,7 +6605,7 @@ impl<'a, 'b> Texel<'a, 'b> {
             // Grayscale Conversion weighs the coverage as Alpha, or reads its Custom Input
             EffectKind::Filter(Filter::GrayscaleConversion(conversion)) => {
                 let (custom_input, alpha) = match &effect.input {
-                    Some(source) => (Some(self.source(source, &Projection::default(), Sampling::default(), ChannelKind::Color)), 1.0),
+                    Some(source) => (Some(self.source(source, &Projection::default(), Sampling::default(), ChannelKind::Color, None)), 1.0),
                     None => (None, coverage),
                 };
                 (mix3(value, conversion.channel_value(chan_plan.kind, value, custom_input, alpha), opacity), coverage)
@@ -4675,28 +6613,113 @@ impl<'a, 'b> Texel<'a, 'b> {
 
             // Neighbourhood filters come precomputed through `ChanPlan::start`
             EffectKind::Filter(filter) => (effect.point(filter, chan_plan.kind, value).map_or(value, |out| mix3(value, out, opacity)), coverage),
-            // Anchors are recorded by `eval`; mask-only effects leave content as it is
-            EffectKind::Anchor | EffectKind::Fill { .. } | EffectKind::Generator(_) | EffectKind::ColorSelection(_) | EffectKind::Compare { .. } => {
-                (value, coverage)
-            }
+            // A graph reading nothing of the stack laid on like a fill: its output for the channel (a graph reading the
+            // stack comes precomputed through `ChanPlan::start`)
+            EffectKind::Graph { graph, projection } => match Channel::ALL.get(chan_plan.ch).and_then(|ch| Some((*ch, graph.output_for(*ch)?))) {
+                Some((ch, output)) => {
+                    let cooked = effect.graph.as_deref();
+                    match self.graph_channel(cooked, graph, output, projection, ch.kind()) {
+                        Some(laid) => {
+                            let alpha = match graph.output_alphas.get(&ch).map(String::as_str).or(graph.alpha_output.as_deref()) {
+                                Some(alpha) => self.graph_sample(cooked, graph, Some(alpha), projection, false).map_or(1.0, |alpha| alpha[0].clamp(0.0, 1.0)),
+                                None => 1.0,
+                            };
+                            let cover = self.projection_cover(projection);
+                            over(chan_plan, effect.blend, value, coverage, laid, opacity * alpha * cover)
+                        }
+                        None => (value, coverage),
+                    }
+                }
+                None => (value, coverage),
+            },
+            // Anchors are recorded by `eval`; mask-only effects and placeholders leave content as it is
+            EffectKind::Anchor
+            | EffectKind::Fill { .. }
+            | EffectKind::Generator(_)
+            | EffectKind::ColorSelection(_)
+            | EffectKind::Compare { .. }
+            | EffectKind::Placeholder { .. } => (value, coverage),
         }
     }
 }
 
-/// Mix a folder's inner stack into the stack outside it by its opacity and mask `m`.
+/// True if folder channel `c` composites its children on their own: under the measured rules, a folder whose mode is
+/// not passthrough.
+fn isolates(c: &ChanPlan) -> bool {
+    c.rules.is_measured() && c.blend != BlendMode::Passthrough
+}
+
+/// Turn the stack below a folder into the stack its children start from: on the channels the folder isolates
+/// ([`isolates`]) nothing, elsewhere the same.
+fn group_reset(acc: &mut Acc, chans: &[ChanPlan]) {
+    for c in chans.iter().filter(|c| isolates(c)) {
+        if let (Some(slot), Some(cov), Some(d)) = (acc.v.get_mut(c.ch), acc.cov.get_mut(c.ch), DEFAULTS.get(c.ch)) {
+            *slot = *d;
+            *cov = 0.0;
+        }
+    }
+}
+
+/// Mix a folder's inner stack into the stack outside it by its opacity and mask `m`: a straight mix, or on the
+/// channels it isolates ([`isolates`]) its own composite laid over with the folder's mode.
 fn mix_group(acc: &mut Acc, inner: &Acc, chans: &[ChanPlan], m: f32) {
     for c in chans {
-        if let (Some(a), Some(b)) = (acc.get(c.ch).copied(), inner.get(c.ch).copied())
-            && let Some(slot) = acc.get_mut(c.ch)
-        {
-            *slot = mix3(a, b, c.opacity * m);
+        let (Some(a), Some(b), Some(&ac), Some(&bc)) = (acc.get(c.ch).copied(), inner.get(c.ch).copied(), acc.cov.get(c.ch), inner.cov.get(c.ch)) else {
+            continue;
+        };
+        let (v, cov) = mix_group_channel(c, (a, ac), (b, bc), m);
+        if let (Some(slot), Some(slot_cov)) = (acc.v.get_mut(c.ch), acc.cov.get_mut(c.ch)) {
+            *slot = v;
+            *slot_cov = cov;
         }
+    }
+}
+
+/// [`mix_group`] into the stack outside the folder as [`Texel::put_aside`] left it (`outside`, its channels in any
+/// order), from the folder's stack `inner`.
+fn mix_group_aside(outside: &mut [Saved], inner: &Acc, chans: &[ChanPlan], m: f32) {
+    for c in chans {
+        let (Some((_, a, ac)), Some(b), Some(&bc)) = (outside.iter_mut().find(|(ch, ..)| *ch == c.ch), inner.get(c.ch).copied(), inner.cov.get(c.ch)) else {
+            continue;
+        };
+        (*a, *ac) = mix_group_channel(c, (*a, *ac), (b, bc), m);
+    }
+}
+
+/// Channel `c` of a folder's stack (`inner`, value and coverage) mixed into the stack outside it by mask `m`.
+#[inline]
+fn mix_group_channel(c: &ChanPlan, (a, ac): ([f32; 3], f32), (b, bc): ([f32; 3], f32), m: f32) -> ([f32; 3], f32) {
+    if isolates(c) {
+        // The folder's composite over nothing at its coverage: straight for the blend, as it shows (over the
+        // channel default) for replace, which lays the whole composite.
+        let empty = DEFAULTS.get(c.ch).copied().unwrap_or([0.0; 3]);
+        let top = if c.blend == BlendMode::Replace || bc <= 0.0 { b } else { [0, 1, 2].map(|i| (b[i] - empty[i] * (1.0 - bc)) / bc) };
+        mix_over(c.blend, a, ac, top, bc, c.opacity * m, empty, c.unit, c.comps)
+    } else {
+        let w = c.opacity * m;
+        (mix3(a, b, w), ac + (bc - ac) * w)
     }
 }
 
 #[inline]
 fn apply(acc: &mut Acc, c: &ChanPlan, v: [f32; 3], cov: f32, mask: f32) {
     let Some(a) = acc.get(c.ch).copied() else { return };
+    if c.rules.is_measured() {
+        let (Some(&below), Some(&empty)) = (acc.cov.get(c.ch), DEFAULTS.get(c.ch)) else { return };
+        let (out, out_cov) = if c.from_below {
+            // An effect layer's content is the stack below carried on: it takes the stack's place, value and
+            // coverage, by the layer's strength.
+            let shown = [0, 1, 2].map(|i| v[i] * cov + empty[i] * (1.0 - cov));
+            mix_over(BlendMode::Replace, a, below, shown, cov, c.opacity * mask, empty, c.unit, c.comps)
+        } else {
+            mix_over(c.blend, a, below, v, cov, c.opacity * mask, empty, c.unit, c.comps)
+        };
+        if let (Some(slot), Some(slot_cov)) = (acc.v.get_mut(c.ch), acc.cov.get_mut(c.ch)) {
+            *slot = out;
+            *slot_cov = out_cov;
+        }
+        return;
+    }
     let w = if c.blend == BlendMode::Replace { c.opacity * mask } else { cov * c.opacity * mask };
     let blended = blend_chan(c, c.blend, a, v);
     if let Some(slot) = acc.get_mut(c.ch) {
@@ -4836,6 +6859,14 @@ fn evaluate_tiles<T: Copy + Default + Send + Sync>(
     let key = if retain_fields { StackKey::new(inp.project, inp.pixels, inp.baked, inp.images, inp.ts, &set.stack).map(Arc::new) } else { None };
     let size = (inp.gbuf.width, inp.gbuf.height);
 
+    // Whole-set fields are computed once for every block: kept by the set's cache across composites, or for this
+    // composite only. The stack's key, when built, also tells the cache whether its entries are current.
+    let mut whole_set = match below.as_deref_mut() {
+        Some(b) => std::mem::take(&mut b.fields),
+        None => SetFieldCache::single(),
+    };
+    whole_set.begin(key.clone());
+
     // Release fields when a stroke or stack change disables retention
     if key.is_none()
         && let Some(cache) = below.as_deref_mut()
@@ -4868,7 +6899,7 @@ fn evaluate_tiles<T: Copy + Default + Send + Sync>(
                 // Filter the current and following tiles as one run
                 let planned_tiles: Vec<(u32, u32)> = block.iter().chain(&ahead).copied().collect();
                 let uncached_planned_tiles: Vec<(u32, u32)> = planned_tiles.iter().copied().filter(uncached).collect();
-                let fields = Arc::new(block_fields(inp, &channels, &set.stack, split.as_deref(), &uncached_planned_tiles, &planned_tiles));
+                let fields = Arc::new(block_fields(inp, &channels, &set.stack, split.as_deref(), &uncached_planned_tiles, &planned_tiles, &mut whole_set));
                 let hot_tiles: std::collections::BTreeSet<(u32, u32)> = planned_tiles.iter().copied().collect();
                 let stack_tiles = if hot.is_some() && uncached_planned_tiles.len() < planned_tiles.len() {
                     uncached_planned_tiles.into_iter().collect()
@@ -4880,7 +6911,7 @@ fn evaluate_tiles<T: Copy + Default + Send + Sync>(
                 }
                 fields
             }
-            _ => Arc::new(block_fields(inp, &channels, &set.stack, split.as_deref(), &fresh, block)),
+            _ => Arc::new(block_fields(inp, &channels, &set.stack, split.as_deref(), &fresh, block, &mut whole_set)),
         };
 
         let quota = match below.as_deref() {
@@ -4901,9 +6932,13 @@ fn evaluate_tiles<T: Copy + Default + Send + Sync>(
         }
     }
 
-    // Release fields at the end of the pass
-    if let Some(cache) = below.filter(|cache| cache.ahead.is_empty()) {
-        cache.held = None;
+    whole_set.end(inp);
+    if let Some(cache) = below {
+        cache.fields = whole_set;
+        // Release fields at the end of the pass
+        if cache.ahead.is_empty() {
+            cache.held = None;
+        }
     }
 }
 
@@ -4941,7 +6976,8 @@ fn has_neighbourhood(inp: &EvaluationInputs, stack: &[LayerId]) -> bool {
 }
 
 /// The neighbourhood fields compositing `tiles` reads: those of every layer of `stack` over the tiles the cache lacks (`fresh`),
-/// and off the path to the `hot` layer only there; the hot layer's over all of `tiles`.
+/// and off the path to the `hot` layer only there; the hot layer's over all of `tiles`. Whole-set fields of the stack come
+/// from `whole_set` when it holds them, and are kept in it.
 fn block_fields(
     inp: &EvaluationInputs,
     channels: &[Channel],
@@ -4949,15 +6985,16 @@ fn block_fields(
     split: Option<&[Level]>,
     fresh: &[(u32, u32)],
     tiles: &[(u32, u32)],
+    whole_set: &mut SetFieldCache,
 ) -> Fields {
     let hot = split.and_then(|levels| levels.last().zip(level_offsets(inp.project, levels).last().copied()));
     match hot {
         Some((hot, around)) if fresh.len() < tiles.len() => {
-            let mut fields = fields_of(inp, channels, (stack, ContentsOffset::NONE), fresh);
-            fields.extend(fields_of(inp, channels, (&[hot.at], around), tiles));
+            let mut fields = fields_of(inp, channels, (stack, ContentsOffset::NONE), fresh, Some(whole_set));
+            fields.extend(fields_of(inp, channels, (&[hot.at], around), tiles, None));
             fields
         }
-        _ => fields_of(inp, channels, (stack, ContentsOffset::NONE), tiles),
+        _ => fields_of(inp, channels, (stack, ContentsOffset::NONE), tiles, Some(whole_set)),
     }
 }
 
@@ -4993,7 +7030,7 @@ fn composite_block<T: Copy + Default + Send + Sync>(
         formats.iter().map(|(c, f)| Lane { ch: c.index(), n: c.components(), signed: c.kind() == ChannelKind::Signed, format: *f }).collect();
     let stride: usize = lanes.iter().map(|l| l.n).sum();
     let level_count = split.map_or(0, <[Level]>::len);
-    let defaults: Acc = Channel::ALL.map(Channel::default_value);
+    let defaults = Acc::defaults();
 
     // Tiles split into bands of rows, so a handful of tiles still keeps every thread busy
     let bands = TILE / BAND;
@@ -5075,7 +7112,7 @@ fn composite_block<T: Copy + Default + Send + Sync>(
                                 texel.eval(&nodes, &mut acc);
                             }
                         }
-                        anchors = texel.anchors;
+                        anchors = std::mem::take(&mut texel.anchors);
                         anchors.clear();
                     }
                     for (lane, buffer) in lanes.iter().zip(&mut channel_buffers) {
@@ -5615,6 +7652,7 @@ fn effect_histogram_with_color_map(
                     // As levels reads them (`per_unit`); normal maps pass through levels unchanged
                     match chan_plan.kind {
                         ChannelKind::Color => histogram.add_color(map_color(value)),
+                        ChannelKind::Data => histogram.add_color(value),
                         ChannelKind::Scalar => histogram.add_value(value[0]),
                         ChannelKind::Signed => histogram.add_value(value[0] * 0.5 + 0.5),
                         ChannelKind::NormalMap => {}
@@ -5630,7 +7668,7 @@ fn effect_histogram_with_color_map(
 /// The neighbourhood fields every sampled tile of a histogram shares; None with only local neighbourhood filters below, where each tile builds its own
 fn shared_histogram_fields(inp: &EvaluationInputs, channels: &[Channel], tiles: &[(u32, u32)]) -> Option<Fields> {
     let probe = evaluation_fields(inp, channels, tiles.get(..1).unwrap_or_default());
-    let covers_set = |field: &Field| field.x0 == 0 && field.y0 == 0 && field.w == inp.gbuf.width && field.h == inp.gbuf.height;
+    let covers_set = |field: &Arc<Field>| field.x0 == 0 && field.y0 == 0 && field.w == inp.gbuf.width && field.h == inp.gbuf.height;
 
     // When every field covers the set, their inputs already span the sample
     if probe.values().all(covers_set) {
@@ -5935,14 +7973,14 @@ pub fn flatten_folder(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Res
                 }
             }
 
-            let masked = node.mask.is_some() || node.parts.is_some();
+            let masked = node.mask.is_some() || node.geometry.is_some();
             let mut mask = masked.then(|| vec![0u16; TILE_AREA * 2]);
 
             for (x, y, offset) in tile_texels(inputs.gbuf, tx, ty) {
                 // Evaluate the lower stack once for all three probes
                 let mut over_below = Texel::new(&visible_inputs, x, y, offset, 0.0);
                 over_below.anchors_below(&below, (id, 0));
-                let stack_below = over_below.below.unwrap_or_else(|| Channel::ALL.map(Channel::default_value));
+                let stack_below = over_below.below.unwrap_or_else(Acc::defaults);
 
                 // Record mask anchors before evaluating children that read them
                 let folder_mask = over_below.node_mask(node);
@@ -5953,10 +7991,12 @@ pub fn flatten_folder(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Res
                     texel.eval(children, &mut stack);
                     stack
                 };
-                let (low, high, shown) = (over([[0.0; 3]; NCH]), over([[1.0; 3]; NCH]), over(stack_below));
+                // The probes keep the coverage of the stack below them
+                let probe = |value: f32| Acc { v: [[value; 3]; NCH], cov: stack_below.cov };
+                let (low, high, shown) = (over(probe(0.0)), over(probe(1.0)), over(stack_below));
                 for (planned, (channel, buffer, laid_down)) in node.chans.iter().zip(buffers.iter_mut()) {
                     let (Some(low), Some(high), Some(shown), Some(under)) =
-                        (low.get(planned.ch), high.get(planned.ch), shown.get(planned.ch), stack_below.get(planned.ch))
+                        (low.v.get(planned.ch), high.v.get(planned.ch), shown.v.get(planned.ch), stack_below.v.get(planned.ch))
                     else {
                         continue;
                     };
@@ -5999,8 +8039,8 @@ pub fn flatten_folder(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Res
 mod tests {
     use super::*;
     use texturecraft_core::{
-        ChannelBlend, CompareOp, Effect, Layer, MicroDetails, OutputResolution, PbrValidate, Procedural, ProceduralKind, ResolutionMode, StylizedLighting,
-        TextureSet,
+        ChannelBlend, CompareOp, CompositeRules, Effect, HeightNormal, Layer, Levels, MicroDetails, MinifiedReads, OutputResolution, PbrValidate, Procedural,
+        ProceduralKind, ResolutionMode, StylizedLighting, TextureSet,
     };
     use texturecraft_geom::primitives;
 
@@ -6031,6 +8071,7 @@ mod tests {
             block_scales: f.project.texture_sets[0].block_scales(),
             preview,
             images,
+            graphs: crate::GraphStore::empty(),
             bounds: f.mesh.bounds(),
         }
     }
@@ -6080,6 +8121,21 @@ mod tests {
         let (x, y) = read.get().unwrap();
         assert_eq!(x, 10.0);
         assert!(y < size[1] as f32 / 2.0, "the bottom half copies the top half: read row {y}");
+    }
+
+    #[test]
+    fn a_shared_texel_shows_the_surface_the_projects_rules_give_it() {
+        // Two copies of a unit square on the same UVs, the first one left of the origin and nearer to it
+        let square = |x: f32| [Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 0.0, 0.0), Vec3::new(x + 1.0, 1.0, 0.0), Vec3::new(x, 1.0, 0.0)];
+        let uv = [Vec2::new(0.0, 1.0), Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 0.0)];
+        let indices = vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+        let mesh = Mesh::from_parts([square(-1.0), square(3.0)].concat(), None, [uv, uv].concat(), indices, "copies").unwrap();
+        let left_edge = |rules: CompositeRules| {
+            let gbuf = uv_surfaces(&mesh, 0, (32, 32), rules).unwrap();
+            gbuf.surface(&mesh, 16 * 32).unwrap().pos.x
+        };
+        assert!((left_edge(CompositeRules::default()) - 3.0).abs() < 0.05, "TextureCraft's own rule: the last triangle");
+        assert!((left_edge(CompositeRules::measured(HeightNormal::Backward)) + 1.0).abs() < 0.05, "the measured rule: the nearer copy");
     }
 
     #[test]
@@ -6183,8 +8239,9 @@ mod tests {
         let (width, height) = set.size();
         fixture.gbuf = UvGBuffer::new(&fixture.mesh, 0, width, height).unwrap();
         fixture.baked.resolution = width;
-        let heights = (0..width * height).map(|i| (i % width) as f32 / block_width as f32 + (i / width % block_height) as f32 / block_height as f32).collect();
-        fixture.baked.maps.insert(BakedMap::Height, Arc::new(heights));
+        let heights: Vec<f32> =
+            (0..width * height).map(|i| (i % width) as f32 / block_width as f32 + (i / width % block_height) as f32 / block_height as f32).collect();
+        fixture.baked.maps.insert(BakedMap::Height, Arc::new(heights.into()));
         let images = ImageStore::default();
         let inputs = inputs(&fixture, &images, None);
         let projectors = ProjectorDepthCache::default();
@@ -6206,7 +8263,7 @@ mod tests {
         fixture.gbuf = UvGBuffer::new(&fixture.mesh, 0, 128, 64).unwrap();
         fixture.baked.resolution = 128;
         let heights: Vec<_> = (0..128 * 64).map(|index| ((index % 64) + index / 128) as f32 / 64.0).collect();
-        fixture.baked.maps.insert(BakedMap::Height, Arc::new(heights));
+        fixture.baked.maps.insert(BakedMap::Height, Arc::new(heights.into()));
         let images = ImageStore::default();
         let inputs = inputs(&fixture, &images, None);
         let projectors = ProjectorDepthCache::default();
@@ -6239,6 +8296,7 @@ mod tests {
             block_scales,
             preview: None,
             images: &images,
+            graphs: GraphStore::empty(),
             bounds: fixture.mesh.bounds(),
         };
         let projectors = ProjectorDepthCache::default();
@@ -6267,11 +8325,802 @@ mod tests {
         (0..3).all(|i| (a[i] - b[i]).abs() < 2e-4)
     }
 
+    fn run_with(f: &Fixture, graphs: &GraphStore) -> Composite {
+        let images = Default::default();
+        let inp = Inputs {
+            project: &f.project,
+            ts: 0,
+            mesh: &f.mesh,
+            gbuf: &f.gbuf,
+            pixels: &f.pixels,
+            baked: &f.baked,
+            block_scales: f.project.texture_sets[0].block_scales(),
+            preview: None,
+            images: &images,
+            graphs,
+            bounds: f.mesh.bounds(),
+        };
+        let mut out = Composite::new(&f.project.texture_sets[0].channel_list(), 64);
+        composite_tiles(&inp, &mut out, &all_tiles(64, 64));
+        out
+    }
+
+    #[test]
+    fn prepares_only_visible_graph_filter_outputs() {
+        let mut graphs = GraphStore::default();
+        let text = "size 64\nnode 1 input idx=0\nnode 2 invert in=@1\noutput result 2\n";
+        let mut filter = GraphRef::new(graphs.add_text(text), "Invert");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        filter.outputs.insert(Channel::BaseColor, "result".into());
+
+        let mut f = fixture();
+        let id = fill_layer(&mut f.project, [0.25; 3], 0.3);
+        let effect = content_fx(&mut f, id, EffectKind::Graph { graph: filter, projection: Projection::default() });
+        f.project.layer_mut(id).unwrap().visible = false;
+        run_with(&f, &graphs);
+        assert_eq!(graphs.renders(), 0);
+
+        f.project.layer_mut(id).unwrap().visible = true;
+        let out = run_with(&f, &graphs);
+        assert!(close(out.value(Channel::Roughness, 5, 5), [0.3; 3]));
+        assert!(graphs.use_cook_key(&GraphUse { set: 0, id: effect, channel: Some(Channel::BaseColor) }).is_some());
+        assert!(graphs.use_cook_key(&GraphUse { set: 0, id: effect, channel: Some(Channel::Roughness) }).is_none());
+    }
+
+    #[test]
+    fn a_height_filter_reads_signed_height_through_a_floating_point_output() {
+        // doubles what it reads
+        let text = "format 3\nsize 64\nsubgraph fn1\nmeta kind \"function\"\nmeta float32 \"1\"\nnode 2 f_pos\nnode 3 f_sample_gray a=@2 slot=\"in\" filter=0\n\
+                    node 4 f_float v=2\nnode 5 f_mul a=@3 b=@4\nnode 1 f_out in=@5\nend\n\
+                    node 1 input idx=0 gray=1\nnode 2 pixel_processor fn=\"fn1\" in=@1\noutput result 2\n";
+        let laid_by = |text: &str, float: bool, height: f32| {
+            let mut graphs = GraphStore::default();
+            let mut filter = GraphRef::new(graphs.add_text(text), "Scale");
+            filter.inputs.insert(0, GraphInput::Stack { channel: None });
+            filter.outputs.insert(Channel::Height, "result".into());
+            if float {
+                filter.float_outputs.insert("result".into());
+            }
+            let mut f = fixture();
+            let id = fill_layer(&mut f.project, [0.25; 3], 0.3);
+            let layer = f.project.layer_mut(id).unwrap();
+            layer.channels.insert(Channel::Height, ChannelBlend { mode: BlendMode::Normal, opacity: 1.0 });
+            if let LayerKind::Fill(fill) = &mut layer.kind {
+                fill.sources.insert(Channel::Height, Source::Uniform([height; 3]));
+            }
+            content_fx(&mut f, id, EffectKind::Graph { graph: filter, projection: Projection::default() });
+            run_with(&f, &graphs).value(Channel::Height, 5, 5)[0]
+        };
+        let laid = |float: bool, height: f32| laid_by(text, float, height);
+        for height in [0.0, 0.25, -0.25] {
+            assert!((laid(true, height) - 2.0 * height).abs() < 1e-3, "{height}: {}", laid(true, height));
+        }
+        assert!((laid(false, -0.25) - 0.5).abs() < 1e-3, "laid over 0..1: 0.375 doubled is 0.75, {}", laid(false, -0.25));
+        // The coverage passes through it as well (doubled, it stays whole): a quarter of the height covers a quarter
+        let quarter = laid_by(&text.replace("f_float v=2", "f_float v=0.25"), true, 0.8);
+        assert!((quarter - 0.8 * 0.25 * 0.25).abs() < 1e-3, "{quarter}");
+    }
+
+    #[test]
+    fn graph_sources_generators_and_filters_composite() {
+        use crate::graphs::tests::{COLOUR, INVERT};
+        let mut graphs = GraphStore::default();
+        let (colour, invert) = (graphs.add_text(COLOUR), graphs.add_text(INVERT));
+        let reading = |output: &str| {
+            let mut g = GraphRef::new(colour.clone(), "colour");
+            g.output = Some(output.into());
+            g.keep = ["colour".to_string(), "grey".to_string()].into();
+            Source::Graph(Box::new(g))
+        };
+        let mut f = fixture();
+        let id = fill_layer(&mut f.project, [0.0; 3], 0.0);
+        if let Some(LayerKind::Fill(fill)) = f.project.layers.get_mut(&id).map(|l| &mut l.kind) {
+            fill.sources.insert(Channel::BaseColor, reading("colour"));
+            fill.sources.insert(Channel::Roughness, reading("grey"));
+        }
+        let out = run_with(&f, &graphs);
+        let lin = |v: [f32; 3]| v.map(texturecraft_texel::srgb_to_linear);
+        assert!(close(out.value(Channel::BaseColor, 10, 10), lin([0.25, 0.5, 0.75])), "{:?}", out.value(Channel::BaseColor, 10, 10));
+        assert!(close(out.value(Channel::Roughness, 10, 10), [0.5; 3]));
+        assert_eq!(graphs.renders(), 1, "the channels of one fill share a render");
+
+        // a filter reading the stack below it: the base color inverted in display values
+        let mut filter = GraphRef::new(invert.clone(), "invert");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        let fx = f.project.alloc_id();
+        if let Some(l) = f.project.layers.get_mut(&id) {
+            l.content_effects.push(Effect::new(fx, EffectKind::Graph { graph: filter, projection: Projection::default() }));
+        }
+        let out = run_with(&f, &graphs);
+        assert!(close(out.value(Channel::BaseColor, 10, 10), lin([0.75, 0.5, 0.25])), "{:?}", out.value(Channel::BaseColor, 10, 10));
+        let renders = graphs.renders();
+        run_with(&f, &graphs);
+        assert_eq!(graphs.renders(), renders, "the same stack below finds the filter's cook");
+
+        // a mask generator from the grey output: half the fill over the defaults
+        let mask_effect = f.project.alloc_id();
+        if let Some(l) = f.project.layers.get_mut(&id) {
+            l.content_effects.clear();
+            let mut g = GraphRef::new(colour.clone(), "colour");
+            g.output = Some("grey".into());
+            let e = Effect::new(mask_effect, EffectKind::Graph { graph: g, projection: Projection::default() });
+            l.mask = Some(Mask { effects: vec![e], ..Mask::new(MaskBackground::Black) });
+        }
+        let out = run_with(&f, &graphs);
+        let r = out.value(Channel::Roughness, 10, 10)[0];
+        assert!((r - (0.5 * 0.5 + 0.5 * Channel::Roughness.default_value()[0])).abs() < 2e-3, "{r}");
+
+        // a graph whose text is missing shows nothing and composites without panicking
+        let mut missing = GraphRef::new(texturecraft_core::text_key("absent"), "absent");
+        missing.inputs.insert(0, GraphInput::Stack { channel: Some(Channel::Height) });
+        if let Some(l) = f.project.layers.get_mut(&id) {
+            l.content_effects.push(Effect::new(LayerId(900), EffectKind::Graph { graph: missing, projection: Projection::default() }));
+        }
+        run_with(&f, &graphs);
+        assert!(graphs.problems().iter().any(|(u, p)| u.id == LayerId(900) && !p.stale));
+    }
+
+    /// A paint layer with nothing painted, blending base colour with `mode`, holding one content effect.
+    fn filter_layer(f: &mut Fixture, mode: BlendMode, kind: EffectKind) -> LayerId {
+        let id = f.project.alloc_id();
+        let mut l = Layer::new(id, "Filter", LayerKind::Paint, &[Channel::BaseColor]);
+        l.channels.insert(Channel::BaseColor, ChannelBlend { mode, opacity: 1.0 });
+        let id = f.project.insert_layer(0, l, None, false).unwrap();
+        content_fx(f, id, kind);
+        id
+    }
+
+    #[test]
+    fn native_passthrough_filters_only_the_layers_own_content() {
+        let mut f = fixture();
+        fill_layer(&mut f.project, [1.0, 0.0, 0.0], 0.2);
+        let before = run(&f, None);
+
+        filter_layer(&mut f, BlendMode::Passthrough, EffectKind::Filter(Filter::Invert));
+
+        assert_eq!(run(&f, None), before);
+    }
+
+    #[test]
+    fn effect_layers_filter_the_stack_below_them() {
+        use crate::graphs::tests::INVERT;
+        let lin = |v: [f32; 3]| v.map(texturecraft_texel::srgb_to_linear);
+        let mut graphs = GraphStore::default();
+        let invert = graphs.add_text(INVERT);
+        let mut filter = GraphRef::new(invert, "invert");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        let graph = EffectKind::Graph { graph: filter, projection: Projection::default() };
+
+        // a normal paint layer filters its own (empty) content: nothing shows
+        let mut f = fixture();
+        f.project.rules.blend = BlendRules::Measured;
+        fill_layer(&mut f.project, lin([0.25, 0.5, 0.75]), 0.5);
+        let id = filter_layer(&mut f, BlendMode::Normal, graph.clone());
+        let out = run_with(&f, &graphs);
+        assert!(close(out.value(Channel::BaseColor, 10, 10), lin([0.25, 0.5, 0.75])), "{:?}", out.value(Channel::BaseColor, 10, 10));
+
+        // passthrough: the graph filters the stack below
+        f.project.layer_mut(id).unwrap().channels.insert(Channel::BaseColor, ChannelBlend { mode: BlendMode::Passthrough, opacity: 1.0 });
+        let out = run_with(&f, &graphs);
+        assert!(close(out.value(Channel::BaseColor, 10, 10), lin([0.75, 0.5, 0.25])), "{:?}", out.value(Channel::BaseColor, 10, 10));
+        assert!(close(out.value(Channel::Roughness, 10, 10), [0.5; 3]), "channels the layer does not blend stay");
+
+        // its strength fades between the stack and the filtered stack; a mask limits it
+        f.project.layer_mut(id).unwrap().channels.insert(Channel::BaseColor, ChannelBlend { mode: BlendMode::Passthrough, opacity: 0.5 });
+        let out = run_with(&f, &graphs);
+        assert!(close(out.value(Channel::BaseColor, 10, 10), mix3(lin([0.25, 0.5, 0.75]), lin([0.75, 0.5, 0.25]), 0.5)));
+        f.project.layer_mut(id).unwrap().channels.insert(Channel::BaseColor, ChannelBlend { mode: BlendMode::Passthrough, opacity: 1.0 });
+        let me = f.project.alloc_id();
+        f.project.layer_mut(id).unwrap().mask = Some(Mask { effects: vec![Effect::new(me, EffectKind::Paint)], ..Mask::new(MaskBackground::Black) });
+        let img = f.pixels.masks.entry(me).or_insert_with(|| TileImage::new(64, 64, 2));
+        for y in 0..64 {
+            for x in 0..32 {
+                img.set(x, y, &[to_u16(1.0), to_u16(1.0)]);
+            }
+        }
+        let out = run_with(&f, &graphs);
+        assert!(close(out.value(Channel::BaseColor, 10, 10), lin([0.75, 0.5, 0.25])), "{:?}", out.value(Channel::BaseColor, 10, 10));
+        assert!(close(out.value(Channel::BaseColor, 50, 10), lin([0.25, 0.5, 0.75])), "{:?}", out.value(Channel::BaseColor, 50, 10));
+
+        // a per-texel filter on an effect layer works on the stack below too
+        let mut f = fixture();
+        f.project.rules.blend = BlendRules::Measured;
+        fill_layer(&mut f.project, [1.0, 0.0, 0.0], 0.2);
+        filter_layer(&mut f, BlendMode::Passthrough, EffectKind::Filter(Filter::Invert));
+        let out = run(&f, None);
+        assert!(close(out.value(Channel::BaseColor, 5, 5), [0.0, 1.0, 1.0]), "{:?}", out.value(Channel::BaseColor, 5, 5));
+        assert!(close(out.value(Channel::Roughness, 5, 5), [0.2; 3]));
+    }
+
+    fn run_cached(f: &Fixture, graphs: &GraphStore, below: &mut BelowCache) -> Composite {
+        let images = Default::default();
+        let inp = Inputs {
+            project: &f.project,
+            ts: 0,
+            mesh: &f.mesh,
+            gbuf: &f.gbuf,
+            pixels: &f.pixels,
+            baked: &f.baked,
+            block_scales: f.project.texture_sets[0].block_scales(),
+            preview: None,
+            images: &images,
+            graphs,
+            bounds: f.mesh.bounds(),
+        };
+        let mut out = Composite::new(&f.project.texture_sets[0].channel_list(), 64);
+        composite_tiles_cached(&inp, &mut out, &all_tiles(64, 64), Some(below));
+        out
+    }
+
+    #[test]
+    fn whole_set_fields_are_kept_until_an_edit_below_them() {
+        let mut graphs = GraphStore::default();
+        let blur = graphs.add_text("format 3\nsize 64\nnode 1 input idx=0\nnode 2 box_blur in=@1 intensity=8\noutput out 2\n");
+        let mut filter = GraphRef::new(blur, "blur");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        let mut f = fixture();
+        f.project.rules.blend = BlendRules::Measured;
+        let below = fill_layer(&mut f.project, [0.25, 0.5, 0.75], 0.5);
+        // a paint layer below the fill's colour: half of it painted, so the blur has an edge to work on
+        let paint = f.project.alloc_id();
+        let l = Layer::new(paint, "Paint", LayerKind::Paint, &[Channel::BaseColor]);
+        let paint = f.project.insert_layer(0, l, None, false).unwrap();
+        f.project.texture_sets[0].stack.retain(|id| *id != paint);
+        f.project.texture_sets[0].stack.insert(0, paint);
+        let img = f.pixels.layers.entry((paint, Channel::BaseColor)).or_insert_with(|| TileImage::new(64, 64, 4));
+        for y in 0..64 {
+            for x in 0..32 {
+                img.set(x, y, &[to_u16(1.0), to_u16(0.0), to_u16(0.0), to_u16(1.0)]);
+            }
+        }
+        f.project.layer_mut(below).unwrap().channels.insert(Channel::BaseColor, ChannelBlend { mode: BlendMode::Normal, opacity: 0.5 });
+        let id = filter_layer(&mut f, BlendMode::Passthrough, EffectKind::Graph { graph: filter, projection: Projection::default() });
+
+        let mut cache = BelowCache::default();
+        let first = run_cached(&f, &graphs, &mut cache);
+        assert_eq!(first, run_with(&f, &graphs), "the same as without the cache");
+        assert_eq!(cache.fields.len(), 1, "the whole-set field is kept");
+        assert_eq!(cache.fields.reused(), 0);
+
+        // Changing the active layer discards the bands but keeps the keyed graph field
+        cache.set_hot(Some(paint));
+        assert_eq!(run_cached(&f, &graphs, &mut cache), first);
+        assert_eq!(cache.fields.reused(), 1);
+
+        // an edit above the filter does not touch it
+        let top = fill_layer(&mut f.project, [0.0; 3], 0.0);
+        f.project.layer_mut(top).unwrap().channels.insert(Channel::BaseColor, ChannelBlend { mode: BlendMode::Normal, opacity: 0.25 });
+        assert_eq!(run_cached(&f, &graphs, &mut cache), run_with(&f, &graphs));
+        assert_eq!(cache.fields.reused(), 2);
+
+        // edits below it: content, parameters, order, visibility; each one computes the field again
+        let edits: [&dyn Fn(&mut Fixture); 4] = [
+            &|f| f.pixels.layers.get_mut(&(paint, Channel::BaseColor)).unwrap().set(40, 20, &[to_u16(0.0), to_u16(1.0), to_u16(0.0), to_u16(1.0)]),
+            &|f| {
+                f.project
+                    .layer_mut(below)
+                    .unwrap()
+                    .channels
+                    .insert(Channel::BaseColor, ChannelBlend { mode: BlendMode::Normal, opacity: 0.8 })
+                    .map(|_| ())
+                    .unwrap()
+            },
+            &|f| {
+                let stack = &mut f.project.texture_sets[0].stack;
+                let (a, b) = (stack.iter().position(|l| *l == paint).unwrap(), stack.iter().position(|l| *l == below).unwrap());
+                stack.swap(a, b);
+            },
+            &|f| f.project.layer_mut(paint).unwrap().visible = false,
+        ];
+        let mut last = run_cached(&f, &graphs, &mut cache);
+        for (n, edit) in edits.iter().enumerate() {
+            edit(&mut f);
+            let reused = cache.fields.reused();
+            let now = run_cached(&f, &graphs, &mut cache);
+            assert_eq!(now, run_with(&f, &graphs), "edit {n}: the same as without the cache");
+            assert_ne!(now, last, "edit {n} changes the result");
+            assert_eq!(cache.fields.reused(), reused, "edit {n}: the field is computed again");
+            assert_eq!(cache.fields.len(), 1, "edit {n}: the stale field is replaced");
+            last = now;
+        }
+
+        // the filter's own parameters too; and deleting it drops the kept field
+        f.project.layer_mut(id).unwrap().content_effects[0].opacity = 0.5;
+        let reused = cache.fields.reused();
+        assert_eq!(run_cached(&f, &graphs, &mut cache), run_with(&f, &graphs));
+        assert_eq!(cache.fields.reused(), reused);
+        f.project.layer_mut(id).unwrap().content_effects.clear();
+        assert_eq!(run_cached(&f, &graphs, &mut cache), run_with(&f, &graphs));
+        assert!(cache.fields.is_empty(), "nothing kept for a filter that is gone");
+    }
+
+    #[test]
+    fn whole_set_fields_over_pixels_read_from_the_file_are_kept_across_frames() {
+        // A project opened from its file holds layer pixels that read their tiles when first needed, each read a new
+        // copy. The key a composite keeps may be taken before the tiles are read: it is the same pixels after.
+        let mut graphs = GraphStore::default();
+        let blur = graphs.add_text("format 3\nsize 64\nnode 1 input idx=0\nnode 2 box_blur in=@1 intensity=8\noutput out 2\n");
+        let mut filter = GraphRef::new(blur, "blur");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        let mut f = fixture();
+        f.project.rules.blend = BlendRules::Measured;
+        let paint = f.project.alloc_id();
+        let l = Layer::new(paint, "Paint", LayerKind::Paint, &[Channel::BaseColor]);
+        let paint = f.project.insert_layer(0, l, None, false).unwrap();
+        let mut painted = TileImage::new(64, 64, 4);
+        for y in 0..64 {
+            for x in 0..32 {
+                painted.set(x, y, &[to_u16(1.0), to_u16(0.0), to_u16(0.0), to_u16(1.0)]);
+            }
+        }
+        let texels: Vec<u16> = painted.tile(0, 0).unwrap().to_vec();
+        let from_file = |texels: Vec<u16>| TileImage::lazy(64, 64, 4, 1, Arc::new(move || Some(vec![Some(Arc::new(texels.clone()))])));
+        f.pixels.layers.insert((paint, Channel::BaseColor), from_file(texels.clone()));
+        // pixels no composite reads (a channel the layer does not draw) are never read at all
+        f.pixels.layers.insert((paint, Channel::Roughness), from_file(texels));
+        filter_layer(&mut f, BlendMode::Passthrough, EffectKind::Graph { graph: filter, projection: Projection::default() });
+
+        let mut cache = BelowCache::default();
+        let first = run_cached(&f, &graphs, &mut cache);
+        assert_eq!(first, run_with(&f, &graphs), "the same as without the cache");
+        assert_eq!(cache.fields.len(), 1);
+        // the frames after: each takes the field from the cache instead of computing it again
+        for frame in 1..4 {
+            assert_eq!(run_cached(&f, &graphs, &mut cache), first);
+            assert_eq!(cache.fields.reused(), frame, "frame {frame}: the field is computed once");
+        }
+        assert!(!f.pixels.layers[&(paint, Channel::Roughness)].is_loaded(), "comparing keys reads no pixels");
+    }
+
+    #[test]
+    fn a_whole_set_field_over_the_budget_is_computed_once_for_every_block() {
+        let mut graphs = GraphStore::default();
+        let blur = graphs.add_text("format 3\nsize 64\nnode 1 input idx=0\nnode 2 box_blur in=@1 intensity=8\noutput out 2\n");
+        let mut filter = GraphRef::new(blur, "blur");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        // a set two blocks wide
+        let (w, h) = ((BLOCK + 1) * TILE, TILE);
+        let mut f = fixture();
+        f.gbuf = UvGBuffer::new(&f.mesh, 0, w, h).unwrap();
+        fill_layer(&mut f.project, [0.25, 0.5, 0.75], 0.5);
+        filter_layer(&mut f, BlendMode::Passthrough, EffectKind::Graph { graph: filter, projection: Projection::default() });
+        let images = Default::default();
+        let inp = Inputs {
+            project: &f.project,
+            ts: 0,
+            mesh: &f.mesh,
+            gbuf: &f.gbuf,
+            pixels: &f.pixels,
+            baked: &f.baked,
+            block_scales: f.project.texture_sets[0].block_scales(),
+            preview: None,
+            images: &images,
+            graphs: &graphs,
+            bounds: f.mesh.bounds(),
+        };
+        let channels = f.project.texture_sets[0].channel_list();
+        let tiles = all_tiles(w, h);
+
+        // no room kept between composites: the field still serves both blocks of its composite
+        let mut cache = BelowCache::default();
+        cache.fields.budget = 0;
+        let mut cached = Composite::with_size(&channels, w, h);
+        composite_tiles_cached(&inp, &mut cached, &tiles, Some(&mut cache));
+        assert_eq!(cache.fields.reused(), 1, "the second block takes the first one's field");
+        assert!(cache.fields.is_empty(), "the composite ends within the budget");
+        let mut plain = Composite::with_size(&channels, w, h);
+        composite_tiles(&inp, &mut plain, &tiles);
+        assert_eq!(cached, plain, "the same as computed per block");
+    }
+
+    #[test]
+    fn a_grey_content_field_keeps_one_value_beside_its_coverage() {
+        let field = |texels: &[[f32; 4]]| Field {
+            x0: 0,
+            y0: 0,
+            w: texels.len() as u32,
+            h: 1,
+            comps: 4,
+            data: FieldData::F32(texels.iter().flatten().copied().collect()),
+            grey: false,
+            anchor_stages: Vec::new(),
+            shared: true,
+        };
+        let grey = [[0.25, 0.25, 0.25, 1.0], [0.5, 0.5, 0.5, 0.5], [0.0, 0.0, 0.0, 0.0]];
+        let mut f = field(&grey);
+        let before = f.bytes();
+        f.compact();
+        assert_eq!(f.bytes() * 4, before, "a quarter: one value and the coverage, in 16 bits");
+        for (x, texel) in grey.iter().enumerate() {
+            let back = f.get(x as u32, 0).unwrap();
+            assert!(back.iter().zip(texel).all(|(a, b)| (a - b).abs() <= 1.0 / 131070.0), "{back:?} for {texel:?}");
+        }
+        // a colour keeps its three components; values outside 0..1 stay floats
+        let mut colour = field(&[[0.25, 0.5, 0.75, 1.0]]);
+        colour.compact();
+        assert_eq!((colour.comps, colour.bytes()), (4, 8));
+        let mut signed = field(&[[-0.5, -0.5, -0.5, 1.0]]);
+        signed.compact();
+        assert_eq!((signed.comps, signed.bytes()), (2, 8));
+        assert_eq!(signed.get(0, 0), Some([-0.5, -0.5, -0.5, 1.0]));
+    }
+
+    #[test]
+    fn graph_filters_read_the_stack_padded_outside_the_islands() {
+        let mut graphs = GraphStore::default();
+        let blur = graphs.add_text("format 3\nsize 64\nnode 1 input idx=0\nnode 2 box_blur in=@1 intensity=32\noutput out 2\n");
+        // the plane's UVs squeezed into the left half: the right half of the texture is outside every island
+        let mut f = fixture();
+        f.mesh.uvs.iter_mut().for_each(|uv| uv.x *= 0.5);
+        f.gbuf = UvGBuffer::new(&f.mesh, 0, 64, 64).unwrap();
+        let id = fill_layer(&mut f.project, [0.6; 3], 0.6);
+        let mut filter = GraphRef::new(blur, "blur");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        content_fx(&mut f, id, EffectKind::Graph { graph: filter, projection: Projection::default() });
+        let out = run_with(&f, &graphs);
+        // next to the island's border the blur reads the island's value beyond it, not empty texels
+        let r = out.value(Channel::Roughness, 30, 20)[0];
+        assert!((r - 0.6).abs() < 2e-3, "{r}");
+    }
+
+    #[test]
+    fn a_mask_filter_reads_the_nearest_island_texels_paint_outside_the_islands() {
+        // the reference app's filter keeps a line painted along an island's border as strong at the border as inside
+        // it: outside the island it reads the border texel's paint, not empty texels
+        let mut graphs = GraphStore::default();
+        let blur = graphs.add_text("format 3\nsize 64\nnode 1 input idx=0\nnode 2 box_blur in=@1 intensity=8\noutput out 2\n");
+        let mut f = fixture();
+        f.project.rules = CompositeRules::measured(HeightNormal::Native);
+        // the plane's UVs squeezed into the left half: the right half of the texture is outside every island
+        f.mesh.uvs.iter_mut().for_each(|uv| uv.x *= 0.5);
+        f.gbuf = UvGBuffer::new(&f.mesh, 0, 64, 64).unwrap();
+        let id = fill_layer(&mut f.project, [1.0; 3], 1.0);
+        let me = f.project.alloc_id();
+        let mut filter = GraphRef::new(blur, "blur");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        let mut blurred = Effect::new(f.project.alloc_id(), EffectKind::Graph { graph: filter, projection: Projection::default() });
+        blurred.blend = BlendMode::Replace;
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects = vec![Effect::new(me, EffectKind::Paint), blurred];
+        f.project.layer_mut(id).unwrap().mask = Some(mask);
+        // a line along the island's right border, its last three texels
+        let img = f.pixels.masks.entry(me).or_insert_with(|| TileImage::new(64, 64, 2));
+        for y in 0..64 {
+            for x in 29..32 {
+                img.set(x, y, &[to_u16(1.0), to_u16(1.0)]);
+            }
+        }
+        let out = run_with(&f, &graphs);
+        let at = |x: u32| out.value(Channel::Roughness, x, 20)[0];
+        assert!(at(30) > 0.05 && at(30) < 0.95, "blurred: {}", at(30));
+        assert!(at(31) >= at(30) - 1e-3, "as strong at the border as inside: {} at the border, {} inside", at(31), at(30));
+    }
+
+    #[test]
+    fn a_mask_filter_reads_a_one_to_one_graph_at_the_nearest_island_texel_outside_the_islands() {
+        // a graph laid on 1:1 reading the UV mask is white on the island and black beyond it; the reference app's filter
+        // reads it at the nearest island texel there, so a blur keeps it white up to the border (measured on one
+        // project's paw pads, a UV border distance blurred)
+        let mut graphs = GraphStore::default();
+        let pass = graphs.add_text("format 3\nsize 64\nnode 1 input idx=0 gray=1\nnode 2 levels_mid in=@1\noutput out 2\n");
+        let blur = graphs.add_text("format 3\nsize 64\nnode 1 input idx=0\nnode 2 box_blur in=@1 intensity=8\noutput out 2\n");
+        let mut f = fixture();
+        f.project.rules = CompositeRules::measured(HeightNormal::Native);
+        // the plane's UVs squeezed into the left half: the right half of the texture is outside every island
+        f.mesh.uvs.iter_mut().for_each(|uv| uv.x *= 0.5);
+        f.gbuf = UvGBuffer::new(&f.mesh, 0, 64, 64).unwrap();
+        let id = fill_layer(&mut f.project, [1.0; 3], 1.0);
+        let mut island = GraphRef::new(pass, "pass");
+        island.inputs.insert(0, GraphInput::UvMask);
+        let island = Effect::new(f.project.alloc_id(), EffectKind::Graph { graph: island, projection: Projection::default() });
+        let mut filter = GraphRef::new(blur, "blur");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        let mut blurred = Effect::new(f.project.alloc_id(), EffectKind::Graph { graph: filter, projection: Projection::default() });
+        blurred.blend = BlendMode::Replace;
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects = vec![island, blurred];
+        f.project.layer_mut(id).unwrap().mask = Some(mask);
+        let out = run_with(&f, &graphs);
+        let at = |x: u32| out.value(Channel::Roughness, x, 20)[0];
+        assert!(at(20) > 0.99, "inside: {}", at(20));
+        assert!(at(31) > 0.99, "white up to the border: {}", at(31));
+    }
+
+    #[test]
+    fn minified_graph_fills_average_unless_unfiltered() {
+        // white on the left half of the image, black on the right
+        let halves = "format 3\nsize 64\nsubgraph c\nmeta kind \"function\"\nnode 2 f_pos\nnode 3 f_swizzle a=@2 mask=\"x\"\nnode 4 f_float v=0.5\nnode 5 f_lt a=@3 b=@4\nnode 1 f_out in=@5\nend\nnode 1 pixel_processor fn=\"c\"\noutput out 1\n";
+        let mut graphs = GraphStore::default();
+        let key = graphs.add_text(halves);
+        let roughness = |unfiltered: bool| {
+            let mut f = fixture();
+            let id = fill_layer(&mut f.project, [0.0; 3], 0.0);
+            let mut g = GraphRef::new(key.clone(), "halves");
+            g.unfiltered = unfiltered;
+            if let Some(LayerKind::Fill(fill)) = f.project.layers.get_mut(&id).map(|l| &mut l.kind) {
+                fill.sources.insert(Channel::Roughness, Source::Graph(Box::new(g)));
+                // the image once per texel, each texel's centre on the black half
+                fill.projection = Projection::Uv { scale: [64.0, 64.0], rotation: 0.0, offset: [0.25, 0.0] };
+            }
+            run_with(&f, &graphs).value(Channel::Roughness, 10, 10)[0]
+        };
+        let filtered = roughness(false);
+        assert!((filtered - 0.5).abs() < 0.02, "a texel spanning the whole image reads its mean: {filtered}");
+        let unfiltered = roughness(true);
+        assert!(unfiltered < 0.02, "bilinear at the texel's centre: {unfiltered}");
+    }
+
+    #[test]
+    fn measured_rules_read_minified_graph_fills_nine_times() {
+        // white on the left half of the image, black on the right
+        let halves = "format 3\nsize 64\nsubgraph c\nmeta kind \"function\"\nnode 2 f_pos\nnode 3 f_swizzle a=@2 mask=\"x\"\nnode 4 f_float v=0.5\nnode 5 f_lt a=@3 b=@4\nnode 1 f_out in=@5\nend\nnode 1 pixel_processor fn=\"c\"\noutput out 1\n";
+        let mut graphs = GraphStore::default();
+        let key = graphs.add_text(halves);
+        let roughness = |rules: CompositeRules| {
+            let mut f = fixture();
+            f.project.rules = rules;
+            let id = fill_layer(&mut f.project, [0.0; 3], 0.0);
+            if let Some(LayerKind::Fill(fill)) = f.project.layers.get_mut(&id).map(|l| &mut l.kind) {
+                fill.sources.insert(Channel::Roughness, Source::Graph(Box::new(GraphRef::new(key.clone(), "halves"))));
+                // the image once per texel, each texel's centre on the black half
+                fill.projection = Projection::Uv { scale: [64.0, 64.0], rotation: 0.0, offset: [0.25, 0.0] };
+            }
+            run_with(&f, &graphs).value(Channel::Roughness, 10, 10)[0]
+        };
+        let native = roughness(CompositeRules::default());
+        assert!((native - 0.5).abs() < 0.02, "the texel's own level, the 1 x 1 mean: {native}");
+        // the reads a third of a texel to each side fall on the white half: 0.833 white on the 4 x 4 level, 0.667 on the
+        // 2 x 2 one 0.35 of the way to it, with 7 of the 16 parts of the weight
+        let measured = roughness(CompositeRules::measured(HeightNormal::Native));
+        assert!((measured - 0.339).abs() < 0.005, "nine reads: {measured}");
+    }
+
+    #[test]
+    fn a_graph_reading_the_stack_of_a_uv_tiled_set_cooks_each_tile_alone() {
+        // the reference app computes each UV tile as a texture of its own: a filter white on the left half of its image is
+        // white on the left half of each tile, the smaller one's too
+        let halves = "format 3\nsize 64\nsubgraph c\nmeta kind \"function\"\nnode 2 f_pos\nnode 3 f_swizzle a=@2 mask=\"x\"\nnode 4 f_float v=0.5\nnode 5 f_lt a=@3 b=@4\nnode 1 f_out in=@5\nend\nnode 1 pixel_processor fn=\"c\"\noutput out 1\n";
+        let mut graphs = GraphStore::default();
+        let mut filter = GraphRef::new(graphs.add_text(halves), "halves");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        filter.outputs.insert(Channel::Roughness, "out".into());
+        let mut f = fixture();
+        let set = &mut f.project.texture_sets[0];
+        set.uv_tiles = vec![1001, 1002];
+        set.tile_resolutions.insert(1002, 32);
+        let (width, height) = set.size();
+        f.gbuf = UvGBuffer::new(&f.mesh, 0, width, height).unwrap();
+        let id = fill_layer(&mut f.project, [0.0; 3], 0.0);
+        let effect = content_fx(&mut f, id, EffectKind::Graph { graph: filter, projection: Projection::default() });
+        let images = ImageStore::default();
+        let mut inp = inputs(&f, &images, None);
+        inp.graphs = &graphs;
+        let mut out = Composite::with_size(&[Channel::Roughness], width, height);
+        composite_tiles(&inp, &mut out, &all_tiles(width, height));
+
+        let roughness = |x: u32, y: u32| out.value(Channel::Roughness, x, y)[0];
+        assert_eq!((width, height), (128, 64));
+        for (x, y, white) in [(10, 10, true), (50, 10, false), (69, 5, true), (91, 25, false)] {
+            assert!((roughness(x, y) - f32::from(white)).abs() < 1e-3, "({x}, {y}): {}", roughness(x, y));
+        }
+        // the use reads the tiles' cooks laid in the atlas, as the GPU and a saved project find it
+        let key = graphs.use_cook_key(&GraphUse { set: 0, id: effect, channel: Some(Channel::Roughness) }).expect("noted");
+        let laid = graphs.cooked(&key).expect("held");
+        let plane = laid.output(Some("out")).expect("output");
+        assert_eq!((plane.width(), plane.height()), (width, height));
+    }
+
+    /// A fill of `channel` whose source is `graph`, read through `projection`, on top of `f`'s stack.
+    fn graph_fill(f: &mut Fixture, channel: Channel, graph: GraphRef, projection: Projection) -> LayerId {
+        let id = f.project.alloc_id();
+        let mut fill = Fill { projection, ..Fill::default() };
+        fill.sources.insert(channel, Source::Graph(Box::new(graph)));
+        f.project.insert_layer(0, Layer::new(id, "Graph fill", LayerKind::Fill(fill), &[channel]), None, false).unwrap()
+    }
+
+    #[test]
+    fn a_graph_laid_on_a_uv_tiled_set_shows_whole_on_each_tile() {
+        // the reference app computes each UV tile as a texture of its own: a fill graph white on the left half of its image
+        // is white on the left half of each tile, the smaller one's too, whether it reads a baked map (cooked for each tile
+        // alone) or nothing of the set (one render, of a tile's size, laid on every tile)
+        let halves = "format 3\nsize 64\nsubgraph c\nmeta kind \"function\"\nnode 2 f_pos\nnode 3 f_swizzle a=@2 mask=\"x\"\nnode 4 f_float v=0.5\nnode 5 f_lt a=@3 b=@4\nnode 1 f_out in=@5\nend\nnode 1 pixel_processor fn=\"c\"\noutput out 1\n";
+        for reads_map in [true, false] {
+            let mut graphs = GraphStore::default();
+            let mut source = GraphRef::new(graphs.add_text(halves), "halves");
+            if reads_map {
+                source.inputs.insert(0, GraphInput::Baked(BakedMap::Curvature));
+            }
+            let mut f = fixture();
+            let set = &mut f.project.texture_sets[0];
+            set.uv_tiles = vec![1001, 1002];
+            set.tile_resolutions.insert(1002, 32);
+            let (width, height) = set.size();
+            f.gbuf = UvGBuffer::new(&f.mesh, 0, width, height).unwrap();
+            let id = graph_fill(&mut f, Channel::Roughness, source.clone(), Projection::default());
+            let images = ImageStore::default();
+            let mut inp = inputs(&f, &images, None);
+            inp.graphs = &graphs;
+            let mut out = Composite::with_size(&[Channel::Roughness], width, height);
+            composite_tiles(&inp, &mut out, &all_tiles(width, height));
+
+            let roughness = |x: u32, y: u32| out.value(Channel::Roughness, x, y)[0];
+            assert_eq!((width, height), (128, 64));
+            for (x, y, white) in [(10, 10, true), (50, 10, false), (69, 5, true), (91, 25, false)] {
+                assert!((roughness(x, y) - f32::from(white)).abs() < 1e-3, "reads a map {reads_map}, ({x}, {y}): {}", roughness(x, y));
+            }
+            if reads_map {
+                // the use reads the tiles' cooks laid in the atlas, as the GPU finds it
+                let key = graphs.use_cook_key(&GraphUse { set: 0, id, channel: Some(Channel::Roughness) }).expect("noted");
+                let plane = graphs.cooked(&key).expect("held").output(Some("out")).expect("output").clone();
+                assert_eq!((plane.width(), plane.height()), (width, height));
+            } else {
+                assert_eq!(inp.render_env().size, [64, 64], "a tile's size, not the atlas'");
+            }
+        }
+    }
+
+    #[test]
+    fn a_graph_reading_the_uv_mask_reads_where_the_sets_triangles_cover_the_texels() {
+        use crate::graphs::tests::INVERT;
+        use texturecraft_geom::glam::{Vec2, Vec3};
+        // one triangle over half of the UV square
+        let mut f = fixture();
+        f.mesh = Mesh {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            normals: vec![Vec3::Z; 3],
+            uvs: vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)],
+            indices: vec![0, 1, 2],
+            submeshes: vec![texturecraft_geom::SubMesh { name: "Half".into(), material: 0, start: 0, count: 3 }],
+            materials: vec!["m".into()],
+            ..Mesh::default()
+        };
+        f.gbuf = UvGBuffer::new(&f.mesh, 0, 64, 64).unwrap();
+        let on = |x: u32, y: u32| f.gbuf.tri[(y * 64 + x) as usize] != NO_TRI;
+        let (inside, outside) = if on(4, 4) { ((4, 4), (60, 60)) } else { ((60, 60), (4, 4)) };
+        assert!(on(inside.0, inside.1) && !on(outside.0, outside.1), "half the texels covered");
+
+        // read directly (inverted once) and by a graph nested in another (inverted twice)
+        for nested in [false, true] {
+            let mut graphs = GraphStore::default();
+            let invert = graphs.add_text(INVERT);
+            let mut source = GraphRef::new(invert.clone(), "invert");
+            source.inputs.insert(0, GraphInput::UvMask);
+            if nested {
+                let inner = source;
+                source = GraphRef::new(invert, "invert");
+                source.inputs.insert(0, GraphInput::Nested(Box::new(inner)));
+            }
+            let mut f =
+                Fixture { project: f.project.clone(), mesh: f.mesh.clone(), gbuf: f.gbuf.clone(), pixels: PixelStore::default(), baked: BakedMaps::default() };
+            let id = graph_fill(&mut f, Channel::Roughness, source, Projection::default());
+            let out = run_with(&f, &graphs);
+            let covered = if nested { 1.0 } else { 0.0 };
+            let got = out.value(Channel::Roughness, inside.0, inside.1)[0];
+            assert!((got - covered).abs() < 1e-3, "nested {nested} on the mesh: {got}");
+            // off the mesh nothing is composited: the cook itself
+            let key = graphs.use_cook_key(&GraphUse { set: 0, id, channel: Some(Channel::Roughness) }).expect("noted");
+            let cooked = graphs.cooked(&key).expect("held");
+            let plane = cooked.output(None).expect("output");
+            for ((x, y), want) in [(inside, covered), (outside, 1.0 - covered)] {
+                let got = graphs::at_texel(plane, x, y, (64, 64))[0];
+                assert!((got - want).abs() < 1e-3, "nested {nested}, cook at ({x}, {y}): {got}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_graph_reads_the_surfaces_position_in_the_meshs_coordinates() {
+        use crate::graphs::tests::INVERT;
+        use texturecraft_geom::glam::{Vec2, Vec3};
+        // half the UV square, a quarter of a unit across: a position scaled to its bounds would read 0..1
+        let mut f = fixture();
+        f.mesh = Mesh {
+            positions: vec![Vec3::new(0.5, 0.5, 0.25), Vec3::new(0.75, 0.5, 0.25), Vec3::new(0.5, 0.75, 0.25)],
+            normals: vec![Vec3::Z; 3],
+            uvs: vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)],
+            tangents: vec![Vec3::X.extend(1.0); 3],
+            indices: vec![0, 1, 2],
+            submeshes: vec![texturecraft_geom::SubMesh { name: "Half".into(), material: 0, start: 0, count: 3 }],
+            materials: vec!["m".into()],
+            ..Mesh::default()
+        };
+        f.gbuf = UvGBuffer::new(&f.mesh, 0, 64, 64).unwrap();
+        let (x, y) = if f.gbuf.tri[4 * 64 + 4] != NO_TRI { (4u32, 4u32) } else { (60, 60) };
+        let pos = f.gbuf.surface(&f.mesh, (y * 64 + x) as usize).expect("covered").pos;
+
+        // read directly (inverted once) and by a graph nested in another (inverted twice)
+        for nested in [false, true] {
+            let mut graphs = GraphStore::default();
+            let invert = graphs.add_text(INVERT);
+            let mut source = GraphRef::new(invert.clone(), "invert");
+            source.inputs.insert(0, GraphInput::MeshPosition);
+            if nested {
+                let inner = source;
+                source = GraphRef::new(invert, "invert");
+                source.inputs.insert(0, GraphInput::Nested(Box::new(inner)));
+            }
+            let mut f =
+                Fixture { project: f.project.clone(), mesh: f.mesh.clone(), gbuf: f.gbuf.clone(), pixels: PixelStore::default(), baked: BakedMaps::default() };
+            let id = graph_fill(&mut f, Channel::BaseColor, source, Projection::default());
+            run_with(&f, &graphs);
+            let key = graphs.use_cook_key(&GraphUse { set: 0, id, channel: Some(Channel::BaseColor) }).expect("noted");
+            let cooked = graphs.cooked(&key).expect("held");
+            let got = graphs::at_texel(cooked.output(None).expect("output"), x, y, (64, 64));
+            for (got, pos) in got.into_iter().zip(pos.to_array()) {
+                let want = if nested { pos } else { 1.0 - pos };
+                assert!((got - want).abs() < 1e-3, "nested {nested}: {got} for {pos}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_named_stack_input_on_its_own_channel_is_not_the_filters_own_input() {
+        use crate::graphs::tests::INVERT;
+        let mut graphs = GraphStore::default();
+        let invert = graphs.add_text(INVERT);
+        // a layer with nothing on height whose filter writes height, reading the stack's height by name (input 0) or as
+        // its own input (no channel named)
+        let height = |input: GraphInput| {
+            let mut f = fixture();
+            let id = f.project.alloc_id();
+            let mut l = Layer::new(id, "Filter", LayerKind::Paint, &[Channel::Height]);
+            l.channels.insert(Channel::Height, ChannelBlend { mode: BlendMode::LinearDodge, opacity: 1.0 });
+            let id = f.project.insert_layer(0, l, None, false).unwrap();
+            let mut filter = GraphRef::new(invert.clone(), "invert");
+            filter.inputs.insert(0, input);
+            filter.outputs.insert(Channel::Height, "out".into());
+            content_fx(&mut f, id, EffectKind::Graph { graph: filter, projection: Projection::default() });
+            run_with(&f, &graphs).value(Channel::Height, 10, 10)[0]
+        };
+        // named: reads 0 over the empty height (inverted: 1, the top of the signed range) and is laid on whole
+        let named = height(GraphInput::Stack { channel: Some(Channel::Height) });
+        assert!((named - 1.0).abs() < 1e-3, "{named}");
+        // own: reads the flat surface (inverted: flat again)
+        let own = height(GraphInput::Stack { channel: None });
+        assert!(own.abs() < 1e-3, "{own}");
+    }
+
+    #[test]
+    fn effect_layers_in_a_folder_start_from_the_folder_stack() {
+        let mut f = fixture();
+        f.project.rules.blend = BlendRules::Measured;
+        fill_layer(&mut f.project, [1.0, 0.0, 0.0], 0.2);
+        let gid = f.project.alloc_id();
+        let g = Layer::new(
+            gid,
+            "Folder",
+            LayerKind::Group { children: Vec::new(), collapsed: false, contents: Default::default(), randomized: Default::default() },
+            &[Channel::BaseColor],
+        );
+        let gid = f.project.insert_layer(0, g, None, false).unwrap();
+        let inner = f.project.alloc_id();
+        let mut fill = Fill::default();
+        fill.sources.insert(Channel::BaseColor, Source::Uniform([0.0, 0.0, 1.0]));
+        let l = Layer::new(inner, "Blue", LayerKind::Fill(fill), &[Channel::BaseColor]);
+        let inner = f.project.insert_layer(0, l, Some(gid), true).unwrap();
+        let fx = f.project.alloc_id();
+        let mut l = Layer::new(fx, "Filter", LayerKind::Paint, &[Channel::BaseColor]);
+        l.channels.insert(Channel::BaseColor, ChannelBlend { mode: BlendMode::Passthrough, opacity: 1.0 });
+        let fx = f.project.insert_layer(0, l, Some(inner), false).unwrap();
+        content_fx(&mut f, fx, EffectKind::Filter(Filter::Invert));
+        let out = run(&f, None);
+        assert!(
+            close(out.value(Channel::BaseColor, 5, 5), [1.0, 1.0, 0.0]),
+            "the blue fill inside the folder inverted: {:?}",
+            out.value(Channel::BaseColor, 5, 5)
+        );
+    }
+
     thread_local! {
         /// How many times a texel looked up its place on the surface on this thread
         pub(super) static COORDS_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// How many times a texel worked out how much of it a fill covers on this thread
         pub(super) static COVER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// Whether the fields of a stack build the masks reading nothing below it one by one on this thread, as the walk
+        /// up the stack meets them
+        pub(super) static OWN_MASKS_ONE_BY_ONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// How many masks the fields of a stack built side by side before the walk up the stack on this thread
+        pub(super) static OWN_MASKS_SIDE_BY_SIDE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// What `counter` counts while `fixture` composites, on one thread so the count sees every texel
@@ -6353,6 +9202,7 @@ mod tests {
                     block_scales: fixture.project.texture_sets[0].block_scales(),
                     preview: None,
                     images: &images,
+                    graphs: GraphStore::empty(),
                     bounds: fixture.mesh.bounds(),
                 };
                 let mut output = Composite::new(&fixture.project.texture_sets[0].channel_list(), resolution);
@@ -6362,10 +9212,10 @@ mod tests {
                 composite_tiles_cached(&input, &mut output, &[(0, 0)], Some(&mut cache));
                 let retained = cache.held.as_ref().expect("filter fields should be retained while tiles follow");
                 let fields = || retained.fields.values().flat_map(|field| std::iter::once(field).chain(field.anchor_stages.iter().map(|(_, stage)| stage)));
-                let field_bytes: usize = fields().map(|field| field.data.capacity() * std::mem::size_of::<f32>()).sum();
+                let field_bytes: usize = fields().map(|field| field.data.bytes()).sum();
                 let field_count = fields().count();
                 let stage_index_bytes: usize =
-                    retained.fields.values().map(|field| field.anchor_stages.capacity() * std::mem::size_of::<(usize, Field)>()).sum();
+                    retained.fields.values().map(|field| field.anchor_stages.capacity() * std::mem::size_of::<(usize, Arc<Field>)>()).sum();
                 let weak_fields = Arc::downgrade(&retained.fields);
                 let expected_fields = if record_anchors { 6 } else { 2 };
 
@@ -6428,6 +9278,25 @@ mod tests {
         f.project.layer_mut(top).unwrap().channels.insert(Channel::BaseColor, ChannelBlend { mode: BlendMode::Multiply, opacity: 1.0 });
         let out = run(&f, None);
         assert!(close(out.value(Channel::BaseColor, 5, 5), [0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_fill_behind_the_stack_is_nothing_to_the_blends_and_shows_where_nothing_covers() {
+        let mut f = fixture();
+        f.project.rules = CompositeRules::measured(HeightNormal::Native);
+        let lowest = fill_layer(&mut f.project, [0.1, 0.4, 0.7], 0.54);
+        let behind = fill_layer(&mut f.project, [0.3; 3], 0.3);
+        for (id, mode) in [(lowest, BlendMode::Overlay), (behind, BlendMode::Behind)] {
+            f.project.layer_mut(id).unwrap().channels.values_mut().for_each(|b| b.mode = mode);
+        }
+        let out = run(&f, None);
+        assert!(close(out.value(Channel::Roughness, 5, 5), [0.54; 3]), "over nothing the overlay shows its own value");
+        assert!(close(out.value(Channel::BaseColor, 5, 5), [0.1, 0.4, 0.7]));
+        f.project.layer_mut(lowest).unwrap().channels.values_mut().for_each(|b| b.opacity = 0.25);
+        let out = run(&f, None);
+        assert!(close(out.value(Channel::Roughness, 5, 5), [0.36; 3]), "a quarter of the overlay over the fill behind");
+        f.project.layer_mut(lowest).unwrap().visible = false;
+        assert!(close(run(&f, None).value(Channel::Roughness, 5, 5), [0.3; 3]));
     }
 
     /// Height To Normal reads its layer's Height after the Height's own neighbourhood stages,
@@ -6648,6 +9517,7 @@ mod tests {
             block_scales: fixture.project.texture_sets[0].block_scales(),
             preview: None,
             images: &images,
+            graphs: crate::GraphStore::empty(),
             bounds: fixture.mesh.bounds(),
         };
         let sparse = mask_at(&inputs, layer, texels);
@@ -6731,6 +9601,7 @@ mod tests {
             block_scales: fixture.project.texture_sets[0].block_scales(),
             preview: None,
             images: &images,
+            graphs: GraphStore::empty(),
             bounds: fixture.mesh.bounds(),
         };
         let sampled_texels: Vec<_> = (0..64).flat_map(|y| (0..64).map(move |x| (x * 2, y))).collect();
@@ -6923,7 +9794,7 @@ mod tests {
         fixture.gbuf = UvGBuffer::new(&fixture.mesh, 0, 256, 256).unwrap();
         fixture.project.texture_sets[0].resolution = 256;
         let ridge: Vec<f32> = (0..256 * 256).map(|texel| if texel % 256 == ridge_x { 1.0 } else { 0.5 }).collect();
-        fixture.baked = BakedMaps { resolution: 256, maps: [(BakedMap::Curvature, Arc::new(ridge))].into() };
+        fixture.baked = BakedMaps { resolution: 256, maps: [(BakedMap::Curvature, Arc::new(ridge.into()))].into() };
         let layer = fill_layer(&mut fixture.project, [1.0; 3], 1.0);
         (fixture, layer)
     }
@@ -6944,6 +9815,7 @@ mod tests {
             block_scales: BlockScales::default(),
             preview: None,
             images: &images,
+            graphs: GraphStore::empty(),
             bounds: fixture.mesh.bounds(),
         };
         mask_at(&inputs, layer, &xs.map(|x| (x, 128)).collect::<Vec<_>>()).unwrap()
@@ -7052,7 +9924,7 @@ mod tests {
     #[test]
     fn a_generator_input_replaced_by_a_value_is_read_instead_of_the_mesh_map() {
         let mut fixture = fixture();
-        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::AmbientOcclusion, Arc::new(vec![1.0; 64 * 64]))].into() };
+        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::AmbientOcclusion, Arc::new(vec![1.0; 64 * 64].into()))].into() };
         let layer = fill_layer(&mut fixture.project, [1.0; 3], 1.0);
         let value_with = |fixture: &mut Fixture, input: Option<f32>| -> f32 {
             let mut generator = Generator { level: 0.5, softness: 0.1, noise_amount: 0.0, wear: None, ..Generator::new(GeneratorKind::Dirt) };
@@ -7091,7 +9963,7 @@ mod tests {
     #[test]
     fn curvature_detail_noise_keeps_flat_areas_neutral() {
         let mut fixture = fixture();
-        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64]))].into() };
+        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64].into()))].into() };
         let layer = fill_layer(&mut fixture.project, [1.0; 3], 1.0);
         let texels: Vec<_> = (0..64).map(|x| (x, 32)).collect();
 
@@ -7108,6 +9980,29 @@ mod tests {
                 let expected = if mode == CurvatureMode::Raw { 0.5 } else { 0.0 };
                 assert!(values.iter().all(|value| (value - expected).abs() < 0.001), "{kind:?} {mode:?} paints noise on flat curvature: {values:?}");
             }
+        }
+    }
+
+    #[test]
+    fn color_selection_picks_from_the_baked_map_it_names() {
+        let mut fixture = fixture();
+        // curvature flat (0.5) on the left half, a ridge on the right; the ID map black everywhere
+        let curvature: Vec<f32> = (0..64 * 64).map(|i| if i % 64 < 32 { 0.5 } else { 0.8 }).collect();
+        fixture.baked = BakedMaps {
+            resolution: 64,
+            maps: [(BakedMap::Curvature, Arc::new(curvature.into())), (BakedMap::Id, Arc::new(vec![0.0; 64 * 64 * 3].into()))].into(),
+        };
+        let layer = fill_layer(&mut fixture.project, [1.0; 3], 1.0);
+        let texels = [(8, 32), (48, 32)];
+        for (map, expected) in [(BakedMap::Curvature, [1.0, 0.0]), (BakedMap::Id, [0.0, 0.0])] {
+            let mut mask = Mask::new(MaskBackground::Black);
+            mask.effects.push(Effect::new(
+                fixture.project.alloc_id(),
+                EffectKind::ColorSelection(texturecraft_core::ColorSelection { map, ..texturecraft_core::ColorSelection::new(vec![[0.5; 3]], 0.0) }),
+            ));
+            fixture.project.layer_mut(layer).unwrap().mask = Some(mask);
+            let values = assert_sparse_mask_matches_image(&fixture, layer, &texels).unwrap();
+            assert!(values.iter().zip(expected).all(|(v, e)| (v - e).abs() < 0.001), "{map:?}: {values:?}");
         }
     }
 
@@ -7176,6 +10071,144 @@ mod tests {
             "hard {hard:?}
 soft {soft:?}"
         );
+    }
+
+    /// A fill of `values` (channel, value, mode, opacity) at the top of the stack, or of folder `parent`.
+    fn rule_fill(f: &mut Fixture, values: &[(Channel, f32, BlendMode, f32)], parent: Option<LayerId>) -> LayerId {
+        let id = f.project.alloc_id();
+        let mut fill = Fill::default();
+        for (c, v, ..) in values {
+            fill.sources.insert(*c, Source::Uniform([*v; 3]));
+        }
+        let mut l = Layer::new(id, "F", LayerKind::Fill(fill), &[]);
+        for (c, _, mode, opacity) in values {
+            l.channels.insert(*c, ChannelBlend { mode: *mode, opacity: *opacity });
+        }
+        f.project.insert_layer(0, l, parent, parent.is_some()).unwrap()
+    }
+
+    /// Roughness and height at one texel under TextureCraft's own and the measured rules.
+    fn both_rules(f: &mut Fixture) -> [(f32, f32); 2] {
+        let mut out = [(0.0, 0.0); 2];
+        for (slot, rules) in out.iter_mut().zip([CompositeRules::default(), CompositeRules::measured(HeightNormal::Backward)]) {
+            f.project.rules = rules;
+            let c = run(f, None);
+            *slot = (c.value(Channel::Roughness, 10, 10)[0], c.value(Channel::Height, 10, 10)[0]);
+        }
+        f.project.rules = CompositeRules::default();
+        out
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 2e-3
+    }
+
+    #[test]
+    fn measured_rules_lay_a_mode_only_where_something_is_below() {
+        let mut f = fixture();
+        rule_fill(&mut f, &[(Channel::Roughness, 0.4, BlendMode::Multiply, 1.0)], None);
+        let [native, measured] = both_rules(&mut f);
+        let d = Channel::Roughness.default_value()[0];
+        assert!(near(native.0, d * 0.4), "TextureCraft's own: multiplies the channel default: {native:?}");
+        assert!(near(measured.0, 0.4), "measured: over nothing the fill shows: {measured:?}");
+        // over a full fill both multiply
+        let mut f = fixture();
+        rule_fill(&mut f, &[(Channel::Roughness, 0.6, BlendMode::Normal, 1.0)], None);
+        rule_fill(&mut f, &[(Channel::Roughness, 0.4, BlendMode::Multiply, 1.0)], None);
+        let [native, measured] = both_rules(&mut f);
+        assert!(near(native.0, 0.24) && near(measured.0, 0.24), "{native:?} {measured:?}");
+    }
+
+    #[test]
+    fn measured_rules_clamp_before_opacity_on_unit_channels_only() {
+        let mut f = fixture();
+        rule_fill(&mut f, &[(Channel::Roughness, 0.8, BlendMode::Normal, 1.0), (Channel::Height, 0.6, BlendMode::Normal, 1.0)], None);
+        rule_fill(&mut f, &[(Channel::Roughness, 0.7, BlendMode::LinearDodge, 0.5), (Channel::Height, 0.7, BlendMode::LinearDodge, 0.5)], None);
+        let [native, measured] = both_rules(&mut f);
+        assert!(near(native.0, 1.0), "0.8 + 0.35 stored as 1: {native:?}");
+        assert!(near(measured.0, 0.9), "measured: 1.5 clamped to 1, then half way from 0.8: {measured:?}");
+        assert!(near(native.1, 0.95) && near(measured.1, 0.95), "height is a float channel: no clamp {native:?} {measured:?}");
+    }
+
+    #[test]
+    fn measured_rules_composite_folders_on_their_own() {
+        let mut f = fixture();
+        rule_fill(&mut f, &[(Channel::Roughness, 0.6, BlendMode::Normal, 1.0), (Channel::Height, 0.25, BlendMode::Normal, 1.0)], None);
+        let gid = f.project.alloc_id();
+        let mut g =
+            Layer::new(gid, "G", LayerKind::Group { children: vec![], collapsed: false, contents: Default::default(), randomized: Default::default() }, &[]);
+        g.channels.insert(Channel::Roughness, ChannelBlend { mode: BlendMode::Normal, opacity: 1.0 });
+        g.channels.insert(Channel::Height, ChannelBlend { mode: BlendMode::LinearDodge, opacity: 1.0 });
+        let gid = f.project.insert_layer(0, g, None, false).unwrap();
+        rule_fill(&mut f, &[(Channel::Roughness, 0.5, BlendMode::Multiply, 1.0), (Channel::Height, 0.1, BlendMode::Normal, 1.0)], Some(gid));
+        let [native, measured] = both_rules(&mut f);
+        // TextureCraft's own: the children blend straight into the stack below
+        assert!(near(native.0, 0.3) && near(native.1, 0.1), "{native:?}");
+        // measured: the folder's composite (0.5 over nothing; height 0.1) laid normal and added
+        assert!(near(measured.0, 0.5) && near(measured.1, 0.35), "{measured:?}");
+        // a folder passing through behaves alike under both
+        for c in [Channel::Roughness, Channel::Height] {
+            f.project.layer_mut(gid).unwrap().channels.insert(c, ChannelBlend { mode: BlendMode::Passthrough, opacity: 1.0 });
+        }
+        let [native, measured] = both_rules(&mut f);
+        assert_eq!(native, measured);
+        // at half opacity a folder's composite over nothing mixes by its coverage: 0.5 at half strength over 0.6
+        for (c, mode) in [(Channel::Roughness, BlendMode::Normal), (Channel::Height, BlendMode::LinearDodge)] {
+            f.project.layer_mut(gid).unwrap().channels.insert(c, ChannelBlend { mode, opacity: 0.5 });
+        }
+        let [_, measured] = both_rules(&mut f);
+        assert!(near(measured.0, 0.55) && near(measured.1, 0.3), "{measured:?}");
+    }
+
+    #[test]
+    fn measured_rules_effect_layers_over_nothing_add_nothing() {
+        // the stack: roughness 0.6; on top an isolating folder holding only an effect layer (a point filter, then a
+        // neighbourhood one) that passes roughness through
+        for filter in [Filter::Invert, Filter::Sharpen { amount: 1.0 }] {
+            let mut f = fixture();
+            rule_fill(&mut f, &[(Channel::Roughness, 0.6, BlendMode::Normal, 1.0)], None);
+            let gid = f.project.alloc_id();
+            let mut g = Layer::new(
+                gid,
+                "G",
+                LayerKind::Group { children: vec![], collapsed: false, contents: Default::default(), randomized: Default::default() },
+                &[],
+            );
+            g.channels.insert(Channel::Roughness, ChannelBlend { mode: BlendMode::Normal, opacity: 1.0 });
+            let gid = f.project.insert_layer(0, g, None, false).unwrap();
+            let fx = f.project.alloc_id();
+            let mut l = Layer::new(fx, "Filter", LayerKind::Paint, &[]);
+            l.channels.insert(Channel::Roughness, ChannelBlend { mode: BlendMode::Passthrough, opacity: 1.0 });
+            let fx = f.project.insert_layer(0, l, Some(gid), true).unwrap();
+            content_fx(&mut f, fx, EffectKind::Filter(filter.clone()));
+            let [native, measured] = both_rules(&mut f);
+            assert!(near(native.0, 0.6), "an empty native paint layer filters no pixels: {native:?}");
+            assert!(near(measured.0, 0.6), "measured: the folder starts from nothing, the filter adds nothing: {measured:?}");
+
+            // with a fill below it inside the folder the filter works on that fill
+            let inner = rule_fill(&mut f, &[(Channel::Roughness, 0.3, BlendMode::Normal, 1.0)], Some(gid));
+            let LayerKind::Group { children, .. } = &mut f.project.layer_mut(gid).unwrap().kind else { panic!("expected a folder") };
+            children.retain(|c| *c != inner);
+            children.insert(0, inner);
+            let [_, measured] = both_rules(&mut f);
+            let want = if matches!(filter, Filter::Invert) { 0.7 } else { 0.3 };
+            assert!(near(measured.0, want), "{filter:?}: {measured:?}");
+        }
+    }
+
+    #[test]
+    fn measured_formulas_reach_the_composite() {
+        let mut f = fixture();
+        rule_fill(&mut f, &[(Channel::Roughness, 0.8, BlendMode::Normal, 1.0)], None);
+        rule_fill(&mut f, &[(Channel::Roughness, 0.4, BlendMode::Divide, 1.0)], None);
+        let [native, measured] = both_rules(&mut f);
+        assert!(near(native.0, 1.0) && near(measured.0, 1.0), "both end at 1 (stored): {native:?} {measured:?}");
+        let mut f = fixture();
+        rule_fill(&mut f, &[(Channel::Roughness, 0.25, BlendMode::Normal, 1.0)], None);
+        rule_fill(&mut f, &[(Channel::Roughness, 0.7, BlendMode::SoftLight, 1.0)], None);
+        let [native, measured] = both_rules(&mut f);
+        assert!(near(native.0, blend1(BlendMode::SoftLight, 0.25, 0.7)), "{native:?}");
+        assert!(near(measured.0, 2.0 * 0.25 * 0.3 + 0.5 * 0.4), "{measured:?}");
     }
 
     #[test]
@@ -7264,6 +10297,39 @@ soft {soft:?}"
         let eid = f.project.alloc_id();
         f.project.layer_mut(id).unwrap().content_effects.push(Effect::new(eid, kind));
         eid
+    }
+
+    #[test]
+    fn an_effects_mode_acts_as_far_as_something_is_below() {
+        let over = |rules, mode, cov, a| {
+            let (v, cov) = over_comps(1, rules, true, mode, [0.6; 3], cov, [0.5; 3], a);
+            (v[0], cov)
+        };
+        let near = |(v, c): (f32, f32), (w, d): (f32, f32)| (v - w).abs() < 1e-5 && (c - d).abs() < 1e-5;
+        let (native, measured) = (BlendRules::Native, BlendRules::Measured);
+        // over soft paint the measured multiply shows the fill's own value where the paint leaves room
+        assert!(near(over(measured, BlendMode::Multiply, 0.4, 1.0), (0.6 * 0.5 + 0.4 * 0.3, 1.0)));
+        assert!(near(over(native, BlendMode::Multiply, 0.4, 1.0), (0.3, 1.0)));
+        for rules in [native, measured] {
+            assert!(near(over(rules, BlendMode::Multiply, 1.0, 1.0), (0.3, 1.0)), "full coverage: all of it");
+            assert!(near(over(rules, BlendMode::Multiply, 0.0, 1.0), (0.5, 1.0)), "nothing below: its own value");
+            assert!(near(over(rules, BlendMode::Normal, 0.4, 0.5), ((0.4 * 0.5 * 0.6 + 0.5 * 0.5) / 0.7, 0.7)));
+        }
+    }
+
+    #[test]
+    fn content_effects_limited_to_channels_leave_the_others() {
+        let mut f = fixture();
+        let id = fill_layer(&mut f.project, [0.2, 0.4, 0.6], 0.2);
+        let fx = content_fx(&mut f, id, EffectKind::Levels(Levels { out_low: 1.0, out_high: 0.0, ..Levels::default() }));
+        let out = run(&f, None);
+        assert!(close(out.value(Channel::Roughness, 5, 5), [0.8; 3]), "on every channel by default");
+        assert!(close(out.value(Channel::BaseColor, 5, 5), [0.8, 0.6, 0.4]));
+        let e = f.project.layer_mut(id).unwrap().content_effects.iter_mut().find(|e| e.id == fx).unwrap();
+        e.off_channels = Channel::ALL.into_iter().filter(|channel| *channel != Channel::BaseColor).collect();
+        let out = run(&f, None);
+        assert!(close(out.value(Channel::BaseColor, 5, 5), [0.8, 0.6, 0.4]));
+        assert!(close(out.value(Channel::Roughness, 5, 5), [0.2; 3]), "a channel the effect does not list is left as it is");
     }
 
     #[test]
@@ -7784,6 +10850,208 @@ soft {soft:?}"
     }
 
     #[test]
+    fn the_stack_below_a_filter_evaluates_the_channels_read_across_channels_only() {
+        use Channel::{BaseColor, Height, Metallic, Normal, Roughness};
+        let channels = [BaseColor, Roughness, Metallic, Height, Normal];
+        let mut f = fixture();
+        let low = fill_layer(&mut f.project, [0.5; 3], 0.8);
+        let wanted = |f: &Fixture, job: Job, asked: &[(LayerId, Channel)]| below_channels(&f.project, 0, &channels, job, asked);
+
+        // Nothing reads across channels: the job's own channel and the asked anchors' channels, in the set's order
+        assert_eq!(wanted(&f, Job::Content(Normal), &[]), [Normal]);
+        assert_eq!(wanted(&f, Job::Content(Normal), &[(low, Roughness)]), [Roughness, Normal]);
+        let mask = Mask::new(MaskBackground::White);
+        assert_eq!(wanted(&f, Job::Mask(&mask), &[(low, Height)]), [Height]);
+
+        // A fill's Roughness reading an anchor point on Base Color needs Base Color where Roughness is evaluated, and
+        // a Base Color reading Height then needs Height too
+        let anchor = content_fx(&mut f, low, EffectKind::Anchor);
+        let reader = f.project.alloc_id();
+        let mut fill = Fill::default();
+        fill.sources.insert(Roughness, Source::Anchor { anchor, channel: BaseColor, ramp: Vec::new() });
+        f.project.insert_layer(0, Layer::new(reader, "Reader", LayerKind::Fill(fill), &[Roughness]), None, false).unwrap();
+        assert_eq!(wanted(&f, Job::Content(Normal), &[]), [Normal]);
+        assert_eq!(wanted(&f, Job::Content(Roughness), &[]), [BaseColor, Roughness]);
+        let mut material = Fill::default();
+        material.sources.insert(BaseColor, Source::Anchor { anchor, channel: Height, ramp: Vec::new() });
+        content_fx(&mut f, low, EffectKind::Material(material));
+        assert_eq!(wanted(&f, Job::Content(Roughness), &[]), [BaseColor, Roughness, Height]);
+        assert_eq!(wanted(&f, Job::Content(Normal), &[(low, Roughness)]), [BaseColor, Roughness, Height, Normal]);
+
+        // A mask comparing a channel, and a height mask, add the channel they read
+        let mut compare = Mask::new(MaskBackground::Black);
+        compare.effects.push(Effect::new(
+            f.project.alloc_id(),
+            EffectKind::Compare {
+                op: CompareOp::GreaterThan,
+                value: 0.5,
+                tolerance: 0.0,
+                left: CompareSource::LayersBelow,
+                right: CompareSource::Constant,
+                channel: Metallic,
+                hardness: 1.0,
+            },
+        ));
+        f.project.layer_mut(reader).unwrap().mask = Some(compare);
+        assert_eq!(wanted(&f, Job::Content(Normal), &[]), [Metallic, Normal]);
+        f.project.layer_mut(low).unwrap().height_mask.enabled = true;
+        assert_eq!(wanted(&f, Job::Content(Normal), &[]), [Metallic, Height, Normal]);
+
+        // A layer lit by its material reads every channel
+        content_fx(&mut f, reader, EffectKind::Filter(Filter::PbrValidate(PbrValidate::LIBRARY)));
+        assert_eq!(wanted(&f, Job::Content(Normal), &[]), channels);
+    }
+
+    /// A fill under a checker mask, with an anchor point the stack below records, and over it an empty layer on three
+    /// channels with levels and then an inverting graph filter reading the stack (its effect 1)
+    fn graph_filter_over_a_checker(graphs: &mut GraphStore) -> (Fixture, LayerId) {
+        use Channel::{BaseColor, Metallic, Roughness};
+        let invert = graphs.add_text(crate::graphs::tests::INVERT);
+        let mut f = fixture();
+        f.project.rules.blend = BlendRules::Measured;
+
+        // Below: a fill under a checker mask, with an anchor point the stack below records
+        let low = fill_layer(&mut f.project, [0.2, 0.4, 0.6], 0.7);
+        let layer = f.project.layer_mut(low).unwrap();
+        layer.channels.insert(Metallic, ChannelBlend { mode: BlendMode::Normal, opacity: 1.0 });
+        if let LayerKind::Fill(fill) = &mut layer.kind {
+            fill.sources.insert(Metallic, Source::Uniform([0.6; 3]));
+        }
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(
+            f.project.alloc_id(),
+            EffectKind::Fill {
+                source: Source::Procedural { pattern: Procedural::new(ProceduralKind::Checker), low: [0.25; 3], high: [1.0; 3], ramp: Vec::new() },
+                projection: Projection::default(),
+                sampling: Default::default(),
+            },
+        ));
+        f.project.layer_mut(low).unwrap().mask = Some(mask);
+        content_fx(&mut f, low, EffectKind::Anchor);
+
+        // The layer: an empty effect layer on three channels, levels and then a graph filter reading the stack
+        let top = f.project.alloc_id();
+        let mut layer = Layer::new(top, "Filter", LayerKind::Paint, &[BaseColor, Roughness, Metallic]);
+        for channel in [BaseColor, Roughness, Metallic] {
+            layer.channels.insert(channel, ChannelBlend { mode: BlendMode::Passthrough, opacity: 0.75 });
+        }
+        let top = f.project.insert_layer(0, layer, None, false).unwrap();
+        content_fx(&mut f, top, EffectKind::Levels(Levels { out_low: 0.2, ..Levels::default() }));
+        let mut filter = GraphRef::new(invert, "invert");
+        filter.inputs.insert(0, GraphInput::Stack { channel: None });
+        content_fx(&mut f, top, EffectKind::Graph { graph: filter, projection: Projection::default() });
+        (f, top)
+    }
+
+    #[test]
+    fn a_layers_channels_evaluate_the_stack_below_a_graph_filter_together_as_each_alone() {
+        use Channel::{BaseColor, Height, Metallic, Normal, Roughness};
+        let channels = [BaseColor, Roughness, Metallic, Height, Normal];
+        let (mut f, top) = graph_filter_over_a_checker(&mut GraphStore::default());
+
+        let images = ImageStore::default();
+        let inp = inputs(&f, &images, None);
+        let projectors = ProjectorDepthCache::default();
+        let inp = EvaluationInputs::new(&inp, &projectors);
+        let (below, place, region) = (Fields::new(), DrawPlacement::default(), (0, 0, 64, 64));
+        let batch = stack_batch(&inp, &channels, &below, (top, place), BaseColor, region);
+        assert_eq!(batch, [BaseColor, Roughness, Metallic], "the channels after it reaching the same filter");
+        assert_eq!(stack_batch(&inp, &channels, &below, (top, place), Roughness, region), [Roughness, Metallic], "not the ones before");
+
+        // Bit for bit what each channel evaluated alone gives, the stack below read on each
+        let together = stack_regions(&inp, &channels, &below, (top, place), &batch, 1, region);
+        assert_eq!(together.len(), batch.len());
+        for (channel, (values, cover, recorded)) in batch.iter().zip(&together) {
+            let (alone, alone_cover, _) = stack_region(&inp, &channels, &below, (top, place), Job::Content(*channel), 1, region, None, &[]);
+            let bits = |values: &[f32]| values.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(values), bits(&alone), "{channel:?}");
+            assert_eq!(bits(cover), bits(&alone_cover), "{channel:?}");
+            assert!(recorded.is_empty());
+            let distinct: std::collections::BTreeSet<u32> = values.chunks(4).map(|texel| texel[0].to_bits()).collect();
+            assert!(distinct.len() > 1, "{channel:?} reads the checker below: {distinct:?}");
+        }
+
+        // A channel built already, or one whose filters reach further, is not evaluated with it
+        let key = FieldKey::content(top, Roughness, place.offset);
+        let built: Fields = [(
+            key,
+            Arc::new(Field { x0: 0, y0: 0, w: 1, h: 1, comps: 4, data: FieldData::F32(vec![0.0; 4]), grey: false, anchor_stages: Vec::new(), shared: false }),
+        )]
+        .into();
+        assert_eq!(stack_batch(&inp, &channels, &built, (top, place), BaseColor, region), [BaseColor, Metallic]);
+        drop(inp);
+        let blur = f.project.alloc_id();
+        let mut blurred = Effect::new(blur, EffectKind::Filter(Filter::Blur { radius: 4.0, wrap: false }));
+        blurred.off_channels = [BaseColor, Roughness].into();
+        f.project.layer_mut(top).unwrap().content_effects.push(blurred);
+        let inp = inputs(&f, &images, None);
+        let inp = EvaluationInputs::new(&inp, &projectors);
+        assert_eq!(stack_batch(&inp, &channels, &below, (top, place), BaseColor, region), [BaseColor, Roughness]);
+
+        // Height To Normal reads the Height's field: every channel alone
+        drop(inp);
+        content_fx(&mut f, top, EffectKind::Filter(Filter::HeightToNormal(HeightToNormal::LIBRARY)));
+        let inp = inputs(&f, &images, None);
+        let inp = EvaluationInputs::new(&inp, &projectors);
+        assert_eq!(stack_batch(&inp, &channels, &below, (top, place), BaseColor, region), [BaseColor]);
+    }
+
+    #[test]
+    fn a_batchs_channels_cook_a_graph_filter_alongside_the_first_as_each_alone() {
+        use Channel::{BaseColor, Height, Metallic, Normal, Roughness};
+        let channels = [BaseColor, Roughness, Metallic, Height, Normal];
+        let region = (0, 0, 64, 64);
+        // Each run on a graph store of its own (nothing cooked before), the filter on `order`'s channels one after another:
+        // what each gives, and how many channels the first kept cooks for
+        let run = |order: &[Channel]| {
+            let mut graphs = GraphStore::default();
+            let (f, top) = graph_filter_over_a_checker(&mut graphs);
+            let images = ImageStore::default();
+            let inp = Inputs {
+                project: &f.project,
+                ts: 0,
+                mesh: &f.mesh,
+                gbuf: &f.gbuf,
+                pixels: &f.pixels,
+                baked: &f.baked,
+                block_scales: f.project.texture_sets[0].block_scales(),
+                preview: None,
+                images: &images,
+                graphs: &graphs,
+                bounds: f.mesh.bounds(),
+            };
+            let projectors = ProjectorDepthCache::default();
+            let inp = EvaluationInputs::new(&inp, &projectors);
+            let effect = &f.project.content_layer(top).unwrap().content_effects[1];
+            let (below, place) = (Fields::new(), DrawPlacement::default());
+            let mut kept = 0;
+            let mut given = Vec::new();
+            for (n, &channel) in order.iter().enumerate() {
+                let (values, exact) = graph_region(&inp, &channels, &below, (top, place), Job::Content(channel), 1, effect, region, None).unwrap();
+                assert!(exact, "{channel:?}");
+                if n == 0 {
+                    kept = inp.graph_batches.lock().unwrap().len();
+                }
+                // the graph ran: inverted, not the stack under it
+                let (stack, _, _) = stack_region(&inp, &channels, &below, (top, place), Job::Content(channel), 1, region, None, &[]);
+                assert_ne!(values, stack, "{channel:?}");
+                let distinct: std::collections::BTreeSet<u32> = values.chunks(4).map(|texel| texel[0].to_bits()).collect();
+                assert!(distinct.len() > 1, "{channel:?} reads the checker below: {distinct:?}");
+                given.push(values.iter().map(|value| value.to_bits()).collect::<Vec<_>>());
+            }
+            let left = inp.graph_batches.lock().unwrap().len();
+            (given, kept, left)
+        };
+
+        let (together, kept, left) = run(&[BaseColor, Roughness, Metallic]);
+        assert_eq!((kept, left), (2, 0), "Roughness and Metallic cooked with Base Color, and taken");
+        for (channel, given) in [BaseColor, Roughness, Metallic].into_iter().zip(&together) {
+            let (alone, _, _) = run(&[channel]);
+            assert_eq!(given, &alone[0], "{channel:?}: bit for bit what it gives alone");
+        }
+    }
+
+    #[test]
     fn a_compares_histogram_reads_the_compares_under_it_against_the_stack() {
         let mut f = fixture();
         fill_layer(&mut f.project, [0.5; 3], 0.8);
@@ -7869,6 +11137,104 @@ soft {soft:?}"
     }
 
     #[test]
+    fn masks_reading_nothing_below_built_side_by_side_are_those_built_one_by_one() {
+        let mut f = fixture();
+        // Fields for one tile at the middle of many: each mask's reach (and the reader's above it) sizes its region
+        f.gbuf = UvGBuffer::new(&f.mesh, 0, 8 * TILE, 8 * TILE).unwrap();
+        let filtered_checker = |f: &mut Fixture, filter: EffectKind| {
+            let mut mask = Mask::new(MaskBackground::Black);
+            let pattern = Procedural::new(ProceduralKind::Checker);
+            let source = Source::Procedural { pattern, low: [0.0; 3], high: [1.0; 3], ramp: Vec::new() };
+            mask.effects.push(Effect::new(f.project.alloc_id(), EffectKind::Fill { source, projection: Projection::default(), sampling: Default::default() }));
+            mask.effects.push(Effect::new(f.project.alloc_id(), filter));
+            mask
+        };
+        let mut own = Vec::new();
+        let bottom = fill_layer(&mut f.project, [0.2; 3], 0.3);
+        f.project.layer_mut(bottom).unwrap().mask = Some(filtered_checker(&mut f, EffectKind::Filter(Filter::Blur { radius: 16.0, wrap: false })));
+        own.push(bottom);
+        // Reads the roughness below it, blurred: built on the walk, and the masks under it are built wider for it
+        let reader = fill_layer(&mut f.project, [0.6; 3], 0.6);
+        let compare = EffectKind::Compare {
+            op: CompareOp::GreaterThan,
+            value: 0.4,
+            tolerance: 0.0,
+            left: CompareSource::LayersBelow,
+            right: CompareSource::Constant,
+            channel: Channel::Roughness,
+            hardness: 1.0,
+        };
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects.push(Effect::new(f.project.alloc_id(), compare));
+        mask.effects.push(Effect::new(f.project.alloc_id(), EffectKind::Filter(Filter::Blur { radius: 24.0, wrap: false })));
+        f.project.layer_mut(reader).unwrap().mask = Some(mask);
+        for (radius, rough) in [(32.0, 0.9), (64.0, 0.1)] {
+            let id = fill_layer(&mut f.project, [rough; 3], rough);
+            f.project.layer_mut(id).unwrap().mask = Some(filtered_checker(&mut f, EffectKind::Filter(Filter::Blur { radius, wrap: false })));
+            own.push(id);
+        }
+        // Reads nothing below, but its graph filter nests another: built on the walk
+        let invert = crate::graphs::tests::INVERT;
+        let mut inner = GraphRef::new(texturecraft_core::text_key(invert), "invert");
+        inner.inputs.insert(0, GraphInput::Stack { channel: None });
+        let mut outer = GraphRef::new(texturecraft_core::text_key(invert), "invert");
+        outer.inputs.insert(0, GraphInput::Nested(Box::new(inner)));
+        let nesting = fill_layer(&mut f.project, [0.4; 3], 0.4);
+        let mut mask = filtered_checker(&mut f, EffectKind::Filter(Filter::Blur { radius: 16.0, wrap: false }));
+        mask.effects.push(Effect::new(f.project.alloc_id(), EffectKind::Graph { graph: outer, projection: Projection::default() }));
+        f.project.layer_mut(nesting).unwrap().mask = Some(mask);
+
+        // Every field's region and values (bits), as the stack's fields come one way or the other
+        let fields = |one_by_one: bool| {
+            let images = ImageStore::default();
+            let mut graphs = GraphStore::default();
+            graphs.add_text(invert);
+            let inp = Inputs {
+                project: &f.project,
+                ts: 0,
+                mesh: &f.mesh,
+                gbuf: &f.gbuf,
+                pixels: &f.pixels,
+                baked: &f.baked,
+                block_scales: f.project.texture_sets[0].block_scales(),
+                preview: None,
+                images: &images,
+                graphs: &graphs,
+                bounds: f.mesh.bounds(),
+            };
+            OWN_MASKS_ONE_BY_ONE.with(|switch| switch.set(one_by_one));
+            OWN_MASKS_SIDE_BY_SIDE.with(|count| count.set(0));
+            let fields = neighbourhood_fields(&inp, &[Channel::BaseColor, Channel::Roughness], &[(3, 3)]);
+            OWN_MASKS_ONE_BY_ONE.with(|switch| switch.set(false));
+            let built = OWN_MASKS_SIDE_BY_SIDE.with(std::cell::Cell::get);
+            let bits: std::collections::BTreeMap<String, (u32, u32, u32, u32, Vec<u32>)> = fields
+                .iter()
+                .map(|(key, field)| {
+                    let values = (field.y0..field.y0 + field.h)
+                        .flat_map(|y| (field.x0..field.x0 + field.w).map(move |x| (x, y)))
+                        .flat_map(|(x, y)| field.get(x, y).unwrap_or([f32::NAN; 4]))
+                        .map(f32::to_bits)
+                        .collect();
+                    (format!("{key:?}"), (field.x0, field.y0, field.w, field.h, values))
+                })
+                .collect();
+            (bits, built)
+        };
+        let (side_by_side, built) = fields(false);
+        let (one_by_one, none) = fields(true);
+
+        assert_eq!((built, none), (own.len(), 0));
+        assert_eq!(side_by_side.len(), 5, "{:?}", side_by_side.keys());
+        for id in own.into_iter().chain([nesting]) {
+            let key = format!("{:?}", FieldKey::mask(id, ContentsOffset::NONE));
+            let (.., values) = &side_by_side[&key];
+            let distinct: std::collections::BTreeSet<&u32> = values.iter().collect();
+            assert!(distinct.len() > 8, "{key}: the blurred checker");
+        }
+        assert!(side_by_side == one_by_one);
+    }
+
+    #[test]
     fn a_filtered_mask_compares_the_layers_filtered_content() {
         let mut f = fixture();
         fill_layer(&mut f.project, [0.5; 3], 0.5);
@@ -7939,13 +11305,51 @@ soft {soft:?}"
             (0..64 * 64).filter(|i| close(out.value(Channel::BaseColor, i % 64, i / 64), [1.0, 0.0, 0.0])).count()
         };
         let all = red(&f);
-        f.project.layer_mut(id).unwrap().geometry_mask = Some(vec!["Lid".into()]);
+        f.project.layer_mut(id).unwrap().geometry_mask = Some(GeometryMask::Parts(vec!["Lid".into()]));
         let lid = red(&f);
-        f.project.layer_mut(id).unwrap().geometry_mask = Some(vec!["Body".into()]);
+        f.project.layer_mut(id).unwrap().geometry_mask = Some(GeometryMask::Parts(vec!["Body".into()]));
         let body = red(&f);
         assert!(lid > 0 && body > 0 && lid + body == all, "{lid} + {body} of {all}");
-        f.project.layer_mut(id).unwrap().geometry_mask = Some(Vec::new());
+        f.project.layer_mut(id).unwrap().geometry_mask = Some(GeometryMask::Parts(Vec::new()));
         assert_eq!(red(&f), 0, "no parts: hidden everywhere");
+    }
+
+    #[test]
+    fn geometry_masks_by_uv_tile_show_layers_on_chosen_atlas_blocks_only() {
+        let mut f = fixture();
+        let id = fill_layer(&mut f.project, [1.0, 0.0, 0.0], 0.2);
+        let red = |f: &Fixture| {
+            let out = run(f, None);
+            (0..64 * 64).filter(|i| close(out.value(Channel::BaseColor, i % 64, i / 64), [1.0, 0.0, 0.0])).map(|i| i % 64).collect::<Vec<_>>()
+        };
+        let all = red(&f).len();
+        assert!(all > 0);
+        // A set without UV tiles is tile 1001.
+        f.project.layer_mut(id).unwrap().geometry_mask = Some(GeometryMask::UvTiles(vec![1001]));
+        assert_eq!(red(&f).len(), all);
+        f.project.layer_mut(id).unwrap().geometry_mask = Some(GeometryMask::UvTiles(vec![1002]));
+        assert!(red(&f).is_empty(), "tile 1002 is not in a classic set");
+        // Two tiles side by side: the right half of the atlas is tile 1002.
+        f.project.texture_sets[0].uv_tiles = vec![1001, 1002];
+        let right = red(&f);
+        assert!(!right.is_empty() && right.iter().all(|x| *x >= 32), "only the right block");
+        f.project.layer_mut(id).unwrap().geometry_mask = Some(GeometryMask::UvTiles(vec![1001]));
+        assert!(red(&f).iter().all(|x| *x < 32));
+    }
+
+    #[test]
+    fn placeholder_effects_pass_content_and_masks_through() {
+        let mut f = fixture();
+        let id = fill_layer(&mut f.project, [0.25, 0.5, 0.75], 0.4);
+        let before = run(&f, None);
+        content_fx(&mut f, id, EffectKind::Placeholder { label: "Filter \"x\"".into(), reason: "not computed".into() });
+        f.project.layer_mut(id).unwrap().mask =
+            Some(Mask { effects: vec![Effect::placeholder(LayerId(900), "Generator \"y\"", "not computed")], ..Mask::new(MaskBackground::White) });
+        let after = run(&f, None);
+        for (x, y) in [(5, 5), (30, 40), (60, 10)] {
+            assert_eq!(before.value(Channel::BaseColor, x, y), after.value(Channel::BaseColor, x, y));
+            assert_eq!(before.value(Channel::Roughness, x, y), after.value(Channel::Roughness, x, y));
+        }
     }
 
     #[test]
@@ -8185,7 +11589,7 @@ soft {soft:?}"
     #[test]
     fn a_micro_height_read_from_an_anchor_follows_its_raised_region() {
         let mut fixture = fixture();
-        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64]))].into() };
+        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64].into()))].into() };
         let disc = (0..64 * 64)
             .map(|index| {
                 let (x, y) = ((index % 64) as f32 - 31.5, (index / 64) as f32 - 31.5);
@@ -8229,7 +11633,7 @@ soft {soft:?}"
     /// A 64 × 64 disc of raised height in an image named "disc", and a fixture with a flat baked curvature for micro details to read beside
     fn micro_height_fixture() -> (Fixture, ImageStore) {
         let mut fixture = fixture();
-        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64]))].into() };
+        fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![0.5; 64 * 64].into()))].into() };
         let disc = (0..64 * 64)
             .map(|index| {
                 let (x, y) = ((index % 64) as f32 - 31.5, (index / 64) as f32 - 31.5);
@@ -8590,11 +11994,138 @@ soft {soft:?}"
     }
 
     #[test]
+    fn an_anchor_on_a_layer_blending_no_channel_still_records_the_stack() {
+        let mut f = fixture();
+        let low = f.project.alloc_id();
+        let mut fill = Fill::default();
+        fill.sources.insert(Channel::Height, Source::Uniform([0.4; 3]));
+        f.project.insert_layer(0, Layer::new(low, "Low", LayerKind::Fill(fill), &[Channel::Height]), None, false).unwrap();
+        // an imported anchor layer: an empty paint layer with no channel, holding only the anchor point
+        let holder = f.project.alloc_id();
+        f.project.insert_layer(0, Layer::new(holder, "Anchor", LayerKind::Paint, &[]), None, false).unwrap();
+        let anchor = content_fx(&mut f, holder, EffectKind::Anchor);
+        let top = fill_layer(&mut f.project, [1.0; 3], 0.5);
+        let mut mask = Mask::new(MaskBackground::Black);
+        let source = Source::Anchor { anchor, channel: Channel::Height, ramp: Vec::new() };
+        mask.effects.push(Effect::new(f.project.alloc_id(), EffectKind::Fill { source, projection: Projection::default(), sampling: Default::default() }));
+        f.project.layer_mut(top).unwrap().mask = Some(mask);
+        // 1.0 over 0.5 by the recorded 0.4 (not the channel default)
+        assert!(close(run(&f, None).value(Channel::BaseColor, 5, 5), [0.7; 3]));
+    }
+
+    #[test]
+    fn anchors_inside_masks_record_the_mask_below_them() {
+        let mut f = fixture();
+        fill_layer(&mut f.project, [0.0; 3], 0.0);
+        let low = fill_layer(&mut f.project, [1.0; 3], 0.0);
+        let anchor = f.project.alloc_id();
+        let uniform = |f: &mut Fixture, v: f32| {
+            Effect::new(
+                f.project.alloc_id(),
+                EffectKind::Fill { source: Source::Uniform([v; 3]), projection: Projection::default(), sampling: Default::default() },
+            )
+        };
+        let read = |f: &mut Fixture| {
+            let source = Source::Anchor { anchor, channel: Channel::Height, ramp: Vec::new() };
+            Effect::new(f.project.alloc_id(), EffectKind::Fill { source, projection: Projection::default(), sampling: Default::default() })
+        };
+        // 0.4, recorded, covered by 0, then read back: 0.4
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects = vec![uniform(&mut f, 0.4), Effect::new(anchor, EffectKind::Anchor), uniform(&mut f, 0.0), read(&mut f)];
+        f.project.layer_mut(low).unwrap().mask = Some(mask.clone());
+        assert!(close(run(&f, None).value(Channel::BaseColor, 5, 5), [0.4; 3]));
+        // A neighbourhood filter between the anchor and its reader: the field carries what the anchor recorded
+        let blur = Effect::new(f.project.alloc_id(), EffectKind::Filter(Filter::Blur { radius: 32.0, wrap: false }));
+        mask.effects.insert(3, blur);
+        f.project.layer_mut(low).unwrap().mask = Some(mask);
+        assert!(close(run(&f, None).value(Channel::BaseColor, 5, 5), [0.4; 3]));
+        // A layer above reads it too: 0.5 over 0.4 at 0.4
+        let top = fill_layer(&mut f.project, [0.5; 3], 0.0);
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects = vec![read(&mut f)];
+        f.project.layer_mut(top).unwrap().mask = Some(mask);
+        assert!(close(run(&f, None).value(Channel::BaseColor, 5, 5), [0.44; 3]));
+    }
+
+    #[test]
+    fn anchors_inside_hidden_layers_masks_still_record() {
+        let mut f = fixture();
+        f.project.rules = CompositeRules::measured(HeightNormal::Native);
+        fill_layer(&mut f.project, [0.0; 3], 0.0);
+        // a hidden layer whose mask records 0.4: it draws nothing, but its anchor is evaluated
+        let hidden = fill_layer(&mut f.project, [1.0; 3], 0.0);
+        let anchor = f.project.alloc_id();
+        let mut mask = Mask::new(MaskBackground::Black);
+        let uniform = Effect::new(
+            f.project.alloc_id(),
+            EffectKind::Fill { source: Source::Uniform([0.4; 3]), projection: Projection::default(), sampling: Default::default() },
+        );
+        mask.effects = vec![uniform, Effect::new(anchor, EffectKind::Anchor)];
+        let l = f.project.layer_mut(hidden).unwrap();
+        l.mask = Some(mask);
+        l.visible = false;
+        assert!(close(run(&f, None).value(Channel::BaseColor, 5, 5), [0.0; 3]), "the hidden layer draws nothing");
+        // a layer above reads it: 0.5 at 0.4
+        let top = fill_layer(&mut f.project, [0.5; 3], 0.0);
+        let mut mask = Mask::new(MaskBackground::Black);
+        let source = Source::Anchor { anchor, channel: Channel::Height, ramp: Vec::new() };
+        mask.effects = vec![Effect::new(f.project.alloc_id(), EffectKind::Fill { source, projection: Projection::default(), sampling: Default::default() })];
+        f.project.layer_mut(top).unwrap().mask = Some(mask);
+        assert!(close(run(&f, None).value(Channel::BaseColor, 5, 5), [0.2; 3]));
+    }
+
+    #[test]
+    fn graphs_read_anchors_inside_masks_as_the_masks_grey() {
+        use crate::graphs::tests::INVERT;
+        let mut graphs = GraphStore::default();
+        let invert = graphs.add_text(INVERT);
+        let reader = |anchor: LayerId, channel: Channel| {
+            let mut g = GraphRef::new(invert.clone(), "invert");
+            g.inputs.insert(0, GraphInput::Anchor { anchor, channel: Some(channel), levels: None });
+            EffectKind::Graph { graph: g, projection: Projection::default() }
+        };
+        let uniform = |f: &mut Fixture, v: f32| {
+            Effect::new(
+                f.project.alloc_id(),
+                EffectKind::Fill { source: Source::Uniform([v; 3]), projection: Projection::default(), sampling: Default::default() },
+            )
+        };
+        // a mask records 0.3 at its anchor; the mask of a layer above runs a graph on it: its grey, not a height
+        let mut f = fixture();
+        fill_layer(&mut f.project, [0.0; 3], 0.0);
+        let low = fill_layer(&mut f.project, [1.0; 3], 0.0);
+        let anchor = f.project.alloc_id();
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects = vec![uniform(&mut f, 0.3), Effect::new(anchor, EffectKind::Anchor)];
+        f.project.layer_mut(low).unwrap().mask = Some(mask);
+        let top = fill_layer(&mut f.project, [1.0; 3], 0.0);
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects = vec![Effect::new(f.project.alloc_id(), reader(anchor, Channel::Height))];
+        f.project.layer_mut(top).unwrap().mask = Some(mask);
+        let v = run_with(&f, &graphs).value(Channel::BaseColor, 5, 5)[0];
+        assert!((v - (0.3 * 0.3 + 0.7)).abs() < 2e-3, "1 over 0.3 through the inverted mask 0.7: {v}");
+
+        // content reading an anchor in its own layer's mask: the mask is evaluated first
+        let mut f = fixture();
+        let id = fill_layer(&mut f.project, [0.0; 3], 0.0);
+        let anchor = f.project.alloc_id();
+        let mut mask = Mask::new(MaskBackground::Black);
+        mask.effects = vec![uniform(&mut f, 0.3), Effect::new(anchor, EffectKind::Anchor), uniform(&mut f, 1.0)];
+        let fx = f.project.alloc_id();
+        let l = f.project.layer_mut(id).unwrap();
+        l.mask = Some(mask);
+        l.content_effects.push(Effect::new(fx, reader(anchor, Channel::BaseColor)));
+        let v = run_with(&f, &graphs).value(Channel::BaseColor, 5, 5)[0];
+        let want = texturecraft_texel::srgb_to_linear(0.7);
+        assert!((v - want).abs() < 2e-3, "the content is the inverted grey 0.3: {v} (want {want})");
+    }
+
+    #[test]
     fn a_whole_map_field_is_built_again_when_its_mesh_map_is_read_at_another_bake_size() {
         let cache = crate::field_cache::FieldCache::new();
         let builds = std::cell::Cell::new(0);
         let mut fixture = fixture();
-        let occlusion = Arc::new(vec![0.5; 16]);
+        let occlusion = Arc::new(crate::Texels::from(vec![0.5; 16]));
         let images = ImageStore::default();
         for resolution in [4, 4, 8] {
             fixture.baked = BakedMaps { resolution, maps: [(BakedMap::AmbientOcclusion, occlusion.clone())].into() };
@@ -8680,7 +12211,7 @@ soft {soft:?}"
         const FLAT_CURVATURE: f32 = 0.4;
         let colors = |height: f32, curvature: f32, micro: bool| -> Vec<f32> {
             let mut fixture = fixture();
-            fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![curvature; 64 * 64]))].into() };
+            fixture.baked = BakedMaps { resolution: 64, maps: [(BakedMap::Curvature, Arc::new(vec![curvature; 64 * 64].into()))].into() };
             let low = fixture.project.alloc_id();
             let mut fill = Fill::default();
             fill.sources.insert(Channel::Height, Source::Uniform([height; 3]));
@@ -8845,6 +12376,7 @@ soft {soft:?}"
             block_scales: project.texture_sets[0].block_scales(),
             preview: None,
             images: &images,
+            graphs: GraphStore::empty(),
             bounds: mesh.bounds(),
         };
         let mut out = Composite::new(&project.texture_sets[0].channel_list(), 64);
@@ -9021,6 +12553,7 @@ soft {soft:?}"
                 block_scales: project.texture_sets[0].block_scales(),
                 preview: None,
                 images: &images,
+                graphs: GraphStore::empty(),
                 bounds: f.mesh.bounds(),
             };
             let mut out = Composite::new(&project.texture_sets[0].channel_list(), 64);
@@ -9031,6 +12564,40 @@ soft {soft:?}"
         assert!(close(texel(&f, [false, false]), [1.0, 0.0, 0.0]), "the left half shows red");
         assert!(close(texel(&f, [true, false]), [0.0, 0.0, 1.0]), "Flip U shows the right half there");
         assert!(close(texel(&f, [false, true]), [1.0, 0.0, 0.0]), "Flip V leaves the left half");
+    }
+
+    #[test]
+    fn a_fill_image_covers_by_its_alpha() {
+        let mut f = fixture();
+        f.project.rules = CompositeRules::measured(HeightNormal::Native);
+        fill_layer(&mut f.project, [0.2; 3], 1.0);
+        let id = f.project.alloc_id();
+        let mut fill = Fill::default();
+        fill.sources.insert(Channel::BaseColor, Source::image("img"));
+        f.project.insert_layer(0, Layer::new(id, "Image", LayerKind::Fill(fill), &[Channel::BaseColor]), None, false).unwrap();
+        let composite = |alpha: f32| {
+            let img = crate::store::ImageRes::new(2, 2, vec![[1.0, 0.0, 0.0, alpha]; 4], false);
+            let images: ImageStore = [("img".to_string(), std::sync::Arc::new(img))].into_iter().collect();
+            let inp = Inputs {
+                project: &f.project,
+                ts: 0,
+                mesh: &f.mesh,
+                gbuf: &f.gbuf,
+                pixels: &f.pixels,
+                baked: &f.baked,
+                block_scales: f.project.texture_sets[0].block_scales(),
+                preview: None,
+                images: &images,
+                graphs: crate::GraphStore::empty(),
+                bounds: f.mesh.bounds(),
+            };
+            let mut out = Composite::new(&f.project.texture_sets[0].channel_list(), 64);
+            composite_tiles(&inp, &mut out, &all_tiles(64, 64));
+            out.value(Channel::BaseColor, 9, 9)
+        };
+        assert!(close(composite(1.0), [1.0, 0.0, 0.0]), "{:?}", composite(1.0));
+        assert!(close(composite(0.0), [0.2; 3]), "a transparent image leaves what is below: {:?}", composite(0.0));
+        assert!(close(composite(0.5), [0.6, 0.1, 0.1]), "{:?}", composite(0.5));
     }
 
     #[test]
@@ -9192,6 +12759,26 @@ soft {soft:?}"
         assert!(close(run(&f, None).value(Channel::Roughness, 9, 9), [expect; 3]));
     }
 
+    #[test]
+    fn a_hidden_fill_holding_an_anchor_is_a_palette_entry_readers_see_applied() {
+        let mut f = fixture();
+        f.project.rules = CompositeRules::measured(HeightNormal::Native);
+        fill_layer(&mut f.project, [0.1; 3], 0.5);
+        // a hidden half-opaque fill with an anchor: it draws nothing, its anchor records it laid over the stack below
+        let palette = fill_layer(&mut f.project, [0.9, 0.5, 0.1], 0.5);
+        let anchor = content_fx(&mut f, palette, EffectKind::Anchor);
+        let l = f.project.layer_mut(palette).unwrap();
+        l.visible = false;
+        l.channels.insert(Channel::BaseColor, ChannelBlend { mode: BlendMode::Normal, opacity: 0.5 });
+        assert!(close(run(&f, None).value(Channel::BaseColor, 9, 9), [0.1; 3]), "the hidden fill draws nothing");
+
+        let id = f.project.alloc_id();
+        let mut fill = Fill::default();
+        fill.sources.insert(Channel::BaseColor, Source::Anchor { anchor, channel: Channel::BaseColor, ramp: Vec::new() });
+        f.project.insert_layer(0, Layer::new(id, "Reader", LayerKind::Fill(fill), &[Channel::BaseColor]), None, false).unwrap();
+        assert!(close(run(&f, None).value(Channel::BaseColor, 9, 9), [0.5, 0.3, 0.1]), "the reader sees the fill applied");
+    }
+
     const RAMP: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
     #[test]
@@ -9286,5 +12873,162 @@ soft {soft:?}"
             assert!(near(*m, texturecraft_core::gradient(&RAMP, t[0]).unwrap()), "{t:?} -> {m:?}");
             assert!((rough[0] - mix3(low, high, t[0])[0]).abs() < 1e-3, "roughness ignores the stops: {rough:?}");
         }
+    }
+
+    /// A placed projection on the 2 × 2 plane (the scene unit is 2): `projection` on a fill of roughness `rough`.
+    fn placed_roughness(projection: texturecraft_core::PlacedProjection, source: Source, graphs: &GraphStore, at: (u32, u32)) -> f32 {
+        let mut f = fixture();
+        let id = fill_layer(&mut f.project, [0.0; 3], 0.0);
+        if let Some(LayerKind::Fill(fill)) = f.project.layers.get_mut(&id).map(|l| &mut l.kind) {
+            fill.sources.insert(Channel::Roughness, source);
+            fill.projection = Projection::Placed(Box::new(projection));
+        }
+        run_with(&f, graphs).value(Channel::Roughness, at.0, at.1)[0]
+    }
+
+    #[test]
+    fn a_placed_volume_shows_on_the_copy_nearest_to_its_own_centre() {
+        use texturecraft_core::{ImagePlacement, PlacedMode, PlacedProjection, Repeat, Volume};
+        // Two copies of a unit square on the same UVs, from x = -1 and from x = 3, and an image that is its own x
+        let square = |x: f32| [Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 0.0, 0.0), Vec3::new(x + 1.0, 1.0, 0.0), Vec3::new(x, 1.0, 0.0)];
+        let uv = [Vec2::new(0.0, 1.0), Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 0.0)];
+        let indices = vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+        let mesh = Mesh::from_parts([square(-1.0), square(3.0)].concat(), None, [uv, uv].concat(), indices, "copies").unwrap();
+        let ramp = "format 3\nsize 64\nsubgraph c\nmeta kind \"function\"\nnode 2 f_pos\nnode 3 f_swizzle a=@2 mask=\"x\"\nnode 1 f_out in=@3\nend\nnode 1 pixel_processor fn=\"c\"\noutput out 1\n";
+        let mut graphs = GraphStore::default();
+        let key = graphs.add_text(ramp);
+        let read = |rules: CompositeRules, centre: f32| {
+            let mut f = fixture();
+            f.gbuf = uv_surfaces(&mesh, 0, (64, 64), rules).unwrap();
+            f.mesh = mesh.clone();
+            let id = fill_layer(&mut f.project, [0.0; 3], 0.0);
+            // The scene spans 5 units along x about 1.5 and 1 along y about 0.5
+            let volume = Volume { offset: [(centre - 1.5) / 5.0, -0.1, 0.0], ..Volume::default() };
+            let mode = PlacedMode::TriPlanar { hardness: 0.5 };
+            if let Some(LayerKind::Fill(fill)) = f.project.layers.get_mut(&id).map(|layer| &mut layer.kind) {
+                fill.sources.insert(Channel::Roughness, Source::Graph(Box::new(GraphRef::new(key.clone(), "ramp"))));
+                fill.projection = Projection::Placed(Box::new(PlacedProjection { mode, volume, image: ImagePlacement::default(), repeat: Repeat::Both }));
+            }
+            run_with(&f, &graphs).value(Channel::Roughness, 32, 32)[0]
+        };
+        // What the image shows at the middle of the copy from `x`, for a volume about `centre`
+        let shown = |x: f32, centre: f32| (0.5 + (x + 0.5 - centre) / 5.0).rem_euclid(1.0);
+        let measured = CompositeRules::measured(HeightNormal::Backward);
+        for (rules, centre, copy) in [(measured, 0.0, -1.0), (measured, 2.0, 3.0), (measured, 0.5, -1.0), (CompositeRules::default(), 0.5, 3.0)] {
+            let (value, expected) = (read(rules, centre), shown(copy, centre));
+            assert!((value - expected).abs() < 0.02, "a volume about {centre}: {value}, not {expected}");
+        }
+    }
+
+    #[test]
+    fn placed_tri_planar_prefilters_each_texel_unless_unfiltered() {
+        use texturecraft_core::{ImagePlacement, PlacedMode, PlacedProjection, Repeat, Volume};
+        // white on the left half of the image, black on the right
+        let halves = "format 3\nsize 64\nsubgraph c\nmeta kind \"function\"\nnode 2 f_pos\nnode 3 f_swizzle a=@2 mask=\"x\"\nnode 4 f_float v=0.5\nnode 5 f_lt a=@3 b=@4\nnode 1 f_out in=@5\nend\nnode 1 pixel_processor fn=\"c\"\noutput out 1\n";
+        let mut graphs = GraphStore::default();
+        let key = graphs.add_text(halves);
+        let read = |unfiltered: bool| {
+            let mut g = GraphRef::new(key.clone(), "halves");
+            g.unfiltered = unfiltered;
+            // the image once per texel (64 repetitions over the plane), each texel's centre a quarter into the white half
+            let image = ImagePlacement { tiling: [64.0, 64.0], rotation: 0.0, offset: [-0.25 / 64.0, 0.0] };
+            let p = PlacedProjection { mode: PlacedMode::TriPlanar { hardness: 0.5 }, volume: Volume::default(), image, repeat: Repeat::Both };
+            placed_roughness(p, Source::Graph(Box::new(g)), &graphs, (10, 10))
+        };
+        let filtered = read(false);
+        assert!((filtered - 0.5).abs() < 0.03, "a texel spanning the whole image reads its mean: {filtered}");
+        let unfiltered = read(true);
+        assert!(unfiltered > 0.98, "bilinear at the texel's centre: {unfiltered}");
+    }
+
+    #[test]
+    fn placed_tri_planar_images_read_their_footprints_level_when_high_quality() {
+        use texturecraft_core::{ImagePlacement, PlacedMode, PlacedProjection, Repeat, Volume};
+        // white on the left half of the image, black on the right
+        const SIDE: u32 = 64;
+        let read = |filtering: Filtering, channel: Channel, bright: f32, srgb: bool| {
+            let halves = (0..SIDE * SIDE).map(|i| if i % SIDE < SIDE / 2 { [bright, bright, bright, 1.0] } else { [0.0, 0.0, 0.0, 1.0] }).collect();
+            let images = ImageStore::from([("halves".to_owned(), Arc::new(ImageRes::new(SIDE, SIDE, halves, srgb)))]);
+            let mut f = fixture();
+            let id = fill_layer(&mut f.project, [0.0; 3], 0.0);
+            if let Some(LayerKind::Fill(fill)) = f.project.layers.get_mut(&id).map(|l| &mut l.kind) {
+                fill.sources.insert(channel, Source::image("halves"));
+                // the image once per texel (64 repetitions over the plane), each texel's centre a quarter into the white half
+                let image = ImagePlacement { tiling: [64.0, 64.0], rotation: 0.0, offset: [-0.25 / 64.0, 0.0] };
+                let placed = PlacedProjection { mode: PlacedMode::TriPlanar { hardness: 0.5 }, volume: Volume::default(), image, repeat: Repeat::Both };
+                fill.projection = Projection::Placed(Box::new(placed));
+                fill.sampling.filtering = filtering;
+            }
+            run_with_images(&f, None, &images).value(channel, 10, 10)[0]
+        };
+        let hq = read(Filtering::BilinearHq, Channel::Roughness, 1.0, false);
+        assert!((hq - 0.5).abs() < 0.03, "a texel spanning the whole image reads its mean: {hq}");
+        let sharp = read(Filtering::BilinearSharp, Channel::Roughness, 1.0, false);
+        assert!(sharp > 0.98, "bilinear at the texel's centre of the full image: {sharp}");
+        let color = read(Filtering::BilinearHq, Channel::BaseColor, 0.8, true);
+        let linear = texturecraft_texel::srgb_to_linear(0.8) * 0.5;
+        assert!((color - linear).abs() < 0.02, "an sRGB colour averages in linear light: {color} against {linear}");
+    }
+
+    #[test]
+    fn images_tiled_over_the_uvs_are_read_nine_times_under_the_measured_rules() {
+        // stripes, two image texels per texel of the set
+        const SIDE: u32 = 128;
+        let stripes = |width: u32| {
+            let texels = (0..SIDE * SIDE).map(|i| if i / width % 2 == 1 { [1.0; 4] } else { [0.0, 0.0, 0.0, 1.0] }).collect();
+            Arc::new(ImageRes::new(SIDE, SIDE, texels, false))
+        };
+        let images = ImageStore::from([("thin".to_owned(), stripes(1)), ("wide".to_owned(), stripes(2))]);
+        let read = |rules: CompositeRules, name: &str, offset: f32, x: u32| {
+            let mut f = fixture();
+            f.project.rules = rules;
+            let id = fill_layer(&mut f.project, [0.0; 3], 0.0);
+            if let Some(LayerKind::Fill(fill)) = f.project.layers.get_mut(&id).map(|l| &mut l.kind) {
+                fill.sources.insert(Channel::Roughness, Source::image(name));
+                fill.projection = Projection::Uv { scale: [1.0; 2], rotation: 0.0, offset: [offset / SIDE as f32, 0.0] };
+                fill.sampling.filtering = Filtering::BilinearHq;
+            }
+            run_with_images(&f, None, &images).value(Channel::Roughness, x, 10)[0]
+        };
+        let measured = CompositeRules::measured(HeightNormal::Native);
+        let old_document = CompositeRules { minified: MinifiedReads::Once, ..measured };
+        // each texel's centre on a white stripe
+        for once in [CompositeRules::default(), old_document] {
+            let level = read(once, "thin", 0.5, 10);
+            assert!((level - 0.5).abs() < 1e-2, "the half-sized level: {level}");
+        }
+        // of the image itself: white at the centre, a third white two thirds of a pixel to each side
+        let nine = read(measured, "thin", 0.5, 10);
+        assert!((nine - (9.0 + 7.0 / 3.0) / 16.0).abs() < 1e-2, "{nine}");
+        // laid 1:1 a texel is the mean of its own four pixels, all black or all white
+        assert!(read(measured, "wide", 0.0, 10) < 1e-3 && read(measured, "wide", 0.0, 11) > 1.0 - 1e-3);
+    }
+
+    #[test]
+    fn placed_projections_cover_only_their_volume_and_image() {
+        use texturecraft_core::{FacingFalloff, Falloff, ImagePlacement, PlacedMode, PlacedProjection, Repeat, Volume};
+        let graphs = GraphStore::default();
+        // a planar volume a quarter of the scene wide (half a unit of the plane's 2), clipped: texel 32 is inside
+        // (x ≈ 0), texel 60 outside (x ≈ 0.9); outside the empty stack's roughness shows
+        let planar = PlacedProjection {
+            mode: PlacedMode::Planar { depth: Falloff::default(), facing: FacingFalloff::default() },
+            volume: Volume { size: [0.25; 3], clip: true, ..Volume::default() },
+            image: ImagePlacement::default(),
+            repeat: Repeat::Both,
+        };
+        let empty = run(&fixture(), None).value(Channel::Roughness, 60, 32)[0];
+        assert!((placed_roughness(planar.clone(), Source::Uniform([0.9; 3]), &graphs, (32, 32)) - 0.9).abs() < 1e-3);
+        assert!((placed_roughness(planar, Source::Uniform([0.9; 3]), &graphs, (60, 32)) - empty).abs() < 1e-3);
+        // a UV image placed twice as large without repeat covers the UV square's first half only
+        let once = PlacedProjection {
+            mode: PlacedMode::Uv { scale: [2.0, 2.0], rotation: 0.0, offset: [0.0, 0.0] },
+            volume: Volume::default(),
+            image: ImagePlacement::default(),
+            repeat: Repeat::None,
+        };
+        assert!((placed_roughness(once.clone(), Source::Uniform([0.9; 3]), &graphs, (10, 10)) - 0.9).abs() < 1e-3);
+        assert!((placed_roughness(once.clone(), Source::Uniform([0.9; 3]), &graphs, (50, 10)) - empty).abs() < 1e-3);
+        let along_u = PlacedProjection { repeat: Repeat::U, ..once };
+        assert!((placed_roughness(along_u, Source::Uniform([0.9; 3]), &graphs, (50, 10)) - 0.9).abs() < 1e-3);
     }
 }

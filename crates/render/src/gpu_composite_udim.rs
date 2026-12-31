@@ -37,6 +37,7 @@ pub(super) const WGSL: &str = include_str!("shaders/composite_udim.wgsl");
 /// A classic set's coordinates, bakes and stage slots, for programs without a UV tile atlas or
 /// baked maps of different heights.
 pub(super) const WGSL_STUB: &str = "
+fn udim_block_resolution() -> u32 { return params.source.x; }
 fn udim_mesh_uv(uv: vec2<f32>) -> vec2<f32> { return uv; }
 fn udim_value_uv(layer: Operation, uv: vec2<f32>) -> vec2<f32> { return uv; }
 fn udim_mesh_uv_step(pixel: vec2<u32>) -> vec2<f32> { return 1.0 / vec2<f32>(params.source.xy); }
@@ -367,8 +368,8 @@ mod tests {
         let (uniform, _, pixels, owner, _) = painted(false, &stack);
         let (scaled, ..) = painted(true, &stack);
         let mut baked = BakedMaps { resolution: 4, ..Default::default() };
-        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; 16]));
-        baked.maps.insert(BakedMap::Curvature, Arc::new(vec![0.4; 8]));
+        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; 16].into()));
+        baked.maps.insert(BakedMap::Curvature, Arc::new(vec![0.4; 8].into()));
 
         let uniform_program = CompositeProgram::try_compile_region(&uniform, &pixels, 0, None).unwrap();
         let scaled_program = CompositeProgram::try_compile_region(&scaled, &pixels, 0, None).unwrap();
@@ -677,10 +678,10 @@ mod tests {
         let wave = |(u, v): (f32, f32)| 0.5 + 0.15 * (u * std::f32::consts::TAU * 3.0).sin() * (v * std::f32::consts::TAU * 2.0).cos();
         let tilted = |(u, v): (f32, f32)| [0.5 + 0.2 * (v * std::f32::consts::TAU).sin(), 0.85, 0.5 + 0.2 * (u * std::f32::consts::TAU).cos()];
         let maps = BTreeMap::from([
-            (BakedMap::AmbientOcclusion, Arc::new(texels.clone().map(|index| 0.35 + 0.6 * at(index).0 * at(index).1).collect::<Vec<_>>())),
-            (BakedMap::Curvature, Arc::new(texels.clone().map(|index| 0.21 + 0.6 * at(index).0).collect::<Vec<_>>())),
-            (BakedMap::Height, Arc::new(texels.clone().map(|index| wave(at(index))).collect::<Vec<_>>())),
-            (BakedMap::WorldNormal, Arc::new(texels.flat_map(|index| tilted(at(index))).collect::<Vec<_>>())),
+            (BakedMap::AmbientOcclusion, Arc::new(texels.clone().map(|index| 0.35 + 0.6 * at(index).0 * at(index).1).collect::<Vec<_>>().into())),
+            (BakedMap::Curvature, Arc::new(texels.clone().map(|index| 0.21 + 0.6 * at(index).0).collect::<Vec<_>>().into())),
+            (BakedMap::Height, Arc::new(texels.clone().map(|index| wave(at(index))).collect::<Vec<_>>().into())),
+            (BakedMap::WorldNormal, Arc::new(texels.flat_map(|index| tilted(at(index))).collect::<Vec<_>>().into())),
         ]);
         BakedMaps { resolution: BAKE_SIDE as u32, maps }
     }
@@ -727,8 +728,10 @@ mod tests {
     #[test]
     fn baked_maps_of_different_heights_match_the_cpu() {
         let Some(mut gpu) = headless() else { return };
-        let ramp = |side: usize, height: usize, value: fn(f32, f32) -> f32| -> Arc<Vec<f32>> {
-            Arc::new((0..side * height).map(|index| value((index % side) as f32 / side as f32, (index / side) as f32 / height as f32)).collect())
+        let ramp = |side: usize, height: usize, value: fn(f32, f32) -> f32| -> Arc<texturecraft_compose::Texels> {
+            Arc::new(
+                (0..side * height).map(|index| value((index % side) as f32 / side as f32, (index / side) as f32 / height as f32)).collect::<Vec<f32>>().into(),
+            )
         };
 
         // A width and heights whose texels the working texels never meet at an edge
@@ -739,7 +742,7 @@ mod tests {
 
         // Steps of the GPU's 10-bit baked normal (1 / 1022), so both sides read the same normal
         let normals: Vec<f32> = (0..48 * 7).flat_map(|index| [(511 + 2 * (index % 48)) as f32 / 1022.0, 562.0 / 1022.0, 1.0]).collect();
-        baked.maps.insert(BakedMap::Normal, Arc::new(normals));
+        baked.maps.insert(BakedMap::Normal, Arc::new(normals.into()));
         let images = ImageStore::default();
 
         for udim in [false, true] {
@@ -796,7 +799,7 @@ mod tests {
                 0.5 + 0.04 * ((x as f32 * (0.05 + 0.02 * block)) + y as f32 * 0.031).sin() + 0.02 * (block - 1.5)
             })
             .collect();
-        let baked = BakedMaps { resolution: BAKE_SIDE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(curvature))]) };
+        let baked = BakedMaps { resolution: BAKE_SIDE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(curvature.into()))]) };
         let (pixels, images) = (PixelStore::default(), ImageStore::default());
 
         for scaled in [false, true] {
@@ -829,11 +832,12 @@ mod tests {
         let Some(mut gpu) = headless() else { return };
         const BAKE_SIDE: u32 = 512;
         const OCCLUSION_ROWS: u32 = 384;
-        let wave = |rows: u32, phase: f32| -> Arc<Vec<f32>> {
+        let wave = |rows: u32, phase: f32| -> Arc<texturecraft_compose::Texels> {
             Arc::new(
                 (0..BAKE_SIDE * rows)
                     .map(|index| 0.5 + 0.2 * ((index % BAKE_SIDE) as f32 * 0.07 + phase).sin() * ((index / BAKE_SIDE) as f32 * 0.05).cos())
-                    .collect(),
+                    .collect::<Vec<_>>()
+                    .into(),
             )
         };
         let baked = BakedMaps {
@@ -912,7 +916,7 @@ mod tests {
         const ID_SIDE: usize = 48;
         let palette = [[0.8, 0.1, 0.2], [0.1, 0.7, 0.3], [0.2, 0.3, 0.9]];
         let ids: Vec<f32> = (0..ID_SIDE * ID_SIDE).flat_map(|index| palette[(index % ID_SIDE / 5 + index / ID_SIDE / 7) % 3]).collect();
-        let baked = BakedMaps { resolution: ID_SIDE as u32, maps: BTreeMap::from([(BakedMap::Id, Arc::new(ids))]) };
+        let baked = BakedMaps { resolution: ID_SIDE as u32, maps: BTreeMap::from([(BakedMap::Id, Arc::new(ids.into()))]) };
         let images = ImageStore::default();
         let mut soft = ColorSelection::new(vec![palette[0], palette[2]], 1.0 / 64.0);
         soft.hardness = 0.5;
@@ -1021,6 +1025,7 @@ mod tests {
         };
         let set = &project.texture_sets[0];
         let inputs = Inputs {
+            graphs: texturecraft_compose::GraphStore::empty(),
             project,
             ts: 0,
             mesh,
@@ -1272,6 +1277,7 @@ mod tests {
                 preview: None,
                 images: &images,
                 bounds: mesh.bounds(),
+                graphs: texturecraft_compose::GraphStore::empty(),
             };
             let mut program = compile(&edited);
             let expanded = |tiles: &[(u32, u32)]| program.filters.expand(CompositeRegion::from_tiles(tiles.iter().copied()), size).unwrap().viewport(0, size);
@@ -1405,6 +1411,175 @@ mod tests {
                     gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
                 }
                 println!("{label}, {label_part}: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / f64::from(RUNS));
+            }
+        }
+    }
+
+    /// A graph reading the stack of a UV tile set is cooked tile by tile on the CPU, each tile on its own image: the GPU
+    /// reads the tiles' cooks laid in the atlas, the same as the CPU.
+    #[test]
+    fn a_stack_graph_reads_each_uv_tiles_own_cook() {
+        use texturecraft_compose::GraphStore;
+        use texturecraft_compose::eval::prepare_texture_set_graphs;
+        use texturecraft_core::{AoMixing, GraphInput, GraphRef};
+
+        let Some(mut gpu) = headless() else { return };
+        let channels = [Channel::BaseColor];
+        let (mut project, mesh) = atlas(true, &channels);
+        project.rules.blend = texturecraft_core::BlendRules::Measured;
+        let fill = Fill { sources: BTreeMap::from([(Channel::BaseColor, Source::Uniform([0.2, 0.4, 0.6]))]), ..Default::default() };
+        let base = project.alloc_id();
+        project.insert_layer(0, Layer::new(base, "Base", LayerKind::Fill(fill), &channels), None, false).unwrap();
+        // white on the left half of the image the graph is cooked on, black on the right
+        let mut graphs = GraphStore::default();
+        let halves = graphs.add_text(concat!(
+            "format 3\nsize 16\nnode 9 input idx=0\nsubgraph c\nmeta kind \"function\"\n",
+            "node 2 f_pos\nnode 3 f_swizzle a=@2 mask=\"x\"\nnode 4 f_float v=0.5\n",
+            "node 5 f_lt a=@3 b=@4\nnode 1 f_out in=@5\nend\nnode 1 pixel_processor fn=\"c\"\noutput out 1\n"
+        ));
+        let mut graph = GraphRef::new(halves, "halves");
+        graph.inputs.insert(0, GraphInput::Stack { channel: None });
+        graph.outputs.insert(Channel::BaseColor, "out".into());
+        let filter = project.alloc_id();
+        let mut layer = Layer::new(filter, "Stack graph", LayerKind::Paint, &channels);
+        layer.channels.get_mut(&Channel::BaseColor).unwrap().mode = BlendMode::Passthrough;
+        layer.content_effects.push(Effect::new(project.alloc_id(), EffectKind::Graph { graph, projection: Projection::default() }));
+        project.insert_layer(0, layer, None, true).unwrap();
+
+        let set = &project.texture_sets[0];
+        let (width, height) = set.size();
+        let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, width, height).unwrap());
+        let (pixels, baked, images) = (PixelStore::default(), BakedMaps::default(), ImageStore::default());
+        let inputs = Inputs {
+            project: &project,
+            ts: 0,
+            mesh: &mesh,
+            gbuf: &gbuf,
+            pixels: &pixels,
+            baked: &baked,
+            block_scales: set.block_scales(),
+            preview: None,
+            images: &images,
+            graphs: &graphs,
+            bounds: mesh.bounds(),
+        };
+        prepare_texture_set_graphs(&inputs);
+        let mut program = CompositeProgram::try_compile_inputs(&inputs, None).unwrap();
+        program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+        gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((width, height), 0)], 1);
+        gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+        let tiles: Vec<(u32, u32)> = (0..height / TILE).flat_map(|ty| (0..width / TILE).map(move |tx| (tx, ty))).collect();
+        let mut cpu = Composite { block_scales: set.block_scales(), ..Composite::with_size(&channels, width, height) };
+        composite_tiles(&inputs, &mut cpu, &tiles);
+
+        // the half tile 1002: white on the left half of its own square, not of its block
+        let (bx, by) = set.tile_grid().unwrap().block(1002).unwrap();
+        let (x0, y0, half) = (bx * BLOCK, by * BLOCK, BLOCK / 4);
+        assert_eq!(set.tile_resolution(1002), 2 * half);
+        for (x, white) in [(x0 + half / 4, true), (x0 + half + half / 2, false)] {
+            let value = cpu.value(Channel::BaseColor, x, y0 + half)[0];
+            assert!((value - f32::from(white)).abs() < 1e-3, "CPU at ({x}, {}): {value}", y0 + half);
+        }
+
+        let mut expected = vec![0; (width * height * 4) as usize];
+        for &(tx, ty) in &tiles {
+            let tile = tile_bytes(&cpu, &baked, AoMixing::Multiply, DisplayKind::BaseColor, tx, ty);
+            for (y, row) in tile.as_chunks::<{ TILE as usize * 4 }>().0.iter().enumerate() {
+                let start = ((ty * TILE + y as u32) * width + tx * TILE) as usize * 4;
+                expected[start..start + row.len()].copy_from_slice(row);
+            }
+        }
+        let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][DisplayKind::BaseColor as usize]).unwrap();
+        assert_eq!(actual.len(), expected.len());
+        for (index, (gpu, cpu)) in actual.iter().zip(&expected).enumerate() {
+            assert!(gpu.abs_diff(*cpu) <= 2, "sample {index}: GPU {gpu}, CPU {cpu}");
+        }
+    }
+
+    /// A graph laid on a UV tile set, in a fill or a mask, shows whole on each tile, the same as on the CPU: one reading the
+    /// mesh (a baked map here) from the tiles' cooks laid in the atlas, any other from its one render.
+    #[test]
+    fn a_graph_laid_on_uv_tiles_shows_whole_on_each() {
+        use texturecraft_compose::GraphStore;
+        use texturecraft_compose::eval::prepare_texture_set_graphs;
+        use texturecraft_core::{AoMixing, GraphInput, GraphRef};
+
+        for (reads_map, in_mask) in [(true, false), (false, false), (true, true), (false, true)] {
+            let Some(mut gpu) = headless() else { return };
+            let channels = [Channel::BaseColor];
+            let (mut project, mesh) = atlas(true, &channels);
+            // white on the left half of the image the graph is cooked on, black on the right
+            let mut graphs = GraphStore::default();
+            let halves = graphs.add_text(concat!(
+                "format 3\nsize 16\nnode 9 input idx=0\nsubgraph c\nmeta kind \"function\"\n",
+                "node 2 f_pos\nnode 3 f_swizzle a=@2 mask=\"x\"\nnode 4 f_float v=0.5\n",
+                "node 5 f_lt a=@3 b=@4\nnode 1 f_out in=@5\nend\nnode 1 pixel_processor fn=\"c\"\noutput out 1\n"
+            ));
+            let mut graph = GraphRef::new(halves, "halves");
+            if reads_map {
+                graph.inputs.insert(0, GraphInput::Baked(texturecraft_core::BakedMap::Curvature));
+            }
+            let source = if in_mask { Source::Uniform([1.0; 3]) } else { Source::Graph(Box::new(graph.clone())) };
+            let fill = Fill { sources: BTreeMap::from([(Channel::BaseColor, source)]), ..Default::default() };
+            let id = project.alloc_id();
+            let mut layer = Layer::new(id, "Graph fill", LayerKind::Fill(fill), &channels);
+            if in_mask {
+                // what the mask leaves out shows black
+                let black = Fill { sources: BTreeMap::from([(Channel::BaseColor, Source::Uniform([0.0; 3]))]), ..Default::default() };
+                let below = project.alloc_id();
+                project.insert_layer(0, Layer::new(below, "Black", LayerKind::Fill(black), &channels), None, false).unwrap();
+                let effect = Effect::new(project.alloc_id(), EffectKind::Graph { graph, projection: Projection::default() });
+                layer.mask = Some(texturecraft_core::Mask { effects: vec![effect], ..texturecraft_core::Mask::new(texturecraft_core::MaskBackground::Black) });
+            }
+            project.insert_layer(0, layer, None, false).unwrap();
+
+            let set = &project.texture_sets[0];
+            let (width, height) = set.size();
+            let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, width, height).unwrap());
+            let (pixels, baked, images) = (PixelStore::default(), BakedMaps::default(), ImageStore::default());
+            let inputs = Inputs {
+                project: &project,
+                ts: 0,
+                mesh: &mesh,
+                gbuf: &gbuf,
+                pixels: &pixels,
+                baked: &baked,
+                block_scales: set.block_scales(),
+                preview: None,
+                images: &images,
+                graphs: &graphs,
+                bounds: mesh.bounds(),
+            };
+            prepare_texture_set_graphs(&inputs);
+            let mut program = CompositeProgram::try_compile_inputs(&inputs, None).unwrap();
+            program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+            gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((width, height), 0)], 1);
+            gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+            let tiles: Vec<(u32, u32)> = (0..height / TILE).flat_map(|ty| (0..width / TILE).map(move |tx| (tx, ty))).collect();
+            let mut cpu = Composite { block_scales: set.block_scales(), ..Composite::with_size(&channels, width, height) };
+            composite_tiles(&inputs, &mut cpu, &tiles);
+
+            // the half tile 1002: white on the left half of its own square, not of its block
+            let (bx, by) = set.tile_grid().unwrap().block(1002).unwrap();
+            let (x0, y0, half) = (bx * BLOCK, by * BLOCK, BLOCK / 4);
+            assert_eq!(set.tile_resolution(1002), 2 * half);
+            for (x, white) in [(x0 + half / 4, true), (x0 + half + half / 2, false)] {
+                let value = cpu.value(Channel::BaseColor, x, y0 + half)[0];
+                assert!((value - f32::from(white)).abs() < 1e-3, "map {reads_map}, mask {in_mask}, CPU at ({x}, {}): {value}", y0 + half);
+            }
+
+            let mut expected = vec![0; (width * height * 4) as usize];
+            for &(tx, ty) in &tiles {
+                let tile = tile_bytes(&cpu, &baked, AoMixing::Multiply, DisplayKind::BaseColor, tx, ty);
+                for (y, row) in tile.as_chunks::<{ TILE as usize * 4 }>().0.iter().enumerate() {
+                    let start = ((ty * TILE + y as u32) * width + tx * TILE) as usize * 4;
+                    expected[start..start + row.len()].copy_from_slice(row);
+                }
+            }
+            let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][DisplayKind::BaseColor as usize]).unwrap();
+            assert_eq!(actual.len(), expected.len());
+            for (index, (gpu, cpu)) in actual.iter().zip(&expected).enumerate() {
+                assert!(gpu.abs_diff(*cpu) <= 2, "map {reads_map}, mask {in_mask}, sample {index}: GPU {gpu}, CPU {cpu}");
             }
         }
     }

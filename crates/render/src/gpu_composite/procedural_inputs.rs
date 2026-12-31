@@ -2,13 +2,15 @@ use super::{
     AnchorInputs, BTreeSet, CurvatureDetail, CurvatureMode, ENVIRONMENT_WORDS, Filter, ImageUse, LOOKUP_WORDS, MaterialImages, NEIGHBOURHOOD_OPCODE,
     NeighbourhoodFilter, Operation, Zeroable,
 };
-use super::{BTreeMap, generator_p2, gpu_curvature, p3b};
-use texturecraft_core::{TileGrid, UDIM_RANGE};
+use super::{Arc, BTreeMap, Channel, CompositeGraphs, Cooked, GRAPH_OUTPUT_PENDING, GraphRef, GraphUse, LayerId, generator_p2, gpu_curvature, p3b};
 
-/// A UV tile without its image in a tile-image table (`TILE_IMAGE_ABSENT` in composite.wgsl)
+use texturecraft_core::{MinifiedReads, TileGrid, UDIM_RANGE};
+
+/// A UV tile without its image in a tile-image table.
 pub(crate) const TILE_IMAGE_ABSENT: u32 = 0xffff_fffe;
 
-pub(super) struct ProceduralInputs {
+pub(super) struct ProceduralInputs<'a> {
+    pub(super) set: usize,
     /// Texels per side of a UV tile at the base stage's scale (the set's resolution, or a UV
     /// tile atlas's block)
     pub(super) resolution: u32,
@@ -30,6 +32,8 @@ pub(super) struct ProceduralInputs {
     pub(super) curvature_sizes: [bool; gpu_curvature::SIZES],
     pub(super) filters: Vec<(Filter, f32)>,
     pub(super) materials: MaterialImages,
+    pub(super) graphs: Option<CompositeGraphs<'a>>,
+    pub(super) cooked: BTreeMap<String, (Arc<str>, Arc<Cooked>)>,
     pub(super) generator_stages: Vec<(Option<NeighbourhoodFilter>, u32)>,
     pub(super) generator_sources: Vec<Operation>,
     pub(super) anchors: AnchorInputs,
@@ -56,14 +60,24 @@ pub(super) struct ProceduralInputs {
     /// P8: the UV tile atlas's grid of blocks (None for a classic set), where a fill with one
     /// image per UV tile finds each block's image (`pack_tile_images`)
     pub(super) tile_grid: Option<TileGrid>,
+    /// How a fill reads a minified image
+    pub(super) minified: MinifiedReads,
     /// The tile-image tables packed so far (`pack_tile_images`): their tiles, how their images
     /// are read, and their offset
     pub(super) tile_tables: Vec<(BTreeMap<u32, String>, ImageUse, u32)>,
 }
 
-impl ProceduralInputs {
+impl<'a> ProceduralInputs<'a> {
+    /// The inputs of a set without imported graphs (the package tests)
+    #[cfg(test)]
     pub(super) fn new(resolution: u32) -> Self {
+        Self::with_graphs(0, resolution, None)
+    }
+
+    /// The inputs of texture set `set`, with the cooked outputs of its imported graphs
+    pub(super) fn with_graphs(set: usize, resolution: u32, graphs: Option<CompositeGraphs<'a>>) -> Self {
         Self {
+            set,
             resolution,
             texture_set: resolution,
             longest_side: resolution,
@@ -75,6 +89,8 @@ impl ProceduralInputs {
             curvature_sizes: [false; gpu_curvature::SIZES],
             filters: Vec::new(),
             materials: MaterialImages::default(),
+            graphs,
+            cooked: BTreeMap::new(),
             generator_stages: Vec::new(),
             generator_sources: Vec::new(),
             anchors: AnchorInputs::default(),
@@ -86,9 +102,55 @@ impl ProceduralInputs {
             color_inputs: BTreeSet::new(),
             p3b_fields: Vec::new(),
             micro: generator_p2::MicroPlan::default(),
+            minified: MinifiedReads::Native,
             tile_grid: None,
             tile_tables: Vec::new(),
         }
+    }
+
+    /// The bindings of `graph`'s `output` (and `alpha`) as `owner`'s use reads it: with `dynamic`, the cook the use
+    /// notes (a graph reading the stack, or one the compositor gives its inputs, cooked by the CPU's preparation), else
+    /// the graph's own cook. `prefilter`: whether the output is read through its mip levels, and whether those are of its
+    /// colour in linear light, which only an sRGB output's are (the third value).
+    pub(super) fn graph_image(
+        &mut self,
+        graph: &GraphRef,
+        output: Option<&str>,
+        alpha: Option<&str>,
+        owner: (LayerId, Option<Channel>),
+        dynamic: bool,
+        (prefilter, light): (bool, bool),
+    ) -> Result<Option<(u32, u32, bool)>, &'static str> {
+        let inputs = self.graphs.ok_or(GRAPH_OUTPUT_PENDING)?;
+        let use_ = GraphUse { set: self.set, id: owner.0, channel: owner.1 };
+        if dynamic && !inputs.prepared_stack {
+            return Err(GRAPH_OUTPUT_PENDING);
+        }
+        let saved = (dynamic || inputs.saved_snapshot).then(|| inputs.store.use_cook_key(&use_)).flatten();
+        let key = if dynamic { saved } else { saved.or_else(|| inputs.store.cook_key(graph, &inputs.env, &[])) };
+        let Some(mut key) = key else {
+            return if dynamic && inputs.store.has_problem(&use_) { Ok(None) } else { Err(GRAPH_OUTPUT_PENDING) };
+        };
+        let failed = !dynamic && inputs.store.failed_cook(&key);
+        if failed {
+            let Some(previous) = inputs.store.use_cook_key(&use_) else { return Ok(None) };
+            key = previous;
+        }
+        if !self.cooked.contains_key(&key) {
+            let cooked = if inputs.disk_reads { inputs.store.cooked(&key) } else { inputs.store.resident_cook(&key) };
+            self.cooked.insert(key.clone(), (Arc::from(key.as_str()), cooked.ok_or(GRAPH_OUTPUT_PENDING)?));
+        }
+        if !dynamic && !failed {
+            inputs.store.note_use(use_, &key, graph);
+        }
+        let (key, cooked) = self.cooked.get(&key).ok_or(GRAPH_OUTPUT_PENDING)?;
+        let output = output.or_else(|| cooked.outputs.keys().next().map(String::as_str));
+        let Some((name, image)) = output.and_then(|name| cooked.outputs.get_key_value(name)) else { return Ok(None) };
+        let light = light && !cooked.is_linear(Some(name));
+        let slot = self.materials.register_graph(key, (name, image), cooked, (prefilter, light));
+        let alpha = alpha.and_then(|name| cooked.outputs.get_key_value(name));
+        let alpha = alpha.map_or(0, |(name, image)| self.materials.register_graph(key, (name, image), cooked, (prefilter, false)) + 1);
+        Ok(Some((slot, alpha, light)))
     }
 
     /// The side-table table of one image per UV tile, read by `uv_tile_image` in WGSL: the

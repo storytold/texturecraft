@@ -102,7 +102,7 @@ fn surface_direction_of_each_triangle(mesh: &Mesh, size: (usize, usize)) -> Vec<
 
 /// Low-poly triangle under each covered texel; edge texels covered only by antialiasing borrow a neighbour's
 fn triangle_of_each_texel(mesh: &Mesh, material: usize, grid: &TexelGrid) -> Result<Vec<u32>, BakeError> {
-    let centres = uv_gbuffer(mesh, material, grid.size)?.tri;
+    let centres = std::mem::take(&mut uv_gbuffer(mesh, material, grid.size)?.tri);
     let triangles = (0..centres.len())
         .into_par_iter()
         .map(|index| {

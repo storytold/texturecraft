@@ -30,7 +30,7 @@ impl Session {
     pub fn polygon_fill_uv(&mut self, uv: Vec2) -> Result<usize> {
         self.refuse_while_baking()?;
         let cache = self.caches.get(self.ts()).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
-        let triangle = triangle_at_uv(&cache.gbuf, uv).ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
+        let triangle = triangle_at_uv(cache.gbuf(), uv).ok_or_else(|| EngineError::Other("nothing under the cursor".into()))?;
 
         self.fill_group_of(triangle)
     }
@@ -41,7 +41,7 @@ impl Session {
         let set = self.doc.project.texture_set(self.ts())?;
         let cache = self.caches.get(self.ts()).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
         let layout = &cache.composite.block_scales;
-        let hit = triangle_at_uv(&cache.gbuf, Vec2::from_array(layout.atlas_uv(uv.to_array())));
+        let hit = triangle_at_uv(cache.gbuf(), Vec2::from_array(layout.atlas_uv(uv.to_array())));
 
         let triangle = if let Some(grid) = set.tile_grid().filter(|_| !layout.layout().2.is_empty() && uv.is_finite()) {
             let view_weights = |triangle| uv_weights(self.uv_view_triangle(grid, triangle)?, uv);
@@ -60,7 +60,7 @@ impl Session {
                     let corners = packed_corners(triangle)?;
                     let [a, b, c] = corners;
                     let packed_uv = wa * a + wb * b + wc * c;
-                    let owner = triangle_at_uv(&cache.gbuf, packed_uv)? as usize;
+                    let owner = triangle_at_uv(cache.gbuf(), packed_uv)? as usize;
 
                     // The sample center may fall across an edge from the pointer
                     let selectable = owner == triangle || packed_corners(owner).is_some_and(|other| adjacent_uv_triangles(corners, other));

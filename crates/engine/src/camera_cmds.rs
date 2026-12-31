@@ -125,7 +125,7 @@ fn saved(c: &OrbitCamera, name: String) -> Camera {
 }
 
 /// Builds a finite view from a saved camera, checking and clamping its stored values.
-fn applied(mut view: OrbitCamera, c: &Camera) -> Option<OrbitCamera> {
+pub(crate) fn applied(mut view: OrbitCamera, c: &Camera) -> Option<OrbitCamera> {
     let target = Vec3::from(c.target);
     if target.is_finite() {
         view.target = target;

@@ -48,7 +48,7 @@ struct SessionThumbs<'a>(&'a Session);
 
 impl SessionThumbs<'_> {
     /// The map's baked data
-    fn data(&self, key: &MapKey) -> Option<&Arc<Vec<f32>>> {
+    fn data(&self, key: &MapKey) -> Option<&Arc<texturecraft_engine::compose::Texels>> {
         baked(self.0, key.1, key.2).and_then(|baked| baked.maps.get(&key.2))
     }
 }

@@ -9,19 +9,22 @@ use std::{
 use bytemuck::{Pod, Zeroable};
 use rayon::prelude::*;
 use texturecraft_compose::environment_sh::EnvironmentSh;
+use texturecraft_compose::graphs::RenderEnv;
 use texturecraft_compose::pattern::pattern_pixels;
-use texturecraft_compose::{BakedMaps, DisplayKind, ImageStore, PixelStore};
+use texturecraft_compose::{BakedMaps, Cooked, DisplayKind, GraphStore, GraphUse, ImageStore, Inputs, PixelStore, Texels};
 use texturecraft_core::project::DisplaySettings;
 use texturecraft_core::{
-    BakedMap, BlendMode, Channel, ChannelKind, ColorSelection, CompareOp, CompareSource, ContentsOffset, CurvatureDetail, CurvatureMode, Effect, EffectKind,
-    Filter, Generator, GeneratorKind, LayerId, LayerKind, LevelsCurve, Mask, MaskBackground, NormalFormat, ProceduralKind, Project, Projection, Sampling,
-    Source, ThresholdMode,
+    BakedMap, BlendMode, Channel, ChannelFormat, ChannelKind, ColorSelection, CompareOp, CompareSource, ContentsOffset, CurvatureDetail, CurvatureMode, Effect,
+    EffectKind, Filter, Filtering, Generator, GeneratorKind, GraphRef, LayerId, LayerKind, LevelsCurve, Mask, MaskBackground, NormalFormat, PlacedMode,
+    ProceduralKind, Project, Projection, Sampling, Source, ThresholdMode,
 };
 use texturecraft_geom::{Mesh, NO_TRI, UvGBuffer, glam::Vec3};
 use texturecraft_texel::{TILE, TileImage};
 
 use crate::gpu_curvature::{self, CurvatureGpu, CurvatureInput, CurvatureLevels};
-use crate::gpu_image_source::{DECAL_PROJECTION, DecalAlpha, IMAGE_SOURCE_OPCODE, ImageUse, MaterialImages};
+use crate::gpu_image_source::{
+    DECAL_PROJECTION, DecalAlpha, IMAGE_SOURCE_OPCODE, ImageUse, MaterialImages, PLACED_TRIPLANAR_PROJECTION, PLACED_UV_PROJECTION, PLACED_WARP_PROJECTION,
+};
 use crate::gpu_neighbourhood::{self, FIELD_WORDS, NeighbourhoodFilter, NeighbourhoodGpu, NeighbourhoodRegion};
 use crate::gpu_stencil::GpuStencil;
 use crate::gpu_tile_pattern::{TILE_GENERATOR_OPCODE, TileImageAtlas, TilePatterns};
@@ -67,11 +70,63 @@ use pipelines::CompositePipelines;
 pub(crate) use pipelines::DeviceVariants;
 
 const LOOKUP_WORDS: u32 = 4096;
+// The native display shader slots. Imported user channels have no viewport slots.
+const DISPLAY_CHANNELS: usize = 21;
 
 mod material_cache_use;
 pub use material_cache_use::MaterialCacheUse;
 
 const NO_PAINT_IMAGE: u32 = u32::MAX;
+const GRAPH_IMAGE_COLOR: u32 = 8;
+const GRAPH_IMAGE_SCALAR: u32 = 9;
+const GRAPH_IMAGE_SIGNED: u32 = 10;
+const GRAPH_IMAGE_NORMAL: u32 = 11;
+const GRAPH_IMAGE_DATA: u32 = 12;
+
+/// Cooked output lookup at the resolution of the GPU program, without evaluating graphs on the UI thread.
+#[derive(Clone, Copy)]
+pub struct CompositeGraphs<'a> {
+    store: &'a GraphStore,
+    env: RenderEnv<'a>,
+    prepared_stack: bool,
+    disk_reads: bool,
+    saved_snapshot: bool,
+}
+
+impl<'a> CompositeGraphs<'a> {
+    /// The cooks of a set of `size` texels (`grid`: the atlas of its UV tiles).
+    pub fn new(store: &'a GraphStore, baked: &'a BakedMaps, images: &'a ImageStore, size: (u32, u32), grid: Option<texturecraft_core::TileGrid>) -> Self {
+        let tile = grid.map_or(size, |grid| (size.0 / grid.cols.max(1), size.1 / grid.rows.max(1)));
+        Self {
+            store,
+            env: RenderEnv { baked, images, size: RenderEnv::size_for(tile, grid.is_some()), signed: false },
+            prepared_stack: true,
+            disk_reads: true,
+            saved_snapshot: false,
+        }
+    }
+
+    /// Let the viewport defer disk reads to its graph preparation worker.
+    pub fn resident_only(mut self) -> Self {
+        self.disk_reads = false;
+        self
+    }
+
+    /// The document has just been opened from its saved archive, whose use table
+    /// records the pixels of that snapshot even after the graph evaluator changes.
+    pub fn saved_snapshot(mut self) -> Self {
+        self.saved_snapshot = true;
+        self
+    }
+
+    /// Prevent using a dynamic graph cook from before the dependency change.
+    pub fn without_stack_results(mut self) -> Self {
+        self.prepared_stack = false;
+        self
+    }
+}
+
+pub const GRAPH_OUTPUT_PENDING: &str = "An imported graph output needs to be computed.";
 const LEVELS_OPCODE: u32 = 20;
 const BAKED_LIGHTING_OPCODE: u32 = 35;
 const NEIGHBOURHOOD_OPCODE: u32 = 36;
@@ -80,6 +135,7 @@ const COLOR_SELECTION_OPCODE: u32 = 38;
 const NOOP_EFFECT_OPCODE: u32 = 39;
 const UV_TILE_PROJECTION: u32 = 10;
 const MASK_STAGE: u32 = 1 << 31;
+const PASSTHROUGH_STACK: u32 = 1 << 31;
 const GENERATOR_STAGE: u32 = 1 << 30;
 const MATERIAL_ANCHOR_STAGE: u32 = 1 << 29;
 const MASK_ANCHOR_STAGE: u32 = 1 << 28;
@@ -169,6 +225,8 @@ use filter_plan::FilterPlan;
 use filter_stage::FilterStage;
 pub use flatten_capture::FlattenCapture;
 use geometry_masks::GeometryMasks;
+#[cfg(not(target_arch = "wasm32"))]
+pub use gpu_compositor::CompositePipelineWarmup;
 pub(crate) use gpu_compositor::GpuCompositor;
 use id_bake::IdBake;
 use id_bake_cache::IdBakeCache;
@@ -218,13 +276,12 @@ fn write_separate_bakes(queue: &wgpu::Queue, texture: &wgpu::Texture, baked: &Ba
                 let row = |map: usize, i: usize, component: usize| {
                     let components = BAKE_ROW_MAPS[map].components();
                     let data = baked.rows[map].as_ref().filter(|_| own(BAKE_MAPS.len() + map));
-                    data.and_then(|data| data.get(i * components + component).copied()).unwrap_or(0.0).to_bits()
+                    data.and_then(|data| data.get(i * components + component)).unwrap_or(0.0).to_bits()
                 };
                 indices.into_par_iter().map(|i| [row(0, i, 0), row(1, i, 0), row(1, i, 1), row(1, i, 2)]).collect_into_vec(&mut texels)
             } else {
-                let value = |map: usize, i: usize, fallback: f32| {
-                    baked.maps[map].as_ref().filter(|_| own(map)).and_then(|data| data.get(i).copied()).unwrap_or(fallback)
-                };
+                let value =
+                    |map: usize, i: usize, fallback: f32| baked.maps[map].as_ref().filter(|_| own(map)).and_then(|data| data.get(i)).unwrap_or(fallback);
                 indices
                     .into_par_iter()
                     .map(|i| {
@@ -426,7 +483,7 @@ pub fn library_filters_still_on_cpu() -> Vec<(&'static str, &'static str)> {
 
 fn needs_surface(operations: &[Operation]) -> bool {
     operations.iter().any(|op| {
-        op.procedural[3] != 0
+        (op.procedural[3] != 0 && op.procedural[3] != PLACED_UV_PROJECTION)
             || op.ids[1] == BAKED_LIGHTING_OPCODE
             || (FIRST_GENERATOR..FIRST_EXTENDED_PATTERN).contains(&op.ids[1])
             || packages::needs_surface(op)
@@ -471,14 +528,16 @@ fn content_paint(
 }
 
 fn content_depends_on_channel(effect: &Effect) -> bool {
-    matches!(effect.kind, EffectKind::Material(_) | EffectKind::Paint | EffectKind::Path(_))
+    matches!(effect.kind, EffectKind::Material(_) | EffectKind::Paint | EffectKind::Path(_) | EffectKind::Graph { .. })
 }
 
 fn content_filter(effect: &Effect, procedural: &mut ProceduralInputs) -> Option<Operation> {
     let noop = Operation { ids: [0, NOOP_EFFECT_OPCODE, 0, 0], ..Operation::zeroed() };
     match &effect.kind {
         // A mask-only effect authored in this stack leaves its content alone
-        EffectKind::Fill { .. } | EffectKind::Generator(_) | EffectKind::ColorSelection(_) | EffectKind::Compare { .. } => Some(noop),
+        EffectKind::Fill { .. } | EffectKind::Generator(_) | EffectKind::ColorSelection(_) | EffectKind::Compare { .. } | EffectKind::Placeholder { .. } => {
+            Some(noop)
+        }
         // A blending effect set to Disable leaves the content as it is
         kind if kind.blends() && effect.blend == BlendMode::Disable && uniform_blend(effect) => Some(noop),
         _ => {
@@ -551,12 +610,34 @@ fn content_deposit(
 
     let mut op = if let EffectKind::Material(fill) = &effect.kind {
         let Some(source) = fill.sources.get(&channel) else { return Ok(None) };
-        let mut op = fill_source_operation(Some(source), &placed(around, &fill.projection), fill.sampling, channel.default_value(), channel.kind(), procedural)
-            .ok_or("A content material source or projection uses CPU compositing.")?;
+        let mut op = source_operation_checked(
+            Some(source),
+            &placed(around, &fill.projection),
+            fill.sampling,
+            channel.default_value(),
+            channel.kind(),
+            (effect.id, Some(channel)),
+            procedural,
+        )
+        .map_err(|reason| reason.unwrap_or("A content material source or projection uses CPU compositing."))?;
         if let Some(decal) = register_decal(fill, procedural)? {
             op.uv[0] = decal as f32;
         }
         bind_tile_source(&mut op, Some(source), tile_patterns);
+        op.ids[0] = channel_slot(channel);
+        op
+    } else if let EffectKind::Graph { graph, projection } = &effect.kind {
+        let Some(output) = graph.output_for(channel) else { return Ok(None) };
+        let alpha = graph.output_alphas.get(&channel).map(String::as_str).or_else(|| (!graph.reads_stack()).then_some(graph.alpha_output.as_deref()).flatten());
+        let projection = placed(around, projection);
+        let Some(mut op) = graph_operation(graph, (output, alpha), &projection, (effect.id, Some(channel)), channel.kind(), true, procedural)? else {
+            return Ok(None);
+        };
+        if !graph.reads_stack()
+            && let Some(frame) = projection.frame()
+        {
+            op.uv[0] = procedural.materials.register_decal(*frame, Vec::new()) as f32;
+        }
         op.ids[0] = channel_slot(channel);
         op
     } else {
@@ -570,7 +651,7 @@ fn content_deposit(
         content_paint(effect.id, channel, image, value, stencil_pigment, brush.and_then(|brush| brush.carried_slot(channel)), paint)
     };
     op.low[3] = blend.opacity.min(1.0);
-    op.balance[2] = blend_code(blend.mode) as f32;
+    op.balance[2] = blend_code(blend.mode).ok_or("The effect blend mode uses CPU compositing.")? as f32;
     Ok(Some(op))
 }
 
@@ -588,12 +669,34 @@ fn compile_mask(
     for effect in mask.effects.iter().filter(|e| e.visible) {
         let mut op = match &effect.kind {
             EffectKind::Fill { source, projection, sampling } => {
-                let mut operation = fill_source_operation(Some(source), &placed(around, projection), *sampling, [0.0; 3], ChannelKind::Scalar, procedural)
-                    .ok_or("A mask fill source or projection uses CPU compositing.")?;
+                let mut operation = source_operation_checked(
+                    Some(source),
+                    &placed(around, projection),
+                    *sampling,
+                    [0.0; 3],
+                    ChannelKind::Scalar,
+                    (effect.id, None),
+                    procedural,
+                )
+                .map_err(|reason| reason.unwrap_or("A mask fill source or projection uses CPU compositing."))?;
                 if let Some(frame) = projection.frame() {
                     operation.uv[0] = register_frame(*frame, std::iter::once(source), *sampling, procedural)? as f32;
                 }
                 operation
+            }
+            EffectKind::Graph { graph, projection } => {
+                let projection = placed(around, projection);
+                let Some(mut op) =
+                    graph_operation(graph, (graph.output.as_deref(), None), &projection, (effect.id, None), ChannelKind::Scalar, true, procedural)?
+                else {
+                    continue;
+                };
+                if !graph.reads_stack()
+                    && let Some(frame) = projection.frame()
+                {
+                    op.uv[0] = procedural.materials.register_decal(*frame, Vec::new()) as f32;
+                }
+                op
             }
             EffectKind::Paint | EffectKind::Path(_) => {
                 let live = brush.and_then(|brush| match &brush.target {
@@ -628,8 +731,8 @@ fn compile_mask(
                 op
             }
             EffectKind::Generator(generator) => generator_operation(generator, procedural, tile_patterns).ok_or("A mask generator uses CPU compositing.")?,
-            EffectKind::ColorSelection(selection) => {
-                // The baked ID map, or an image as ID map through the side table
+            // The baked ID map, or an image as ID map through the side table; other baked maps use the CPU
+            EffectKind::ColorSelection(selection) if selection.map == BakedMap::Id => {
                 let ColorSelection { colors, tolerance, .. } = selection;
                 let [offset, count] = procedural.pack_rgb(colors).ok_or("A color selection has invalid colors.")?;
                 if !tolerance.is_finite() {
@@ -645,6 +748,7 @@ fn compile_mask(
                 stack::soften_selection(&mut operation, selection, procedural).ok_or("A color selection has invalid parameters.")?;
                 operation
             }
+            EffectKind::Placeholder { .. } => continue,
             EffectKind::Anchor => {
                 let publication = procedural.anchors.publish(effect.id, true);
                 Operation { ids: [0, ANCHOR_PUBLISH_MASK, publication, 0], ..Operation::zeroed() }
@@ -688,7 +792,7 @@ fn compile_mask(
             bind_tile_source(&mut op, Some(source), tile_patterns);
         }
         op.low[3] = effect.opacity.clamp(0.0, 1.0);
-        op.balance[2] = blend_code(effect.blend) as f32;
+        op.balance[2] = blend_code(effect.blend).ok_or("The effect blend mode uses CPU compositing.")? as f32;
 
         // A lowering with a stage before its operation (`ProceduralInputs::precede_with_stage`)
         effects.extend(procedural.preceding_stage.take());
@@ -698,9 +802,9 @@ fn compile_mask(
 }
 
 // Bytecode values used by composite.wgsl. Keep these stable if BlendMode is reordered
-fn blend_code(mode: BlendMode) -> u32 {
+fn blend_code(mode: BlendMode) -> Option<u32> {
     use BlendMode::*;
-    match mode {
+    Some(match mode {
         Normal | Passthrough => 0,
         Disable => 1,
         Replace => 2,
@@ -714,7 +818,8 @@ fn blend_code(mode: BlendMode) -> u32 {
         InverseSubtract => 10,
         Difference => 11,
         Exclusion => 12,
-        SignedAddition | LinearLight => 13,
+        LinearLight => 13,
+        SignedAddition => 30,
         Overlay => 14,
         Screen => 15,
         LinearBurn => 16,
@@ -731,7 +836,9 @@ fn blend_code(mode: BlendMode) -> u32 {
         NormalMapCombine => 27,
         NormalMapDetail => 28,
         NormalMapInverseDetail => 29,
-    }
+        Behind => 31,
+        Hue | HsvTint | HsvSaturation | HsvColor | HsvValue => return None,
+    })
 }
 
 fn bind_tile_source(op: &mut Operation, source: Option<&Source>, patterns: &mut TilePatterns) {
@@ -741,6 +848,127 @@ fn bind_tile_source(op: &mut Operation, source: Option<&Source>, patterns: &mut 
         let settings = pattern.tile.as_deref().cloned().unwrap_or_default();
         op.high[3] = patterns.register(settings, pattern.seed) as f32;
     }
+}
+
+fn source_operation_checked(
+    source: Option<&Source>,
+    projection: &Projection,
+    sampling: Sampling,
+    default: [f32; 3],
+    channel: ChannelKind,
+    owner: (LayerId, Option<Channel>),
+    inputs: &mut ProceduralInputs<'_>,
+) -> Result<Operation, Option<&'static str>> {
+    if let Some(Source::Graph(graph)) = source {
+        let alpha = graph.alpha_output.as_deref().filter(|alpha| owner.1.is_some() && Some(*alpha) != graph.output.as_deref());
+        return graph_operation(graph, (graph.output.as_deref(), alpha), projection, owner, channel, false, inputs)
+            .map(|op| op.unwrap_or_else(|| Operation { low: [0.5, 0.5, 0.5, 0.0], ..Operation::zeroed() }))
+            .map_err(Some);
+    }
+    fill_source_operation(source, projection, sampling, default, channel, inputs).ok_or(None)
+}
+
+fn graph_operation(
+    graph: &GraphRef,
+    (output, alpha): (Option<&str>, Option<&str>),
+    projection: &Projection,
+    owner: (LayerId, Option<Channel>),
+    channel: ChannelKind,
+    effect: bool,
+    inputs: &mut ProceduralInputs<'_>,
+) -> Result<Option<Operation>, &'static str> {
+    let kind = match channel {
+        ChannelKind::Color => GRAPH_IMAGE_COLOR,
+        ChannelKind::Scalar => GRAPH_IMAGE_SCALAR,
+        ChannelKind::Signed => GRAPH_IMAGE_SIGNED,
+        ChannelKind::NormalMap => GRAPH_IMAGE_NORMAL,
+        ChannelKind::Data => GRAPH_IMAGE_DATA,
+    };
+    let dynamic = graph.reads_stack();
+    if dynamic && !effect {
+        return Err("An imported fill graph uses the layer stack or an anchor as a source.");
+    }
+    let prefilter = !dynamic
+        && !graph.unfiltered
+        && match projection {
+            Projection::Uv { scale, rotation, offset } => *scale != [1.0, 1.0] || *rotation != 0.0 || *offset != [0.0, 0.0],
+            Projection::Triplanar { .. } | Projection::Planar { .. } | Projection::Placed(_) => true,
+            // the measured reads average a colour in linear light through every projection
+            _ => !inputs.minified.is_native(),
+        };
+    // a graph the compositor gives what it reads (the UV mask, each UV tile's baked maps) is read from its use's cook, as one
+    // reading the stack is
+    let tiles = inputs.tile_grid.map_or(1, |grid| grid.cols * grid.rows);
+    let from_use = dynamic || texturecraft_compose::eval::cooked_by_compositor(graph, projection, tiles);
+    let light = prefilter && !inputs.minified.is_native() && channel == ChannelKind::Color;
+    let Some((binding, alpha_slot, light)) = inputs.graph_image(graph, output, alpha, owner, from_use, (prefilter, light))? else { return Ok(None) };
+    let mut op = Operation { ids: [0, IMAGE_SOURCE_OPCODE, binding, kind], ..Operation::zeroed() };
+    op.procedural[1] = alpha_slot;
+    op.ext[0] = u32::from(prefilter) + u32::from(light);
+    op.procedural[2] = u32::from(texturecraft_compose::eval::cook_spans_atlas(graph, projection, tiles));
+    let unsupported = "An imported graph uses a projection that uses CPU compositing.";
+    if dynamic {
+        // A graph that reads the stack lies on the texture as the stack does
+        fill_projection::place_image(&Projection::default(), Sampling::SAVED_BEFORE, &mut op, inputs).ok_or(unsupported)?;
+        if owner.1.is_some() && alpha.is_none() {
+            let normal_or_height = matches!(channel, ChannelKind::NormalMap | ChannelKind::Signed);
+            op.procedural[0] = if graph.filters_coverage(channel, output) {
+                3 // take the content's place, the output's own alpha as the coverage
+            } else if normal_or_height && output.is_some_and(|name| graph.colour_outputs.contains(name)) {
+                2 // use the output's own alpha
+            } else if !normal_or_height || graph.inputs.values().any(|input| matches!(input, texturecraft_core::GraphInput::Stack { channel: None })) {
+                1 // use the layer's current coverage
+            } else {
+                0 // cover the whole layer
+            };
+        }
+    } else if let Projection::Placed(placed) = projection {
+        placed_image_projection(&mut op, placed, inputs).ok_or("An imported graph uses an unsupported placed projection.")?;
+    } else {
+        fill_projection::place_image(projection, Sampling::SAVED_BEFORE, &mut op, inputs).ok_or(unsupported)?;
+        fill_projection::place_cover(projection, Sampling::SAVED_BEFORE, &mut op, inputs).ok_or(unsupported)?;
+
+        // P1's path reads the atlas encodings of authored images only
+        if op.ext[1] != 0 {
+            return Err(unsupported);
+        }
+    }
+    Ok(Some(op))
+}
+
+fn placed_uv_projection(op: &mut Operation, scale: &[f32; 2], rotation: f32, offset: &[f32; 2], repeat: [bool; 2]) {
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    op.projection = [cos, sin, scale[0], scale[1]];
+    op.uv[..2].copy_from_slice(offset);
+    op.procedural[2] = u32::from(repeat[0]) | (u32::from(repeat[1]) << 1);
+    op.procedural[3] = PLACED_UV_PROJECTION;
+}
+
+/// `ext[0]` of an authored image read Bilinear HQ through a placed projection: each tap reads the
+/// level of its footprint, as the CPU's placed reads do (compose `eval::placed_image`). 2 marks an
+/// sRGB colour read, whose halved levels are linear (`ImageUse::MipmappedColor`), 1 any other read.
+/// A graph's prefilter word is the same, 2 only under the measured rules (`graph_operation`).
+fn placed_image_levels(channel: ChannelKind) -> u32 {
+    if channel == ChannelKind::Color { 2 } else { 1 }
+}
+
+fn placed_image_projection(op: &mut Operation, placed: &texturecraft_core::PlacedProjection, inputs: &mut ProceduralInputs<'_>) -> Option<()> {
+    match &placed.mode {
+        PlacedMode::Uv { scale, rotation, offset } => placed_uv_projection(op, scale, *rotation, offset, placed.sampling_repeat().axes()),
+        PlacedMode::TriPlanar { .. } if op.ids[1] == 0 && !placed.volume.clip => {}
+        PlacedMode::TriPlanar { hardness } => {
+            op.procedural[3] = PLACED_TRIPLANAR_PROJECTION;
+            op.uv[0] = inputs.materials.register_triplanar(placed, *hardness) as f32;
+        }
+        PlacedMode::Warp { depth, grid } => {
+            op.procedural[3] = PLACED_WARP_PROJECTION;
+            let repeat = placed.sampling_repeat().axes();
+            op.procedural[2] = u32::from(repeat[0]) | (u32::from(repeat[1]) << 1);
+            op.uv[0] = inputs.materials.register_warp(placed, grid, *depth)? as f32;
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
 /// The frame record of a placed planar or warp fill (its first image's alpha also controls the
@@ -767,7 +995,7 @@ fn register_frame<'a>(
             Source::ImageTiles { tiles, .. } => {
                 alphas.push(DecalAlpha::Tiles(inputs.pack_tile_images(tiles, usage).ok_or("The GPU parameter table is full.")?));
             }
-            Source::Uniform(_) | Source::Procedural { .. } | Source::Anchor { .. } => {}
+            Source::Uniform(_) | Source::Procedural { .. } | Source::Anchor { .. } | Source::Graph(_) => {}
         }
     }
     Ok(inputs.materials.register_decal(frame, alphas))
@@ -813,6 +1041,7 @@ fn source_operation(
                 ChannelKind::Color => 0,
                 ChannelKind::Scalar => 1,
                 ChannelKind::Signed => 2,
+                ChannelKind::Data => return None,
                 ChannelKind::NormalMap => {
                     if *normal_format == NormalFormat::DirectX {
                         4
@@ -822,12 +1051,18 @@ fn source_operation(
                 }
             };
             op.ids = [0, IMAGE_SOURCE_OPCODE, inputs.materials.register_image(name, fill_projection::image_use(sampling, channel)), kind];
-            fill_projection::place_image(projection, sampling, &mut op, inputs)?;
+            // A placed projection lays the image with its own words below
+            if !matches!(projection, Projection::Placed(_)) {
+                fill_projection::place_image(projection, sampling, &mut op, inputs)?;
+            }
         }
 
         // One image per UV tile only where a fill reads it (`fill_source_operation`)
         Some(Source::ImageTiles { .. }) => return None,
         Some(Source::Anchor { anchor, channel: read_channel, ramp }) => {
+            if !read_channel.is_shaded() {
+                return None;
+            }
             let (reference, is_mask) = inputs.anchors.read(*anchor, *read_channel);
             let gray =
                 matches!(read_channel.kind(), ChannelKind::Color | ChannelKind::NormalMap) && matches!(channel, ChannelKind::Scalar | ChannelKind::Signed);
@@ -896,12 +1131,26 @@ fn source_operation(
             if channel == ChannelKind::Color && !ramp.is_empty() {
                 op.procedural[1..3].copy_from_slice(&inputs.pack_rgb(ramp)?);
             }
+            if matches!(projection, Projection::Placed(_)) {
+                return None;
+            }
             fill_projection::place_procedural(projection, sampling, &mut op, inputs)?;
         }
+        Some(Source::Graph(_)) => return None,
     }
-
-    // Coverage of every source kind (wrap, crop, backface, depth culling, decals)
-    fill_projection::place_cover(projection, sampling, &mut op, inputs)?;
+    if let Projection::Placed(placed) = projection {
+        // Placed projections of imported fills: uniform and image sources on their own paths
+        if !matches!(source, None | Some(Source::Uniform(_) | Source::Image { .. })) {
+            return None;
+        }
+        if op.ids[1] == IMAGE_SOURCE_OPCODE && sampling.filtering == Filtering::BilinearHq {
+            op.ext[0] = placed_image_levels(channel);
+        }
+        placed_image_projection(&mut op, placed, inputs)?;
+    } else {
+        // Coverage of every source kind (wrap, crop, backface, depth culling, decals)
+        fill_projection::place_cover(projection, sampling, &mut op, inputs)?;
+    }
     op.low.iter().chain(&op.high).chain(&op.projection).chain(&op.uv).chain(&op.balance).all(|v| v.is_finite()).then_some(op)
 }
 
@@ -1347,6 +1596,40 @@ mod procedural_tests {
     use texturecraft_texel::{srgb_lut, to_u16};
 
     #[test]
+    fn user_channels_send_the_set_to_the_cpu_compositor() {
+        let mut project = Project::new("Custom channel outside the viewport material", "builtin:plane");
+        project.rules.blend = texturecraft_core::BlendRules::Measured;
+        let mut set = TextureSet::new("Plane", 0, TILE);
+        set.channels.push((Channel::User0, ChannelFormat::L32F));
+        let channels = set.channel_list();
+        project.texture_sets.push(set);
+
+        let folder = project.alloc_id();
+        let mut group = Layer::new(folder, "Translucent group", LayerKind::folder(), &channels);
+        group.channels.get_mut(&Channel::BaseColor).unwrap().opacity = 0.4;
+        project.insert_layer(0, group, None, false).unwrap();
+
+        let id = project.alloc_id();
+        let fill = Fill {
+            sources: BTreeMap::from([(Channel::BaseColor, Source::Uniform([0.2, 0.3, 0.4])), (Channel::User0, Source::Uniform([0.7; 3]))]),
+            ..Fill::default()
+        };
+        let layer = Layer::new(id, "Fill", LayerKind::Fill(fill), &channels);
+        project.insert_layer(0, layer, Some(folder), true).unwrap();
+
+        // A user channel has no viewport slot: the set composites on the CPU (`packages::check_set`)
+        let pixels = PixelStore::default();
+        assert!(project.texture_sets[0].has_channel(Channel::User0));
+        assert!(project.layers[&id].blend(Channel::User0).is_some());
+        assert!(CompositeProgram::try_compile_region(&project, &pixels, 0, None).is_err(), "a set with a user channel stays off the GPU program");
+
+        // Without it the same stack compiles to a GPU program
+        project.texture_sets[0].channels.retain(|(channel, _)| *channel != Channel::User0);
+        let program = CompositeProgram::try_compile_region(&project, &pixels, 0, None).unwrap();
+        assert!(!program.is_neutral());
+    }
+
+    #[test]
     fn channel_overrides_preserve_both_color_match_tile_inputs() {
         use texturecraft_core::{ChannelBlend, ChannelFormat, ColorMatch, Filter, ImageInput, SourceColorMode, TargetColorMode};
 
@@ -1527,6 +1810,7 @@ mod procedural_tests {
             pixels: &pixels,
             baked: &baked,
             images: &images,
+            graphs: texturecraft_compose::GraphStore::empty(),
             block_scales: project.texture_sets[0].block_scales(),
             preview: None,
             bounds: mesh.bounds(),
@@ -1575,7 +1859,7 @@ mod procedural_tests {
         for blend in group.channels.values_mut() {
             blend.mode = BlendMode::Passthrough;
         }
-        group.geometry_mask = Some(vec![original.name]);
+        group.geometry_mask = Some(texturecraft_core::GeometryMask::Parts(vec![original.name]));
         project.insert_layer(0, group, None, false).unwrap();
 
         let donor = project.alloc_id();
@@ -1620,6 +1904,7 @@ mod procedural_tests {
                 pixels: &pixels,
                 baked: &baked,
                 images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
                 block_scales: project.texture_sets[0].block_scales(),
                 preview: None,
                 bounds: mesh.bounds(),
@@ -1639,6 +1924,77 @@ mod procedural_tests {
                 let (actual, expected) = (&actual[texel * 4..][..4], &expected[texel * 4..][..4]);
                 assert!(actual.iter().zip(expected).all(|(a, b)| a.abs_diff(*b) <= 2), "{kind:?}, part {part}: GPU {actual:?}, CPU {expected:?}");
             }
+        }
+    }
+
+    /// An imported layer that holds a switched-off channel for its anchor: a folder switching the channel off, the layer
+    /// laying it Normal inside with an anchor, and a reader above. The anchor records the channel, the stack outside
+    /// does not show it, on the GPU as on the CPU.
+    #[test]
+    fn a_folder_switching_a_channel_off_keeps_it_in_the_anchor_inside_it() {
+        use texturecraft_compose::eval::{Composite, Inputs, composite_tiles};
+        use texturecraft_compose::tile_bytes;
+
+        let Ok(mut gpu) = Headless::new() else { return };
+        let mesh = Arc::new(primitives::plane(1.0, 1));
+        let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, TILE, TILE).unwrap());
+        let probe = gbuf.tri.iter().position(|&tri| tri == 0).unwrap();
+
+        let mut project = Project::new("Held channel", "builtin:plane");
+        project.texture_sets.push(TextureSet::new("Plane", 0, TILE));
+        let channels = project.texture_sets[0].channel_list();
+        let folder = project.alloc_id();
+        let mut group = Layer::new(folder, "Data", LayerKind::folder(), &channels);
+        for (channel, blend) in &mut group.channels {
+            blend.mode = if *channel == Channel::Roughness { BlendMode::Disable } else { BlendMode::Passthrough };
+        }
+        project.insert_layer(0, group, None, false).unwrap();
+        let anchor = project.alloc_id();
+        let sources = BTreeMap::from([(Channel::Roughness, Source::Uniform([0.9; 3])), (Channel::BaseColor, Source::Uniform([0.3; 3]))]);
+        let mut data =
+            Layer::new(project.alloc_id(), "Data", LayerKind::Fill(Fill { sources, ..Default::default() }), &[Channel::BaseColor, Channel::Roughness]);
+        data.content_effects.push(Effect::new(anchor, EffectKind::Anchor));
+        project.insert_layer(0, data, Some(folder), true).unwrap();
+        let sources = BTreeMap::from([(Channel::Metallic, Source::Anchor { anchor, channel: Channel::Roughness, ramp: Vec::new() })]);
+        let reader = Layer::new(project.alloc_id(), "Reader", LayerKind::Fill(Fill { sources, ..Default::default() }), &[Channel::Metallic]);
+        project.insert_layer(0, reader, None, false).unwrap();
+
+        let pixels = PixelStore::default();
+        let baked = BakedMaps::default();
+        let images = ImageStore::default();
+        let mut cpu = Composite::new(&channels, TILE);
+        composite_tiles(
+            &Inputs {
+                project: &project,
+                ts: 0,
+                mesh: &mesh,
+                gbuf: &gbuf,
+                pixels: &pixels,
+                baked: &baked,
+                images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
+                block_scales: project.texture_sets[0].block_scales(),
+                preview: None,
+                bounds: mesh.bounds(),
+            },
+            &mut cpu,
+            &[(0, 0)],
+        );
+        let orm = tile_bytes(&cpu, &baked, texturecraft_core::AoMixing::Multiply, DisplayKind::Orm, 0, 0);
+        let cpu_texel = &orm[probe * 4..][..4];
+        assert!(cpu_texel[2].abs_diff(230) <= 2, "the reader's metallic is the held roughness: {cpu_texel:?}");
+        assert!(cpu_texel[1].abs_diff(230) > 20, "the roughness outside the folder is not the held one: {cpu_texel:?}");
+
+        gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((TILE, TILE), 0)], 1);
+        let mut program = CompositeProgram::try_compile_region(&project, &pixels, 0, None).unwrap();
+        program.set_surface_inputs(&mesh, &gbuf, None).unwrap();
+        gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+        for kind in [DisplayKind::BaseColor, DisplayKind::Orm] {
+            let expected = tile_bytes(&cpu, &baked, texturecraft_core::AoMixing::Multiply, kind, 0, 0);
+            let texture = gpu.renderer.display_textures()[0][kind as usize];
+            let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, texture).unwrap();
+            let (actual, expected) = (&actual[probe * 4..][..4], &expected[probe * 4..][..4]);
+            assert!(actual.iter().zip(expected).all(|(a, b)| a.abs_diff(*b) <= 2), "{kind:?}: GPU {actual:?}, CPU {expected:?}");
         }
     }
 
@@ -1701,6 +2057,7 @@ mod procedural_tests {
             block_scales: project.texture_sets[0].block_scales(),
             preview: None,
             images: &images,
+            graphs: texturecraft_compose::GraphStore::empty(),
             bounds: mesh.bounds(),
         };
         let expected = mask_image(&inputs, owner, SIZE).unwrap();
@@ -1816,6 +2173,7 @@ mod procedural_tests {
                 block_scales: project.texture_sets[0].block_scales(),
                 preview: live.then_some(&preview),
                 images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
                 bounds: mesh.bounds(),
             };
             let mut cpu = Composite::new(&channels, SIZE);
@@ -1928,6 +2286,7 @@ mod procedural_tests {
                 block_scales: project.texture_sets[0].block_scales(),
                 preview: None,
                 images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
                 bounds: mesh.bounds(),
             };
             let mut oracle = Composite::new(&channels, SIZE);
@@ -2107,7 +2466,7 @@ mod procedural_tests {
         }
         let mesh = Arc::new(mesh);
         let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, SIZE, SIZE).unwrap());
-        let baked = BakedMaps { resolution: 2, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.25, 0.7, 0.9, 0.45]))]) };
+        let baked = BakedMaps { resolution: 2, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.25, 0.7, 0.9, 0.45].into()))]) };
         let images = ImageStore::default();
         let pixels = PixelStore::default();
         let channels = [Channel::BaseColor, Channel::Roughness, Channel::Height, Channel::Normal];
@@ -2180,6 +2539,7 @@ mod procedural_tests {
                 block_scales: project.texture_sets[0].block_scales(),
                 preview: None,
                 images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
                 bounds: mesh.bounds(),
             };
             let mut oracle = Composite::new(&channels, SIZE);
@@ -2248,8 +2608,10 @@ mod procedural_tests {
         project.insert_layer(0, layer, None, false).unwrap();
 
         let colors = [raw, [0.390625; 3], [0.390626, 0.375, 0.375], exact, [0.1, 0.9, 0.2], raw, [0.8, 0.1, 0.9], [0.359375; 3], [0.0; 3]];
-        let make_bake =
-            |colors: [[f32; 3]; 9]| BakedMaps { resolution: 3, maps: BTreeMap::from([(BakedMap::Id, Arc::new(colors.into_iter().flatten().collect()))]) };
+        let make_bake = |colors: [[f32; 3]; 9]| BakedMaps {
+            resolution: 3,
+            maps: BTreeMap::from([(BakedMap::Id, Arc::new(colors.into_iter().flatten().collect::<Vec<_>>().into()))]),
+        };
         let bake = make_bake(colors);
         let mut changed = colors;
         changed[0] = [0.0; 3];
@@ -2270,6 +2632,7 @@ mod procedural_tests {
                 block_scales: project.texture_sets[0].block_scales(),
                 preview: None,
                 images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
                 bounds: mesh.bounds(),
             };
             let mut oracle = Composite::new(&[color], SIZE);
@@ -2317,7 +2680,7 @@ mod procedural_tests {
         let override_mask = project.alloc_id();
         let mut layer = Layer::new(source, "Source layer", LayerKind::Paint, &channels);
         layer.visible = false;
-        layer.geometry_mask = Some(Vec::new());
+        layer.geometry_mask = Some(texturecraft_core::GeometryMask::Parts(Vec::new()));
         let mut inherited = Mask::new(MaskBackground::Black);
         inherited.effects.push(Effect::new(source_mask, EffectKind::Paint));
         layer.mask = Some(inherited);
@@ -2361,6 +2724,7 @@ mod procedural_tests {
                 block_scales: project.texture_sets[1].block_scales(),
                 preview: None,
                 images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
                 bounds: mesh.bounds(),
             };
             let mut oracle = Composite::new(&channels, SIZE);
@@ -2439,7 +2803,7 @@ mod procedural_tests {
         for blend in folder.channels.values_mut() {
             blend.mode = BlendMode::Passthrough;
         }
-        folder.geometry_mask = Some(vec!["Shared part".into(), "Folder only".into()]);
+        folder.geometry_mask = Some(texturecraft_core::GeometryMask::Parts(vec!["Shared part".into(), "Folder only".into()]));
         project.insert_layer(0, folder, None, false).unwrap();
 
         let owner = project.alloc_id();
@@ -2450,7 +2814,7 @@ mod procedural_tests {
         };
         let mut layer = Layer::new(owner, "Surface", LayerKind::Fill(fill), &channels);
         layer.height_mask = HeightMask { enabled: true, contrast: 0.9, offset: 0.1 };
-        layer.geometry_mask = Some(vec!["Shared part".into(), "Layer only".into()]);
+        layer.geometry_mask = Some(texturecraft_core::GeometryMask::Parts(vec!["Shared part".into(), "Layer only".into()]));
         layer.content_effects.push(Effect::new(project.alloc_id(), EffectKind::Filter(Filter::Invert)));
         let mut mask = Mask::new(MaskBackground::Black);
         mask.effects.push(Effect::new(
@@ -2511,6 +2875,7 @@ mod procedural_tests {
                 block_scales: project.texture_sets[0].block_scales(),
                 preview: None,
                 images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
                 bounds: mesh.bounds(),
             };
             let mut oracle = Composite::new(&channels, SIZE);
@@ -2584,7 +2949,7 @@ mod procedural_tests {
         }
         folder.channels.get_mut(&Channel::Roughness).unwrap().mode = BlendMode::Disable;
         folder.height_mask = HeightMask { enabled: true, contrast: 0.4, offset: 0.1 };
-        folder.geometry_mask = Some(vec![mesh.submeshes[0].name.clone()]);
+        folder.geometry_mask = Some(texturecraft_core::GeometryMask::Parts(vec![mesh.submeshes[0].name.clone()]));
         let mut mask = Mask::new(MaskBackground::Black);
         let position = Generator { direction: [1.0, 0.0, 0.0], softness: 0.18, ..crate::gpu_composite::oracle::earlier_generator(GeneratorKind::Position) };
         mask.effects.push(Effect::new(project.alloc_id(), EffectKind::Generator(position)));
@@ -2623,6 +2988,7 @@ mod procedural_tests {
             block_scales: project.texture_sets[0].block_scales(),
             preview: None,
             images: &images,
+            graphs: texturecraft_compose::GraphStore::empty(),
             bounds: mesh.bounds(),
         };
         let mut oracle = Composite::new(&channels, SIZE);
@@ -2685,7 +3051,7 @@ mod procedural_tests {
         project.insert_layer(0, layer, None, false).unwrap();
 
         // The gutter is in a different baked AO cell from its covered source
-        let ao = BakedMaps { resolution: 4, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new([0.05, 0.6, 0.4, 0.2].repeat(4)))]) };
+        let ao = BakedMaps { resolution: 4, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new([0.05, 0.6, 0.4, 0.2].repeat(4).into()))]) };
         let empty = BakedMaps::default();
         let pixels = PixelStore::default();
         let images = ImageStore::default();
@@ -2702,6 +3068,7 @@ mod procedural_tests {
                 block_scales: project.texture_sets[0].block_scales(),
                 preview: None,
                 images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
                 bounds: mesh.bounds(),
             };
             let mut oracle = Composite::new(&channels, SIZE);
@@ -2783,8 +3150,8 @@ mod procedural_tests {
 
     /// A baked occlusion that changes across the atlas per texel: the padding texel's own shows in the Orm map
     fn baked_occlusion_for_seams() -> BakedMaps {
-        let occlusion = (0..SEAM_SIZE * SEAM_SIZE).map(|index| 0.3 + 0.6 * (index % SEAM_SIZE) as f32 / SEAM_SIZE as f32).collect();
-        BakedMaps { resolution: SEAM_SIZE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(occlusion))]) }
+        let occlusion = (0..SEAM_SIZE * SEAM_SIZE).map(|index| 0.3 + 0.6 * (index % SEAM_SIZE) as f32 / SEAM_SIZE as f32).collect::<Vec<_>>();
+        BakedMaps { resolution: SEAM_SIZE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(occlusion.into()))]) }
     }
 
     /// Padding past a UV seam continues from the seam's other side as on the CPU, tangent-space
@@ -2876,6 +3243,7 @@ mod procedural_tests {
             preview: None,
             images: &images,
             bounds: mesh.bounds(),
+            graphs: texturecraft_compose::GraphStore::empty(),
         };
         let tiles: Vec<_> = (0..SEAM_SIZE / TILE).flat_map(|y| (0..SEAM_SIZE / TILE).map(move |x| (x, y))).collect();
         let mut cpu = Composite { block_scales: set.block_scales(), ..Composite::new(&[Channel::BaseColor], SEAM_SIZE) };
@@ -2937,7 +3305,7 @@ mod procedural_tests {
         project.insert_layer(0, Layer::new(id, "Color", LayerKind::Fill(Fill { sources, ..Fill::default() }), &[Channel::BaseColor]), None, false).unwrap();
         let mesh = Arc::new(primitives::plane(1.0, 1));
         let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, SIDE, SIDE).unwrap());
-        let baked = BakedMaps { resolution: SIDE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.5; (SIDE * SIDE) as usize]))]) };
+        let baked = BakedMaps { resolution: SIDE, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.5; (SIDE * SIDE) as usize].into()))]) };
         let mut good = CompositeProgram::try_compile_region(&project, &PixelStore::default(), 0, None).unwrap();
         good.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
         let mut bad = CompositeProgram::try_compile_region(&project, &PixelStore::default(), 0, None).unwrap();
@@ -2971,7 +3339,8 @@ mod procedural_tests {
         let coverage_after = coverage_bytes(&compositor);
 
         const BAKE_SIDE: u32 = 512;
-        let baked = BakedMaps { resolution: BAKE_SIDE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(vec![0.5; (BAKE_SIDE * BAKE_SIDE) as usize]))]) };
+        let baked =
+            BakedMaps { resolution: BAKE_SIDE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(vec![0.5; (BAKE_SIDE * BAKE_SIDE) as usize].into()))]) };
         let mut project = Project::new("Curvature ownership", "builtin:plane");
         project.texture_sets.push(TextureSet::new("Plane", 0, 128));
         let mut programs = [128, 256].map(|side| {
@@ -3033,7 +3402,7 @@ mod procedural_tests {
         mask.effects.push(Effect::new(project.alloc_id(), EffectKind::Generator(generator)));
         layer.mask = Some(mask);
         project.insert_layer(0, layer, None, false).unwrap();
-        let baked = BakedMaps { resolution: 1, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.5002]))]) };
+        let baked = BakedMaps { resolution: 1, maps: BTreeMap::from([(BakedMap::AmbientOcclusion, Arc::new(vec![0.5002].into()))]) };
         let pixels = PixelStore::default();
         let inputs = Inputs {
             project: &project,
@@ -3045,6 +3414,7 @@ mod procedural_tests {
             block_scales: project.texture_sets[0].block_scales(),
             preview: None,
             images: &ImageStore::default(),
+            graphs: texturecraft_compose::GraphStore::empty(),
             bounds: mesh.bounds(),
         };
         let expected = mask_image(&inputs, owner, SIZE).unwrap();
@@ -3074,7 +3444,7 @@ mod procedural_tests {
         }
         let mesh = Arc::new(mesh);
         let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, SIZE, SIZE).unwrap());
-        let curvature = (0..BAKE_SIZE * BAKE_SIZE)
+        let curvature: Vec<f32> = (0..BAKE_SIZE * BAKE_SIZE)
             .map(|i| {
                 let x = i % BAKE_SIZE;
                 let y = i / BAKE_SIZE;
@@ -3086,7 +3456,7 @@ mod procedural_tests {
                 }
             })
             .collect();
-        let baked = BakedMaps { resolution: BAKE_SIZE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(curvature))]) };
+        let baked = BakedMaps { resolution: BAKE_SIZE, maps: BTreeMap::from([(BakedMap::Curvature, Arc::new(curvature.into()))]) };
         let absent = BakedMaps::default();
         let pixels = PixelStore::default();
         let images = ImageStore::default();
@@ -3125,6 +3495,7 @@ mod procedural_tests {
                         block_scales: project.texture_sets[0].block_scales(),
                         preview: None,
                         images: &images,
+                        graphs: texturecraft_compose::GraphStore::empty(),
                         bounds: mesh.bounds(),
                     };
                     let expected = mask_image(&inputs, owner, SIZE).unwrap();
@@ -3161,7 +3532,7 @@ mod procedural_tests {
         let layer = Layer::new(owner, "Surface detail", LayerKind::Fill(fill), &[Channel::Normal]);
         project.insert_layer(0, layer, None, false).unwrap();
         let steep = [0.5158094, 0.5, 0.00025];
-        let baked = BakedMaps { resolution: 1, maps: BTreeMap::from([(BakedMap::Normal, Arc::new(steep.to_vec()))]) };
+        let baked = BakedMaps { resolution: 1, maps: BTreeMap::from([(BakedMap::Normal, Arc::new(steep.to_vec().into()))]) };
         let pixels = PixelStore::default();
         let mut program = CompositeProgram::compile(&project, &pixels, 0).unwrap();
         program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
@@ -3354,13 +3725,364 @@ mod procedural_tests {
     }
 
     #[test]
+    fn a_fill_behind_the_stack_composites_as_on_the_cpu() {
+        use texturecraft_compose::{Composite, composite_tiles, tile_bytes};
+        use texturecraft_core::{ChannelBlend, CompositeRules, HeightNormal};
+
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let mesh = Arc::new(primitives::plane(1.0, 1));
+        let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, TILE, TILE).unwrap());
+        let (pixels, baked, images, graphs) = (PixelStore::default(), BakedMaps::default(), ImageStore::default(), GraphStore::default());
+        let channels = [Channel::BaseColor, Channel::Roughness];
+        gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((TILE, TILE), 0)], 1);
+        for (rules, opacity, shown) in [
+            (CompositeRules::measured(HeightNormal::Backward), 1.0, 0.54),
+            (CompositeRules::measured(HeightNormal::Backward), 0.25, 0.25 * 0.54 + 0.75 * 0.3),
+            // TextureCraft's own rules hold no coverage: the fill behind shows nowhere
+            (CompositeRules::default(), 1.0, 0.54),
+        ] {
+            let mut project = Project::new("Fill behind", "builtin:plane");
+            project.rules = rules;
+            project.texture_sets.push(TextureSet::new("Plane", 0, TILE));
+            for (value, blend) in [(0.54, ChannelBlend { mode: BlendMode::Overlay, opacity }), (0.3, ChannelBlend { mode: BlendMode::Behind, opacity: 1.0 })] {
+                let fill = Fill { sources: channels.map(|c| (c, Source::Uniform([value; 3]))).into(), ..Fill::default() };
+                let mut layer = Layer::new(project.alloc_id(), "Fill", LayerKind::Fill(fill), &channels);
+                layer.channels = channels.map(|c| (c, blend)).into();
+                project.insert_layer(0, layer, None, false).unwrap();
+            }
+            let inputs = Inputs {
+                project: &project,
+                ts: 0,
+                mesh: &mesh,
+                gbuf: &gbuf,
+                pixels: &pixels,
+                baked: &baked,
+                block_scales: project.texture_sets[0].block_scales(),
+                preview: None,
+                images: &images,
+                graphs: &graphs,
+                bounds: mesh.bounds(),
+            };
+            let mut cpu = Composite::new(&channels, TILE);
+            composite_tiles(&inputs, &mut cpu, &[(0, 0)]);
+            for channel in channels {
+                let value = cpu.value(channel, 9, 9)[0];
+                assert!((value - shown).abs() < 2e-3, "{channel:?} at opacity {opacity}: {value}, not {shown}");
+            }
+            let mut program = CompositeProgram::try_compile_inputs(&inputs, None).unwrap();
+            program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+            gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+            for (kind, display) in [DisplayKind::BaseColor, DisplayKind::Orm].into_iter().enumerate() {
+                let expected = tile_bytes(&cpu, &baked, texturecraft_core::AoMixing::Multiply, display, 0, 0);
+                let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][kind]).unwrap();
+                let worst = expected.iter().zip(&actual).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(worst.is_some_and(|d| d <= 1), "{display:?} at opacity {opacity}: {worst:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_layers_effects_blend_where_something_is_below_as_on_the_cpu() {
+        use texturecraft_compose::{Composite, composite_tiles, tile_bytes};
+        use texturecraft_core::{CompositeRules, HeightNormal};
+
+        let mut gpu = Headless::for_required_tests();
+        let mesh = Arc::new(primitives::plane(1.0, 1));
+        let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, TILE, TILE).unwrap());
+        let (pixels, baked, images, graphs) = (PixelStore::default(), BakedMaps::default(), ImageStore::default(), GraphStore::default());
+        let channels = [Channel::BaseColor, Channel::Roughness];
+        let fill = |value: f32| Fill { sources: channels.map(|c| (c, Source::Uniform([value; 3]))).into(), ..Fill::default() };
+        if let Some(gpu) = &mut gpu {
+            gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((TILE, TILE), 0)], 1);
+        }
+        // 0.6 at coverage 0.4, multiplied by 0.5 over a layer of 0.2
+        let measured = CompositeRules::measured(HeightNormal::Backward);
+        for (rules, opacity, shown) in [
+            (measured, 1.0, 0.6 * 0.5 + 0.4 * 0.3),
+            (measured, 0.5, 0.4 * 0.5 * 0.6 + 0.5 * (0.6 * 0.5 + 0.4 * 0.3) + 0.3 * 0.2),
+            // TextureCraft's own rules multiply all of it
+            (CompositeRules::default(), 1.0, 0.3),
+        ] {
+            let mut project = Project::new("Multiplied soft paint", "builtin:plane");
+            project.rules = rules;
+            project.texture_sets.push(TextureSet::new("Plane", 0, TILE));
+            let base = Layer::new(project.alloc_id(), "Base", LayerKind::Fill(fill(0.2)), &channels);
+            project.insert_layer(0, base, None, false).unwrap();
+            let mut layer = Layer::new(project.alloc_id(), "Soft", LayerKind::Paint, &channels);
+            let mut soft = Effect::new(project.alloc_id(), EffectKind::Material(fill(0.6)));
+            soft.opacity = 0.4;
+            let mut multiplied = Effect::new(project.alloc_id(), EffectKind::Material(fill(0.5)));
+            (multiplied.blend, multiplied.opacity) = (BlendMode::Multiply, opacity);
+            layer.content_effects = vec![soft, multiplied];
+            project.insert_layer(0, layer, None, false).unwrap();
+            let inputs = Inputs {
+                project: &project,
+                ts: 0,
+                mesh: &mesh,
+                gbuf: &gbuf,
+                pixels: &pixels,
+                baked: &baked,
+                block_scales: project.texture_sets[0].block_scales(),
+                preview: None,
+                images: &images,
+                graphs: &graphs,
+                bounds: mesh.bounds(),
+            };
+            let mut cpu = Composite::new(&channels, TILE);
+            composite_tiles(&inputs, &mut cpu, &[(0, 0)]);
+            for channel in channels {
+                let value = cpu.value(channel, 9, 9)[0];
+                assert!((value - shown).abs() < 2e-3, "{channel:?} at opacity {opacity}: {value}, not {shown}");
+            }
+            let Some(gpu) = &mut gpu else { continue };
+            let mut program = CompositeProgram::try_compile_inputs(&inputs, None).unwrap();
+            program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+            gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+            for (kind, display) in [DisplayKind::BaseColor, DisplayKind::Orm].into_iter().enumerate() {
+                let expected = tile_bytes(&cpu, &baked, texturecraft_core::AoMixing::Multiply, display, 0, 0);
+                let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][kind]).unwrap();
+                let worst = expected.iter().zip(&actual).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(worst.is_some_and(|d| d <= 1), "{display:?} at opacity {opacity}: {worst:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn imported_graph_sources_and_stack_effects_keep_gpu_compositing() {
+        use texturecraft_compose::{Composite, composite_tiles, eval::prepare_texture_set_graphs, tile_bytes};
+        use texturecraft_core::{CompositeRules, GraphInput, HeightNormal, ImagePlacement, MinifiedReads, PlacedProjection, Volume};
+
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        let mesh = Arc::new(primitives::plane(1.0, 1));
+        let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, TILE, TILE).unwrap());
+        let mut project = Project::new("Imported graph stages", "builtin:plane");
+        project.rules = CompositeRules::measured(HeightNormal::Backward);
+        project.texture_sets.push(TextureSet::new("Plane", 0, TILE));
+        let channels = [Channel::BaseColor, Channel::Roughness];
+
+        let mut graphs = GraphStore::default();
+        let mut source = GraphRef::new(
+            graphs.add_text("format 3\nsize 16\nnode 1 pixel_processor expr=\"u\"\nnode 2 color r=0.6 g=0.6 b=0.6\noutput rgb 1\noutput coverage 2\n"),
+            "gradient",
+        );
+        source.output = Some("rgb".into());
+        source.alpha_output = Some("coverage".into());
+        source.unfiltered = true;
+        let fill = Fill {
+            sources: BTreeMap::from([(Channel::BaseColor, Source::Graph(Box::new(source)))]),
+            projection: Projection::Placed(Box::new(PlacedProjection {
+                mode: PlacedMode::TriPlanar { hardness: 0.5 },
+                volume: Volume { rotation: [3.0, 16.0, 0.0], ..Default::default() },
+                image: ImagePlacement { tiling: [1.2, 0.9], ..Default::default() },
+                repeat: Default::default(),
+            })),
+            ..Default::default()
+        };
+        let paint = project.alloc_id();
+        project.insert_layer(0, Layer::new(paint, "Material", LayerKind::Fill(fill), &channels), None, false).unwrap();
+        let filter = project.alloc_id();
+        let mut layer = Layer::new(filter, "Stack graph", LayerKind::Paint, &channels);
+        layer.channels.get_mut(&Channel::BaseColor).unwrap().mode = BlendMode::Passthrough;
+        let mut graph = GraphRef::new(graphs.add_text("format 3\nsize 16\nnode 1 input idx=0\nnode 2 invert in=@1\noutput out 2\n"), "invert");
+        graph.inputs.insert(0, GraphInput::Stack { channel: None });
+        let mut effect = Effect::new(project.alloc_id(), EffectKind::Graph { graph: graph.clone(), projection: Projection::default() });
+        effect.off_channels = [Channel::Roughness].into();
+        layer.content_effects.push(effect);
+        let mut mask = Mask::new(MaskBackground::White);
+        let mut mask_filter = Effect::new(project.alloc_id(), EffectKind::Graph { graph, projection: Projection::default() });
+        mask_filter.opacity = 0.38;
+        mask.effects.push(mask_filter);
+        layer.mask = Some(mask);
+        project.insert_layer(0, layer, None, true).unwrap();
+
+        let halves = graphs.add_text(concat!(
+            "format 3\nsize 16\nsubgraph c\nmeta kind \"function\"\n",
+            "node 2 f_pos\nnode 3 f_swizzle a=@2 mask=\"x\"\nnode 4 f_float v=0.5\n",
+            "node 5 f_lt a=@3 b=@4\nnode 1 f_out in=@5\nend\nnode 1 pixel_processor fn=\"c\"\noutput out 1\n"
+        ));
+        let pixels = PixelStore::default();
+        let baked = BakedMaps::default();
+        let images = ImageStore::default();
+        let inputs = Inputs {
+            project: &project,
+            ts: 0,
+            mesh: &mesh,
+            gbuf: &gbuf,
+            pixels: &pixels,
+            baked: &baked,
+            block_scales: project.texture_sets[0].block_scales(),
+            preview: None,
+            images: &images,
+            graphs: &graphs,
+            bounds: mesh.bounds(),
+        };
+        assert_eq!(CompositeProgram::try_compile_inputs(&inputs, None).unwrap_err(), GRAPH_OUTPUT_PENDING);
+        prepare_texture_set_graphs(&inputs);
+        let mut program = CompositeProgram::try_compile_inputs(&inputs, None).unwrap();
+        program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+        gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((TILE, TILE), 0)], 1);
+        gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+        let mut cpu = Composite::new(&channels, TILE);
+        composite_tiles(&inputs, &mut cpu, &[(0, 0)]);
+        let expected = tile_bytes(&cpu, &baked, texturecraft_core::AoMixing::Multiply, DisplayKind::BaseColor, 0, 0);
+        let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][0]).unwrap();
+        assert_eq!(actual.len(), expected.len());
+        for (index, (gpu, cpu)) in actual.iter().zip(expected).enumerate() {
+            assert!(gpu.abs_diff(cpu) <= 2, "sample {index}: GPU {gpu}, CPU {cpu}");
+        }
+        let scale = TILE as f32;
+        let projections = [
+            Projection::Uv { scale: [scale; 2], rotation: 0.0, offset: [0.25, 0.0] },
+            Projection::Placed(Box::new(PlacedProjection {
+                mode: PlacedMode::TriPlanar { hardness: 0.5 },
+                volume: Volume::default(),
+                image: ImagePlacement { tiling: [scale; 2], offset: [-0.25 / scale, 0.0], ..Default::default() },
+                repeat: Default::default(),
+            })),
+            // one and a half and seven graph pixels per texel, turned
+            Projection::Uv { scale: [scale * 0.09, scale * 0.44], rotation: 17.0, offset: [0.1, 0.2] },
+            Projection::Placed(Box::new(PlacedProjection {
+                mode: PlacedMode::Uv { scale: [scale * 0.3, scale * 0.4], rotation: -29.0, offset: [0.1, 0.2] },
+                volume: Volume::default(),
+                image: ImagePlacement::default(),
+                repeat: Default::default(),
+            })),
+            Projection::UvTile,
+        ];
+        let channels = [Channel::BaseColor, Channel::Roughness, Channel::Metallic];
+        let mut scaled = Project::new("Scaled graph fill", "builtin:plane");
+        scaled.texture_sets.push(TextureSet::new("Plane", 0, TILE));
+        let mut sharp = GraphRef::new(halves, "Halves");
+        let filtered = sharp.clone();
+        sharp.unfiltered = true;
+        let id = scaled.alloc_id();
+        let fill = Fill {
+            sources: BTreeMap::from([
+                (Channel::BaseColor, Source::Graph(Box::new(filtered.clone()))),
+                (Channel::Roughness, Source::Graph(Box::new(filtered))),
+                (Channel::Metallic, Source::Graph(Box::new(sharp))),
+            ]),
+            projection: projections[0].clone(),
+            ..Default::default()
+        };
+        scaled.insert_layer(0, Layer::new(id, "Scale", LayerKind::Fill(fill), &channels), None, true).unwrap();
+        // the measured rules read the filtered graph nine times (an old document's once), on the GPU as on the CPU
+        let measured = CompositeRules::measured(HeightNormal::Backward);
+        for (rules, (index, projection)) in [CompositeRules::default(), measured, CompositeRules { minified: MinifiedReads::Once, ..measured }]
+            .into_iter()
+            .flat_map(|rules| projections.iter().cloned().enumerate().map(move |projection| (rules, projection)))
+        {
+            scaled.rules = rules;
+            let LayerKind::Fill(fill) = &mut scaled.layers.get_mut(&id).unwrap().kind else { panic!("expected the graph fill") };
+            fill.projection = projection;
+            let inputs = Inputs { project: &scaled, block_scales: scaled.texture_sets[0].block_scales(), ..inputs };
+            prepare_texture_set_graphs(&inputs);
+            let mut program = CompositeProgram::try_compile_inputs(&inputs, None).unwrap();
+            program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+            gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+
+            let mut cpu = Composite::new(&channels, TILE);
+            composite_tiles(&inputs, &mut cpu, &[(0, 0)]);
+            let expected = tile_bytes(&cpu, &baked, texturecraft_core::AoMixing::Multiply, DisplayKind::Orm, 0, 0);
+            let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][1]).unwrap();
+            let sample = ((10 * TILE + 10) * 4) as usize;
+            if index < 2 && rules.minified != MinifiedReads::Nine {
+                assert!(expected[sample + 1].abs_diff(128) <= 2, "the filtered graph should average to gray: {:?}", rules.minified);
+                assert!(expected[sample + 1].abs_diff(expected[sample + 2]) > 100, "the unfiltered graph should keep its contrast");
+            } else if index < 2 {
+                assert!(expected[sample + 1].abs_diff(128) > 30, "the nine reads keep some of the contrast: {}", expected[sample + 1]);
+            }
+            let color = tile_bytes(&cpu, &baked, texturecraft_core::AoMixing::Multiply, DisplayKind::BaseColor, 0, 0);
+            let (_, _, actual_color) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][0]).unwrap();
+            for (at, (gpu, cpu)) in actual.iter().chain(&actual_color).zip(expected.iter().chain(&color)).enumerate() {
+                assert!(gpu.abs_diff(*cpu) <= 2, "scaled graph {index} sample {at}: GPU {gpu}, CPU {cpu}");
+            }
+        }
+    }
+
+    /// A height filter through a grey floating point output takes the content's place, the coverage filtered with it
+    /// ([`texturecraft_core::GraphRef::filters_coverage`]), at any opacity of the effect.
+    #[test]
+    fn a_height_filter_filtering_its_coverage_matches_the_cpu() {
+        use texturecraft_compose::{
+            BakedMaps, GraphStore,
+            display::tile_bytes,
+            eval::{Composite, Inputs, composite_tiles, prepare_texture_set_graphs},
+        };
+        use texturecraft_core::{ChannelBlend, GraphInput, GraphRef};
+
+        let mut gpu = Headless::for_required_tests();
+        let mesh = Arc::new(primitives::plane(1.0, 1));
+        let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, TILE, TILE).unwrap());
+        let mut graphs = GraphStore::default();
+        let quarter = graphs.add_text(concat!(
+            "format 3\nsize 64\nsubgraph fn1\nmeta kind \"function\"\nmeta float32 \"1\"\nnode 2 f_pos\n",
+            "node 3 f_sample_gray a=@2 slot=\"in\" filter=0\nnode 4 f_float v=0.25\nnode 5 f_mul a=@3 b=@4\nnode 1 f_out in=@5\nend\n",
+            "node 1 input idx=0 gray=1\nnode 2 pixel_processor fn=\"fn1\" in=@1\noutput result 2\n"
+        ));
+        for (opacity, height, expected) in [(1.0, 0.8, 0.3 + 0.8 * 0.25 * 0.25), (1.0, -0.8, 0.3 - 0.8 * 0.25 * 0.25), (0.4, 0.8, 0.3 + 0.8 * 0.7 * 0.7)] {
+            let channels = [Channel::Height];
+            let mut project = Project::new("Filtered coverage", "builtin:plane");
+            project.texture_sets.push(TextureSet::new("Plane", 0, TILE));
+            for (value, mode) in [(0.3, BlendMode::Normal), (height, BlendMode::LinearDodge)] {
+                let id = project.alloc_id();
+                let fill = Fill { sources: BTreeMap::from([(Channel::Height, Source::Uniform([value; 3]))]), ..Default::default() };
+                let mut layer = Layer::new(id, "Fill", LayerKind::Fill(fill), &channels);
+                layer.channels.insert(Channel::Height, ChannelBlend { mode, opacity: 1.0 });
+                if mode == BlendMode::LinearDodge {
+                    let mut graph = GraphRef::new(quarter.clone(), "Scale");
+                    graph.inputs.insert(0, GraphInput::Stack { channel: None });
+                    graph.outputs.insert(Channel::Height, "result".into());
+                    graph.float_outputs.insert("result".into());
+                    let mut effect = Effect::new(project.alloc_id(), EffectKind::Graph { graph, projection: Projection::default() });
+                    effect.opacity = opacity;
+                    layer.content_effects.push(effect);
+                }
+                project.insert_layer(0, layer, None, true).unwrap();
+            }
+            let (pixels, baked, images) = (PixelStore::default(), BakedMaps::default(), ImageStore::default());
+            let inputs = Inputs {
+                project: &project,
+                ts: 0,
+                mesh: &mesh,
+                gbuf: &gbuf,
+                pixels: &pixels,
+                baked: &baked,
+                block_scales: project.texture_sets[0].block_scales(),
+                preview: None,
+                images: &images,
+                graphs: &graphs,
+                bounds: mesh.bounds(),
+            };
+            prepare_texture_set_graphs(&inputs);
+            let mut program = CompositeProgram::try_compile_inputs(&inputs, None).unwrap();
+            program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+            let mut cpu = Composite::new(&channels, TILE);
+            composite_tiles(&inputs, &mut cpu, &[(0, 0)]);
+            let value = cpu.value(Channel::Height, 10, 10)[0];
+            assert!((value - expected).abs() < 2e-3, "CPU at opacity {opacity}: {value}, expected {expected}");
+
+            let Some(gpu) = &mut gpu else { continue };
+            gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((TILE, TILE), 0)], 1);
+            gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+            let bytes = tile_bytes(&cpu, &baked, texturecraft_core::AoMixing::Multiply, DisplayKind::Height, 0, 0);
+            let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][DisplayKind::Height as usize]).unwrap();
+            assert_eq!(actual.len(), bytes.len());
+            for (index, (gpu, cpu)) in actual.as_chunks::<8>().0.iter().zip(bytes.as_chunks::<8>().0).enumerate() {
+                let [gpu, cpu] = [gpu, cpu].map(|texel| half::f16::from_le_bytes([texel[0], texel[1]]).to_f32());
+                assert!((gpu - cpu).abs() <= 2e-3, "opacity {opacity}, texel {index}: GPU {gpu}, CPU {cpu}");
+            }
+        }
+    }
+
+    #[test]
     fn authored_material_images_match_cpu_projections_and_decal_coverage() {
         use texturecraft_compose::{
             BakedMaps, ImageRes,
             display::tile_bytes,
             eval::{Composite, Inputs, composite_tiles, mask_image},
         };
-        use texturecraft_core::{Decal, DecalFlip, DecalSymmetry};
+        use texturecraft_core::{Decal, DecalFlip, DecalSymmetry, Falloff, ImagePlacement, PlacedProjection, Repeat, Volume, WarpGrid};
 
         const SIZE: u32 = TILE;
         let Ok(mut gpu) = Headless::new() else { return };
@@ -3390,6 +4112,20 @@ mod procedural_tests {
             symmetry: Some(DecalSymmetry { axis: 0, flip: DecalFlip::V, offset: 0.014 }),
             flip: [true, false],
         };
+        let points = texturecraft_compose::placed::warp::regular_points(3, 3)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .rev()
+            .flatten()
+            .map(|point| texturecraft_core::WarpPoint {
+                tangents: [[-1.0 / 3.0, 0.0, 0.0], [1.0 / 3.0, 0.0, 0.0], [0.0, -1.0 / 3.0, 0.0], [0.0, 1.0 / 3.0, 0.0]],
+                ..*point
+            })
+            .collect();
+        let mut curved = texturecraft_compose::placed::warp::regular_points(3, 3);
+        curved[4].pos = [0.26, -0.16, 0.08];
+        curved[7].pos = [0.1, -0.85, 0.05];
         let projections = [
             Projection::Uv { scale: [1.21, -0.78], rotation: 39.0, offset: [-0.54, 0.16] },
             Projection::Triplanar { scale: 0.63, sharpness: 2.1, offset: [0.14, -0.27, 0.31], uv: Default::default(), projector: Default::default() },
@@ -3401,6 +4137,18 @@ mod procedural_tests {
             Projection::Cylindrical { scale: 2.19, axis: 1, uv: Default::default(), projector: Default::default(), offset: [0.0; 3], angle: 360.0 },
             Projection::Cylindrical { scale: 0.87, axis: 2, uv: Default::default(), projector: Default::default(), offset: [0.0; 3], angle: 360.0 },
             Projection::decal(decal),
+            Projection::Placed(Box::new(PlacedProjection {
+                mode: PlacedMode::Warp { depth: Falloff { on: true, hardness: 0.75 }, grid: WarpGrid { rows: 3, columns: 3, depth: 0.22, points } },
+                volume: Volume { offset: [0.06, 0.024, -0.03], size: [0.85, 0.83, 1.0], rotation: [-86.0, 6.0, 4.0], clip: false },
+                image: ImagePlacement { tiling: [0.85, 1.4], rotation: -23.0, offset: [0.06, 0.09] },
+                repeat: Repeat::None,
+            })),
+            Projection::Placed(Box::new(PlacedProjection {
+                mode: PlacedMode::Warp { depth: Falloff { on: true, hardness: 0.6 }, grid: WarpGrid { rows: 3, columns: 3, depth: 0.35, points: curved } },
+                volume: Volume { offset: [0.03, 0.02, 0.0], size: [0.9, 0.98, 1.1], rotation: [-88.0, 4.0, 1.0], clip: false },
+                image: ImagePlacement { tiling: [1.0, 0.9], rotation: -10.0, offset: [0.12, 0.03] },
+                repeat: Repeat::None,
+            })),
         ];
         let channels = [Channel::BaseColor, Channel::Roughness, Channel::Height, Channel::Normal];
         for projection in projections {
@@ -3439,6 +4187,7 @@ mod procedural_tests {
                 block_scales: project.texture_sets[0].block_scales(),
                 preview: None,
                 images: &images,
+                graphs: texturecraft_compose::GraphStore::empty(),
                 bounds: mesh.bounds(),
             };
             let mut cpu = Composite::new(&channels, SIZE);
@@ -3473,6 +4222,111 @@ mod procedural_tests {
             for (expected, &[r, g, b, a]) in expected.into_iter().zip(actual.as_chunks::<4>().0) {
                 assert!(r.abs_diff(expected) <= 2 && r == g && r == b && a == 255, "{projection:?} mask: GPU {r} vs CPU {expected}");
             }
+        }
+    }
+
+    #[test]
+    fn placed_images_read_bilinear_hq_take_their_footprints_level_as_on_the_cpu() {
+        use texturecraft_compose::{
+            BakedMaps, ImageRes,
+            display::tile_bytes,
+            eval::{Composite, Inputs, composite_tiles, mask_image},
+        };
+        use texturecraft_core::{ImagePlacement, PlacedProjection, Volume};
+
+        const SIZE: u32 = TILE;
+        let Some(mut gpu) = Headless::for_required_tests() else { return };
+        gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((SIZE, SIZE), 0)], 1);
+        let mesh = Arc::new(primitives::plane(1.0, 1));
+        let gbuf = Arc::new(UvGBuffer::new(&mesh, 0, SIZE, SIZE).unwrap());
+
+        // A checker of single texels: read whole each texel picks a light or a dark one, any halved level is one even mix
+        let checker = |light: [f32; 4], dark: [f32; 4]| (0..64 * 64).map(|index| if (index % 64 + index / 64) % 2 == 0 { light } else { dark }).collect();
+        let images = ImageStore::from([
+            ("color".into(), Arc::new(ImageRes::new(64, 64, checker([0.8, 0.6, 0.3, 1.0], [0.1, 0.2, 0.05, 1.0]), true))),
+            ("gray".into(), Arc::new(ImageRes::new(64, 64, checker([0.9, 0.9, 0.9, 1.0], [0.15, 0.15, 0.15, 1.0]), false))),
+        ]);
+
+        // About 8 image texels per surface texel (a UV projection takes its own scale, not the image placement)
+        let tiling = SIZE as f32 / 8.0;
+        let placed = |mode| {
+            Projection::Placed(Box::new(PlacedProjection {
+                mode,
+                volume: Volume::default(),
+                image: ImagePlacement { tiling: [tiling; 2], rotation: 7.0, offset: [0.013, 0.021] },
+                repeat: Default::default(),
+            }))
+        };
+        let projections =
+            [placed(PlacedMode::TriPlanar { hardness: 0.5 }), placed(PlacedMode::Uv { scale: [tiling; 2], rotation: 7.0, offset: [0.013, 0.021] })];
+        let channels = [Channel::BaseColor, Channel::Roughness];
+        let measured = texturecraft_core::CompositeRules::measured(texturecraft_core::HeightNormal::Backward);
+        for (projection, rules) in projections.iter().flat_map(|projection| [Default::default(), measured].map(|rules| (projection.clone(), rules))) {
+            let mut spreads = Vec::new();
+            for filtering in [Filtering::BilinearHq, Filtering::BilinearSharp] {
+                let sampling = Sampling { filtering, ..Sampling::SAVED_BEFORE };
+                let mut project = Project::new("Placed image levels", "builtin:plane");
+                project.rules = rules;
+                project.texture_sets.push(TextureSet::new("Plane", 0, SIZE));
+                let fill = Fill {
+                    sources: BTreeMap::from([(Channel::BaseColor, Source::image("color")), (Channel::Roughness, Source::image("gray"))]),
+                    projection: projection.clone(),
+                    sampling,
+                    ..Fill::default()
+                };
+                let owner = project.alloc_id();
+                let mut layer = Layer::new(owner, "Placed images", LayerKind::Fill(fill), &channels);
+                let mut mask = Mask::new(MaskBackground::Black);
+                let source = Source::image("gray");
+                mask.effects.push(Effect::new(project.alloc_id(), EffectKind::Fill { source, projection: projection.clone(), sampling }));
+                layer.mask = Some(mask);
+                project.insert_layer(0, layer, None, false).unwrap();
+                let pixels = PixelStore::default();
+                let baked = BakedMaps::default();
+                let inputs = Inputs {
+                    project: &project,
+                    ts: 0,
+                    mesh: &mesh,
+                    gbuf: &gbuf,
+                    pixels: &pixels,
+                    baked: &baked,
+                    block_scales: project.texture_sets[0].block_scales(),
+                    preview: None,
+                    images: &images,
+                    graphs: texturecraft_compose::GraphStore::empty(),
+                    bounds: mesh.bounds(),
+                };
+                let mut cpu = Composite::new(&channels, SIZE);
+                composite_tiles(&inputs, &mut cpu, &[(0, 0)]);
+                let mut program = CompositeProgram::try_compile_region(&project, &pixels, 0, None).unwrap();
+                program.set_tile_images(&images);
+                program.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+                gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &program).unwrap();
+                for kind in [DisplayKind::BaseColor, DisplayKind::Orm] {
+                    let expected = tile_bytes(&cpu, &baked, texturecraft_core::AoMixing::Multiply, kind, 0, 0);
+                    let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.display_textures()[0][kind as usize]).unwrap();
+                    assert_eq!(actual.len(), expected.len());
+                    for (index, (gpu, cpu)) in actual.iter().zip(&expected).enumerate() {
+                        assert!(gpu.abs_diff(*cpu) <= 2, "{projection:?} {filtering:?} {kind:?} sample {index}: GPU {gpu}, CPU {cpu}");
+                    }
+                    if kind == DisplayKind::Orm {
+                        let roughness = expected.as_chunks::<4>().0.iter().map(|texel| texel[1]);
+                        spreads.push(roughness.clone().max().unwrap() - roughness.min().unwrap());
+                    }
+                }
+                let expected = mask_image(&inputs, owner, SIZE).unwrap();
+                let mut mask = CompositeProgram::try_compile_mask_preview(&project, &pixels, 0, owner, None, None).unwrap();
+                mask.set_tile_images(&images);
+                mask.set_surface_inputs(&mesh, &gbuf, Some(&baked)).unwrap();
+                gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, 0, &mask).unwrap();
+                let (_, _, actual) = Readback::blocking(&gpu.device, &gpu.queue, gpu.renderer.aux_texture(0).unwrap()).unwrap();
+                assert_eq!(actual.len(), expected.len() * 4);
+                for (expected, &[r, ..]) in expected.into_iter().zip(actual.as_chunks::<4>().0) {
+                    assert!(r.abs_diff(expected) <= 2, "{projection:?} {filtering:?} mask: GPU {r} vs CPU {expected}");
+                }
+            }
+            // Bilinear HQ evens the checker out, the full image keeps its texels apart
+            assert!(spreads[0] <= 3 && spreads[1] > 60, "{projection:?}: roughness spreads {spreads:?}");
         }
     }
 }
@@ -3510,6 +4364,9 @@ mod paint_window_tests {
             id_bake: None,
             display_outputs: 0,
             glossiness: false,
+            measured_blend: false,
+            minified: Default::default(),
+            unit_channels: 0,
             mix_baked_ao: false,
             ambient_occlusion: false,
             seam_crossings: None,

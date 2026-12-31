@@ -8,19 +8,23 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod bvh;
+pub mod gbuffer;
 pub mod primitives;
 pub mod triangle_partition;
 pub mod unwrap;
+mod uv_coverage;
 mod uv_seam;
 mod uv_seam_side;
 
 pub use bvh::{Bvh, Hit};
 pub use craft::mesh_ops::{
-    BaseColor, GBufferLimits, GeomError, MAX_NUMBERED_TRIANGLES, Mesh, NO_TRI, OrbitCamera, Ray, Result, SubMesh, Surface, UvGBuffer, UvMapOptions, camera,
-    gbuffer, mesh, surface_at,
+    BaseColor, GBufferLimits, GeomError, MAX_NUMBERED_TRIANGLES, Mesh, NO_TRI, OrbitCamera, Ray, Result, SubMesh, Surface, UvMapOptions, camera, mesh,
+    surface_at,
 };
+pub use gbuffer::{SharedTexel, UvGBuffer};
 pub use glam;
 pub use triangle_partition::TrianglePartition;
+pub use uv_coverage::{triangle_texels, uv_bary, uv_edge_slack, uv_texel_bounds};
 pub use uv_seam::UvSeam;
 pub use uv_seam_side::UvSeamSide;
 
@@ -32,13 +36,22 @@ pub fn texel_at(uv: glam::Vec2, (width, height): (u32, u32)) -> (u32, u32) {
 
 /// Builds a UV G-buffer without the default resource limits, preserving invalid-size errors.
 pub fn build_uv_gbuffer(mesh: &Mesh, material: usize, width: u32, height: u32) -> Result<UvGBuffer> {
-    UvGBuffer::with_limits(mesh, material, width, height, GBufferLimits::UNLIMITED).map_err(|error| match error {
+    build_shared_uv_gbuffer(mesh, material, width, height, SharedTexel::Last)
+}
+
+/// [`build_uv_gbuffer`] with the rule for texels several surfaces cover.
+pub fn build_shared_uv_gbuffer(mesh: &Mesh, material: usize, width: u32, height: u32, shared: SharedTexel) -> Result<UvGBuffer> {
+    let mut gbuffer = UvGBuffer::with_limits(mesh, material, width, height, GBufferLimits::UNLIMITED).map_err(|error| match error {
         // The shared G-buffer wraps try_reserve errors in Invalid
         GeomError::Invalid(message) if message.starts_with("G-buffer ") && message.ends_with("the memory allocator returned an error") => {
             GeomError::OutOfMemory("UV G-buffer")
         }
         other => other,
-    })
+    })?;
+    if shared == SharedTexel::NearestToOrigin {
+        gbuffer.give_to_nearest(mesh, material)?;
+    }
+    Ok(gbuffer)
 }
 
 #[cfg(test)]

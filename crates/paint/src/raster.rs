@@ -1,12 +1,12 @@
 //! Stamps → stroke alpha in texture space. Every texel whose surface point lies inside a
 //! stamp's oriented volume receives paint, so UV seams are seamless by construction.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use rayon::prelude::*;
 
 use texturecraft_geom::glam::{DVec2, Vec2, Vec3};
-use texturecraft_geom::{Bvh, Mesh, NO_TRI, Surface, UvGBuffer, surface_at};
+use texturecraft_geom::{Bvh, Mesh, NO_TRI, Surface, UvGBuffer, surface_at, uv_bary, uv_edge_slack, uv_texel_bounds};
 use texturecraft_texel::{TILE, TileImage, from_u16, to_u16};
 
 use crate::brush::{Shape, StampBlending};
@@ -35,6 +35,9 @@ pub struct StrokeCanvas {
     /// Clone and smudge: the channel values the stroke carries.
     pub pickup: Option<Pickup>,
     stamp_blending: StampBlending,
+    /// Per texel index, how strongly the strongest stamp so far painted the texel and where on the mesh
+    /// ([`StrokeCanvas::keep_places`]).
+    places: Option<HashMap<u32, (f32, Vec3)>>,
     /// The stamp being added: `(x, y, alpha)` per texel (reused between stamps).
     texels: Vec<(u32, u32, f32)>,
 }
@@ -48,8 +51,23 @@ impl StrokeCanvas {
             limit: None,
             pickup: None,
             stamp_blending: StampBlending::Normal,
+            places: None,
             texels: Vec::new(),
         }
+    }
+
+    /// Keep where on the mesh the world stamps laid from now on reach each texel. Only a mesh whose surfaces share
+    /// texels needs it; on any other nothing is kept.
+    pub fn keep_places(mut self) -> Self {
+        self.places = Some(HashMap::new());
+        self
+    }
+
+    /// The place on the mesh the stroke's strongest stamp painted at texel `(x, y)`, when the canvas keeps places
+    /// ([`StrokeCanvas::keep_places`]). `None` stands for the texel's G-buffer surface.
+    pub fn place(&self, x: u32, y: u32) -> Option<Vec3> {
+        let (_, place) = self.places.as_ref()?.get(&(y * self.alpha.width() + x))?;
+        Some(*place)
     }
 
     pub fn with_stamp_blending(mut self, stamp_blending: StampBlending) -> Self {
@@ -60,7 +78,41 @@ impl StrokeCanvas {
     /// Start over when the canvas is not the size of `gbuf`.
     fn fit(&mut self, gbuf: &UvGBuffer) {
         if (self.alpha.width(), self.alpha.height()) != (gbuf.width, gbuf.height) {
-            *self = StrokeCanvas::new(gbuf.width, gbuf.height).with_stamp_blending(self.stamp_blending);
+            let places = self.places.as_ref().map(|_| HashMap::new());
+            *self = StrokeCanvas { places, ..StrokeCanvas::new(gbuf.width, gbuf.height).with_stamp_blending(self.stamp_blending) };
+        }
+    }
+
+    /// An empty canvas like this one whose stamps are each limited by `factor(self, x, y)` (clamped to 0..1) on the texels
+    /// this one touched, and lay nothing on any other: a stroke laid here first for where it lies, then through a stencil
+    /// ([`crate::stencil`]). Takes the place of a quick mask the canvas has.
+    pub fn limited(self, factor: impl Fn(&StrokeCanvas, u32, u32) -> f32 + Sync) -> StrokeCanvas {
+        let (width, height) = (self.alpha.width(), self.alpha.height());
+        let canvas = &self;
+        let tiles: Vec<((u32, u32), Vec<u16>)> = canvas
+            .dirty
+            .par_iter()
+            .filter_map(|&(tx, ty)| {
+                let mut data = canvas.alpha.tile(tx, ty)?.to_vec();
+                for (i, v) in data.iter_mut().enumerate() {
+                    let (x, y) = (tx * TILE + i as u32 % TILE, ty * TILE + i as u32 / TILE);
+                    if *v == 0 || x >= width || y >= height {
+                        continue;
+                    }
+                    let f = factor(canvas, x, y);
+                    *v = to_u16(if f.is_finite() { f.clamp(0.0, 1.0) } else { 0.0 });
+                }
+                Some(((tx, ty), data))
+            })
+            .collect();
+        let mut limit = TileImage::new(width, height, 1);
+        for ((tx, ty), data) in tiles {
+            limit.set_tile(tx, ty, Some(std::sync::Arc::new(data)));
+        }
+        StrokeCanvas {
+            limit: Some((limit, false)),
+            places: self.places.as_ref().map(|_| HashMap::new()),
+            ..StrokeCanvas::new(width, height).with_stamp_blending(self.stamp_blending)
         }
     }
 
@@ -68,6 +120,14 @@ impl StrokeCanvas {
         let t = (x / TILE, y / TILE);
         self.dirty.insert(t);
         self.recent.insert(t);
+    }
+
+    /// Lays `texels` (`(x, y, alpha)`) as one stamp, "over" what the canvas holds; a canvas not the size of `gbuf`
+    /// starts over first (bands along a path, [`crate::ribbon`]).
+    pub(crate) fn add_texels(&mut self, gbuf: &UvGBuffer, texels: Vec<(u32, u32, f32)>) {
+        self.fit(gbuf);
+        self.texels = texels;
+        self.add_stamp([0.0; 2], None);
     }
 
     /// Blend the gathered stamp texels (stamp center `center` in texels) into the stroke: the
@@ -182,6 +242,89 @@ fn surface_visible(context: &RasterCtx, depth: &EyeDepth, point: Vec3, geometric
     uncertain && ray_reaches_eye(context, depth, allowed_point, geometric_normal, to_eye)
 }
 
+/// Which surfaces in a stamp's volume it reaches, by how far their normal turns from the stamp's.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Facing {
+    /// Surfaces on the stamp's side (TextureCraft's own painting).
+    #[default]
+    Front,
+    /// A smooth fade over the cosine between a texel's normal and the stamp's: everything at `full` and above,
+    /// nothing at `none` and below (`none` < `full`). Off by default; for strokes replayed from an imported project,
+    /// whose brush fades by that angle and not by the view.
+    Fade { full: f32, none: f32 },
+    /// Every surface in the volume, whichever way it faces.
+    Any,
+}
+
+/// How far from a stamp's centre a texel lies, and so which surfaces in its volume it reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Reach {
+    /// The texel's offset laid flat on the stamp's plane, cut off at the stamp's depth (TextureCraft's own painting).
+    #[default]
+    Plane,
+    /// The offset laid flat, on a disc that narrows with the texel's distance from the stamp's plane ([`round_reach`]):
+    /// the tip reaches full width at the stamp's height and closes one radius in front of it and behind it, so a
+    /// surface that falls away from the stamp (a wall past an edge, a sheet behind another) fades out the further off
+    /// it lies. A surface no further than `slack` of its texels off the plane counts as on it, and the ones beyond by
+    /// what is left, so a stamp a few texels wide reaches deeper for its size than a wide one. The stamp's depth is not
+    /// used. Off by default; for strokes replayed from an imported project, whose dabs reach so (measured).
+    Round { slack: f32 },
+    /// The tip thrown on the surfaces as a slide on a screen: each texel read where the ray to it from the `eye` crosses
+    /// the stamp's plane, the cover falling evenly with the way along that ray from the plane to nothing at one radius,
+    /// in front of it and behind it, counted from `slack` of a texel as for [`Reach::Round`]. Without an eye (a view without perspective) the rays run along the stamp's normal.
+    /// The stamp's depth is not used. For strokes replayed from an imported project whose tip faces the camera (measured
+    /// on six projects; at one's own resolution, laid along the normal, a row of small dabs slid off the reference's
+    /// where the surface turns from the view).
+    Fading { eye: Option<Vec3>, slack: f32 },
+}
+
+impl Reach {
+    /// The offset from the stamp's centre at which `position` reads the tip: on the stamp's plane for [`Reach::Fading`],
+    /// the texel's own otherwise.
+    pub fn read_at(self, stamp: &Stamp, position: Vec3) -> Vec3 {
+        let offset = position - stamp.center;
+        let Reach::Fading { eye, .. } = self else { return offset };
+        if let Some(eye) = eye {
+            let (to_plane, to_texel) = ((eye - stamp.center).dot(stamp.normal), (eye - position).dot(stamp.normal));
+            // a texel beside the eye or behind it lies on no ray through the plane
+            if to_plane > 0.0 && to_texel > to_plane * 0.01 {
+                return eye + (position - eye) * (to_plane / to_texel) - stamp.center;
+            }
+        }
+        offset - stamp.normal * offset.dot(stamp.normal)
+    }
+}
+
+/// The disc's width at a height of `x` radii off the stamp's plane is `(1 − x²)` to this power (measured together with
+/// the slack on two whole projects at their own resolutions: 0.87 to 0.9 fit both best).
+const ROUND_REACH_POWER: f32 = 0.87;
+
+/// Half the side of the box a stamp's surfaces are gathered in, in its radii.
+const GATHERED: f32 = 1.42;
+
+/// How far from a stamp's centre a texel lies, as a share of the tip's width at the texel's height (infinite: out of
+/// reach). `offset` goes from the centre to the texel, `normal` is the stamp's unit normal, `radius` its radius. Heights
+/// count from `slack` off the stamp's plane (at most as far as surfaces are gathered).
+pub fn round_reach(offset: Vec3, normal: Vec3, radius: f32, slack: f32) -> f32 {
+    if radius.is_nan() || radius <= 0.0 {
+        return f32::INFINITY;
+    }
+    let along = offset.dot(normal);
+    let flat = (offset - normal * along).length();
+    let height = past_slack(along.abs(), radius, slack) / radius;
+    if height >= 1.0 || height.is_nan() {
+        return f32::INFINITY;
+    }
+    flat / radius * (1.0 - height * height).powf(-ROUND_REACH_POWER)
+}
+
+/// What is left of a `height` off the plane of a stamp of `radius` past `slack` (at most as far as surfaces are gathered).
+fn past_slack(height: f32, radius: f32, slack: f32) -> f32 {
+    let past = height - slack.clamp(0.0, (GATHERED - 1.0) * radius);
+    // a NaN height stays one
+    if past < 0.0 { 0.0 } else { past }
+}
+
 /// What the rasterizer reads.
 pub struct RasterCtx<'a> {
     pub mesh: &'a Mesh,
@@ -195,6 +338,10 @@ pub struct RasterCtx<'a> {
     /// Angle fade from/to in degrees.
     pub angle_fade: (f32, f32),
     pub shape: Shape<'a>,
+    /// Which surfaces a stamp reaches by their turn from its normal ([`Facing::Front`] for painting).
+    pub facing: Facing,
+    /// How far a stamp reaches ([`Reach::Plane`] for painting).
+    pub reach: Reach,
 }
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -218,52 +365,125 @@ pub fn rasterize_with_stencil(canvas: &mut StrokeCanvas, context: &RasterCtx, st
     }
 
     canvas.fit(context.gbuf);
-    let fade_start_cosine = context.angle_fade.1.to_radians().cos();
-    let fade_end_cosine = context.angle_fade.0.to_radians().cos();
-
-    // The camera scale is shared by every candidate texel in this batch
-    let pixels_per_unit = context.depth.map_or(1.0, |depth| {
-        let ndc_per_unit = depth.view_proj.row(1).truncate().length();
-        (depth.height as f32 * ndc_per_unit).max(f32::EPSILON)
-    });
-
+    let scan = Scan::new(context);
     let mut triangles = Vec::new();
     for stamp in stamps {
-        if stamp.radius.is_nan() || stamp.radius <= 0.0 || !stamp.center.is_finite() {
+        if !scan.triangles(stamp, &mut triangles) {
             continue;
         }
-
-        let extent = stamp.world_extent();
-        triangles.clear();
-        context.bvh.query_box(stamp.center - extent, stamp.center + extent, |triangle| triangles.push(triangle));
 
         if let Some(stencil) = stencil.as_deref_mut() {
             let sample = |position, alpha, owner| ProjectedDab::sample(stencil, position, alpha, owner);
-            let parts =
-                scan_triangles(&triangles, |triangle| scan_triangle(context, stamp, triangle, (fade_start_cosine, fade_end_cosine), pixels_per_unit, &sample));
+            let parts = scan.scan(stamp, &triangles, &sample);
             add_projected_stamp(canvas, context, stencil, parts, stamp.source);
-            continue;
+        } else if context.gbuf.shared_surfaces
+            && let Some(mut places) = canvas.places.take()
+        {
+            let mut hits = Vec::new();
+            let center = scan.placed_footprint(stamp, &triangles, &mut hits);
+            for (x, y, (alpha, place)) in hits {
+                canvas.texels.push((x, y, alpha));
+                let kept = places.entry(y * context.gbuf.width + x).or_insert((alpha, place));
+                if alpha > kept.0 {
+                    *kept = (alpha, place);
+                }
+            }
+            canvas.places = Some(places);
+            canvas.add_stamp(center, stamp.source);
+        } else {
+            let center = scan.footprint(stamp, &triangles, &mut canvas.texels);
+            canvas.add_stamp(center, stamp.source);
+        }
+    }
+}
+
+/// The texels one stamp reaches, `(x, y, alpha)` with its shape, flow and fades: what [`rasterize`] lays for it,
+/// without laying it (for tools that use a stamp's texels themselves, such as replayed smudging).
+pub fn footprint(context: &RasterCtx, stamp: &Stamp) -> Vec<(u32, u32, f32)> {
+    let mut texels = Vec::new();
+    let scan = Scan::new(context);
+    let mut triangles = Vec::new();
+    if scan.triangles(stamp, &mut triangles) {
+        scan.footprint(stamp, &triangles, &mut texels);
+    }
+    texels
+}
+
+/// [`footprint`] with the place on the mesh each texel is painted at: where surfaces share a texel, the one the stamp
+/// reaches with the stronger alpha.
+pub fn placed_footprint(context: &RasterCtx, stamp: &Stamp) -> Vec<(u32, u32, (f32, Vec3))> {
+    let mut texels = Vec::new();
+    let scan = Scan::new(context);
+    let mut triangles = Vec::new();
+    if scan.triangles(stamp, &mut triangles) {
+        scan.placed_footprint(stamp, &triangles, &mut texels);
+    }
+    texels
+}
+
+/// What every stamp of a batch shares while its texels are found.
+struct Scan<'c, 'a> {
+    context: &'c RasterCtx<'a>,
+    fade_lo: f32,
+    fade_hi: f32,
+    /// The camera's scale, shared by every candidate texel.
+    pixels_per_unit: f32,
+}
+
+impl<'c, 'a> Scan<'c, 'a> {
+    fn new(context: &'c RasterCtx<'a>) -> Scan<'c, 'a> {
+        let pixels_per_unit = context.depth.map_or(1.0, |depth| {
+            let ndc_per_unit = depth.view_proj.row(1).truncate().length();
+            (depth.height as f32 * ndc_per_unit).max(f32::EPSILON)
+        });
+        Scan { context, fade_lo: context.angle_fade.1.to_radians().cos(), fade_hi: context.angle_fade.0.to_radians().cos(), pixels_per_unit }
+    }
+
+    /// The triangles that may touch the stamp's volume, stored in the scratch buffer
+    fn triangles(&self, stamp: &Stamp, triangles: &mut Vec<u32>) -> bool {
+        let context = self.context;
+        if stamp.radius.is_nan() || stamp.radius <= 0.0 || !stamp.center.is_finite() {
+            return false;
         }
 
-        let parts = scan_triangles(&triangles, |triangle| {
-            scan_triangle(context, stamp, triangle, (fade_start_cosine, fade_end_cosine), pixels_per_unit, &|_, alpha, _| Some(alpha))
-        });
+        let extent = match context.reach {
+            Reach::Plane => stamp.world_extent(),
+            Reach::Round { .. } | Reach::Fading { .. } => Vec3::splat(stamp.radius * stamp.depth.max(1.0) * GATHERED),
+        };
+        triangles.clear();
+        context.bvh.query_box(stamp.center - extent, stamp.center + extent, |triangle| triangles.push(triangle));
 
-        // The footprint texel nearest the stamp center supplies the pickup's center
-        let center = Nearest::center(parts.iter().map(|(_, nearest, _)| nearest), context.gbuf.width);
+        true
+    }
+
+    fn footprint(&self, stamp: &Stamp, triangles: &[u32], texels: &mut Vec<(u32, u32, f32)>) -> [f32; 2] {
+        self.gather(self.scan(stamp, triangles, &|_, alpha, _| Some(alpha)), |alpha| *alpha, texels)
+    }
+
+    fn placed_footprint(&self, stamp: &Stamp, triangles: &[u32], texels: &mut Vec<(u32, u32, (f32, Vec3))>) -> [f32; 2] {
+        self.gather(self.scan(stamp, triangles, &|place, alpha, _| Some((alpha, place))), |(alpha, _)| *alpha, texels)
+    }
+
+    /// Joins a stamp's hits into `texels`, one per texel, and gives its center texel.
+    fn gather<T>(&self, parts: Vec<TriTexels<T>>, alpha: impl Fn(&T) -> f32, texels: &mut Vec<(u32, u32, T)>) -> [f32; 2] {
+        let center = Nearest::center(parts.iter().map(|(_, nearest, _)| nearest), self.context.gbuf.width);
         let mut has_non_owner_coverage = false;
-        for (texels, _, non_owner_coverage) in parts {
+        for (found, _, non_owner_coverage) in parts {
             has_non_owner_coverage |= non_owner_coverage;
-            canvas.texels.extend(texels);
+            texels.extend(found);
         }
 
         if has_non_owner_coverage {
             // Apply the strongest coverage once per texel before blending this stamp
-            canvas.texels.sort_unstable_by(|a, b| (a.1, a.0).cmp(&(b.1, b.0)).then(b.2.total_cmp(&a.2)));
-            canvas.texels.dedup_by_key(|t| (t.0, t.1));
+            texels.sort_unstable_by(|a, b| (a.1, a.0).cmp(&(b.1, b.0)).then_with(|| alpha(&b.2).total_cmp(&alpha(&a.2))));
+            texels.dedup_by_key(|t| (t.0, t.1));
         }
 
-        canvas.add_stamp(center, stamp.source);
+        center
+    }
+
+    fn scan<T: Send>(&self, stamp: &Stamp, triangles: &[u32], sample: &(impl Fn(Vec3, f32, bool) -> Option<T> + Sync)) -> Vec<TriTexels<T>> {
+        scan_triangles(triangles, |triangle| scan_triangle(self.context, stamp, triangle, (self.fade_lo, self.fade_hi), self.pixels_per_unit, sample))
     }
 }
 
@@ -355,15 +575,8 @@ const CENTER_TIE: f32 = 1.0 / 16.0;
 mod nearest;
 use nearest::Nearest;
 
-/// A texel-space triangle with less double area than this (texels squared) has no usable barycentrics.
-const MIN_UV_TRIANGLE_AREA: f64 = 1e-12;
 /// Barycentric tolerance for identifying an indexed edge shared with the owner.
 const SHARED_EDGE_WEIGHT_SLACK: f32 = 1e-6;
-
-/// The G-buffer's edge slack in texels, with room for rounding at the atlas size.
-fn uv_edge_slack(max_side: u32) -> f64 {
-    1e-6 + 8.0 * f64::EPSILON * f64::from(max_side)
-}
 
 fn scan_triangle<T>(
     context: &RasterCtx,
@@ -389,7 +602,17 @@ fn scan_triangle<T>(
     // Stamp radius in texels on this triangle: texel area over world area
     let uv_area = (*uv_b - *uv_a).perp_dot(*uv_c - *uv_a).abs() * width as f32 * height as f32;
     let world_area = world_cross.length();
-    let shape = context.shape.at_radius(stamp.radius * (uv_area / world_area).sqrt());
+    // A step of one texel across and down on this triangle, in stamp coordinates
+    let texel_size = Vec2::new(width as f32, height as f32);
+    let (uv_first, uv_second) = ((*uv_b - *uv_a) * texel_size, (*uv_c - *uv_a) * texel_size);
+    let (edge_first, edge_second) = (*position_b - *position_a, *position_c - *position_a);
+    let turn = uv_first.perp_dot(uv_second);
+    let steps = [(edge_first * uv_second.y - edge_second * uv_first.y) / turn, (edge_second * uv_first.x - edge_first * uv_second.x) / turn]
+        .map(|step| Vec2::new(step.dot(stamp.tangent), step.dot(stamp.bitangent)) / stamp.radius);
+    let shape = context.shape.at_steps(stamp.radius * (uv_area / world_area).sqrt(), steps);
+
+    // A texel's side on this triangle in world units
+    let texel_side = if uv_area > 0.0 { (world_area / uv_area).sqrt() } else { 0.0 };
 
     // The center's tie allowance in squared world units
     let tie = if uv_area > 0.0 { CENTER_TIE * world_area / uv_area } else { 0.0 };
@@ -428,16 +651,48 @@ fn scan_triangle<T>(
             let b0 = 1.0 - b1 - b2;
             let position = *position_a * b0 + *position_b * b1 + *position_c * b2;
             let offset = position - stamp.center;
-            let local_x = offset.dot(stamp.tangent) / stamp.radius;
-            let local_y = offset.dot(stamp.bitangent) / stamp.radius;
-            if local_x * local_x + local_y * local_y > 2.0 || offset.dot(stamp.normal).abs() > stamp.radius * stamp.depth {
+            let read_at = context.reach.read_at(stamp, position);
+            let mut local_x = read_at.dot(stamp.tangent) / stamp.radius;
+            let mut local_y = read_at.dot(stamp.bitangent) / stamp.radius;
+            let flat_squared = local_x * local_x + local_y * local_y;
+            // the round reach is never shorter than the flat one, so this bound holds for both
+            if flat_squared > 2.0 {
                 continue;
+            }
+
+            if context.reach == Reach::Plane && offset.dot(stamp.normal).abs() > stamp.radius * stamp.depth {
+                continue;
+            }
+
+            let height_fade = match context.reach {
+                Reach::Fading { slack, .. } => 1.0 - past_slack(offset.distance(read_at), stamp.radius, slack * texel_side) / stamp.radius,
+                _ => 1.0,
+            };
+            if height_fade.is_nan() || height_fade <= 0.0 {
+                continue;
+            }
+
+            let normal = (*normal_a * b0 + *normal_b * b1 + *normal_c * b2).try_normalize().unwrap_or(stamp.normal);
+            if let Reach::Round { slack } = context.reach {
+                // the tip is read at that distance, in the offset's direction on the stamp's plane
+                let distance = round_reach(offset, stamp.normal, stamp.radius, slack * texel_side);
+                if distance.is_nan() || distance * distance > 2.0 {
+                    continue;
+                }
+                let flat = flat_squared.sqrt();
+                let scale = if flat > 1e-6 { distance / flat } else { 1.0 };
+                local_x *= scale;
+                local_y *= scale;
             }
 
             center.add(u64::from(y) * u64::from(width) + u64::from(x), offset.length_squared(), tie);
 
-            let normal = (*normal_a * b0 + *normal_b * b1 + *normal_c * b2).try_normalize().unwrap_or(stamp.normal);
-            if normal.dot(stamp.normal) <= 0.0 {
+            let turn = match context.facing {
+                Facing::Front if normal.dot(stamp.normal) <= 0.0 => continue,
+                Facing::Front | Facing::Any => 1.0,
+                Facing::Fade { full, none } => smoothstep(none, full, normal.dot(stamp.normal)),
+            };
+            if turn <= 0.0 {
                 continue;
             }
 
@@ -459,7 +714,7 @@ fn scan_triangle<T>(
             }
 
             let fade = if context.backface_culling { smoothstep(fade_start_cosine, fade_end_cosine, facing) } else { 1.0 };
-            let alpha = shape.sample(local_x, local_y, stamp.hardness, stamp.seed) * stamp.flow * fade;
+            let alpha = shape.sample(local_x, local_y, stamp.hardness, stamp.seed) * stamp.flow * fade * turn * height_fade;
             if alpha > 0.0
                 && let Some(hit) = sample(position, alpha, owner == triangle)
             {
@@ -479,62 +734,6 @@ fn shares_texel_edge(mesh: &Mesh, owner: u32, vertices: [usize; 3], [second_weig
     let weights = [1.0 - second_weight - third_weight, second_weight, third_weight];
     let mut unshared_weights = vertices.into_iter().zip(weights).filter_map(|(vertex, weight)| (!owner_vertices.contains(&vertex)).then_some(weight));
     matches!((unshared_weights.next(), unshared_weights.next()), (Some(weight), None) if weight.abs() <= SHARED_EDGE_WEIGHT_SLACK)
-}
-
-/// Barycentric weights of vertices 1 and 2, with the G-buffer's texel-space coverage rule.
-fn uv_bary([first, second, third]: [DVec2; 3], (x, y): (u32, u32), max_slack: f64) -> Option<[f32; 2]> {
-    let area = (second - first).perp_dot(third - first);
-    if !area.is_finite() || area.abs() < MIN_UV_TRIANGLE_AREA {
-        return None;
-    }
-
-    let center = DVec2::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
-    let edges = [(second, third), (third, first), (first, second)];
-    let weights = edges.map(|(start, end)| (end - start).perp_dot(center - start) * area.signum());
-    if weights.iter().all(|&weight| weight >= 0.0) {
-        return Some([(weights[1] / area.abs()) as f32, (weights[2] / area.abs()) as f32]);
-    }
-
-    let lengths = edges.map(|(start, end)| (end - start).length());
-    let longest_edge = lengths.into_iter().fold(0.0, f64::max);
-    // Limit the slack to a thousandth of the smallest height of a thin triangle
-    let slack = max_slack.min(1e-3 * (area.abs() / longest_edge));
-    if weights.into_iter().zip(lengths).any(|(weight, length)| weight < -slack * length) {
-        return None;
-    }
-
-    // Slack follows the edge segments and stops at their ends
-    let mut nearest = None;
-    let mut nearest_distance = slack;
-    for (index, (start, end)) in edges.into_iter().enumerate() {
-        let edge = end - start;
-        let length = lengths[index];
-        let along = (center - start).dot(edge);
-        let (fraction, distance) = if along <= 0.0 {
-            (0.0, (center - start).length())
-        } else if (center - end).dot(edge) >= 0.0 {
-            (1.0, (center - end).length())
-        } else {
-            (along / (length * length), weights[index].abs() / length)
-        };
-        if distance <= nearest_distance {
-            let mut bary = [0.0; 3];
-            bary[(index + 1) % 3] = (1.0 - fraction) as f32;
-            bary[(index + 2) % 3] = fraction as f32;
-            nearest = Some([bary[1], bary[2]]);
-            nearest_distance = distance;
-        }
-    }
-
-    nearest
-}
-
-fn uv_texel_bounds([a, b, c]: [Vec2; 3], (width, height): (u32, u32)) -> (u32, u32, u32, u32) {
-    let size = DVec2::new(f64::from(width), f64::from(height));
-    let reach = 2.0 * uv_edge_slack(width.max(height));
-    let low = (a.min(b).min(c).as_dvec2() * size - 0.5 - reach).ceil().max(DVec2::ZERO).as_uvec2();
-    let high = ((a.max(b).max(c).as_dvec2() * size - 0.5 + reach).floor() + 1.0).clamp(DVec2::ZERO, size).as_uvec2();
-    (low.x, low.y, high.x, high.y)
 }
 
 /// Fill texels whose G-buffer owner is one of the selected triangles.
@@ -727,14 +926,105 @@ pub struct UvStamp {
     pub source: Option<StampSource>,
 }
 
+impl UvStamp {
+    /// This stamp as a stamp on the mesh, at the surface under its centre: its texture's x and up as the tip's axes
+    /// (turned by its angle), its radius `world_per_uv` mesh units per unit of texture. For laying a 2D-view stamp
+    /// where only the mesh can say where it goes, such as a symmetry copy. `None` off the texture set.
+    pub fn on_mesh(&self, mesh: &Mesh, gbuf: &UvGBuffer, world_per_uv: f32) -> Option<Stamp> {
+        self.placed(mesh, gbuf, world_per_uv, |_, along_u, up| (along_u, up))
+    }
+
+    /// [`UvStamp::on_mesh`] with the mesh's own tangent there, interpolated between the vertices, as the tip's x: it
+    /// turns from the texture's where neighbouring triangles' textures run differently. The tip reads in the texture
+    /// as it lies there, on a mirrored island too.
+    pub fn along_tangent(&self, mesh: &Mesh, gbuf: &UvGBuffer, world_per_uv: f32) -> Option<Stamp> {
+        self.placed(mesh, gbuf, world_per_uv, |surface, _, up| {
+            let across = surface.nrm.cross(surface.tangent.truncate());
+            (surface.tangent.truncate(), if across.dot(up) < 0.0 { -across } else { across })
+        })
+    }
+
+    /// The stamp on the mesh: `axes` gives the unturned tip's x and up from the surface there and the texture's own.
+    fn placed(&self, mesh: &Mesh, gbuf: &UvGBuffer, world_per_uv: f32, axes: impl Fn(&Surface, Vec3, Vec3) -> (Vec3, Vec3)) -> Option<Stamp> {
+        let (w, h) = (gbuf.width, gbuf.height);
+        let (x, y) = (self.center.x * w as f32, self.center.y * h as f32);
+        if !(x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32) {
+            return None;
+        }
+        let i = y as usize * w as usize + x as usize;
+        let surface = gbuf.surface(mesh, i)?;
+        let triangle = *gbuf.tri.get(i)?;
+        let [a, b, c] = mesh.tri(triangle as usize)?;
+        let (pa, pb, pc) = (mesh.positions.get(a)?, mesh.positions.get(b)?, mesh.positions.get(c)?);
+        let (ua, ub, uc) = (mesh.uvs.get(a)?, mesh.uvs.get(b)?, mesh.uvs.get(c)?);
+        // the surface's change along the texture's u and v
+        let (e1, e2, d1, d2) = (*pb - *pa, *pc - *pa, *ub - *ua, *uc - *ua);
+        let det = d1.perp_dot(d2);
+        if det.abs() < f32::MIN_POSITIVE {
+            return None;
+        }
+        let along_u = (e1 * d2.y - e2 * d1.y) / det;
+        let along_v = (e2 * d1.x - e1 * d2.x) / det;
+        let normal = surface.nrm.try_normalize()?;
+        let flat = |v: Vec3| (v - normal * normal.dot(v)).try_normalize();
+        // texel rows run down: the tip's up is against v
+        let (right, up) = axes(&surface, along_u, -along_v);
+        let (right, up) = (flat(right)?, flat(up)?);
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        let tangent = (right * cos + up * sin).try_normalize()?;
+        let side = if normal.cross(right).dot(up) < 0.0 { -1.0 } else { 1.0 };
+        let radius = self.radius * world_per_uv;
+        // the surface is the one under the texel's middle, the centre anywhere within the texel
+        let (du, dv) = (self.center.x - (x.floor() + 0.5) / w as f32, self.center.y - (y.floor() + 0.5) / h as f32);
+        (radius.is_finite() && radius > 0.0).then_some(Stamp {
+            center: surface.pos + along_u * du + along_v * dv,
+            normal,
+            tangent,
+            bitangent: normal.cross(tangent) * side,
+            radius,
+            flow: self.flow,
+            hardness: self.hardness,
+            depth: 1.0,
+            seed: self.seed,
+            source: self.source,
+        })
+    }
+}
+
 /// Accumulate UV-space stamps into `canvas` (only texels covered by the texture set).
 pub fn rasterize_uv(canvas: &mut StrokeCanvas, gbuf: &UvGBuffer, shape: Shape, stamps: &[UvStamp]) {
+    lay_uv(canvas, gbuf, shape, stamps, true);
+}
+
+/// [`rasterize_uv`] over every texel a stamp reaches, on the UV islands or between them: a brush in the 2D view of
+/// an imported project paints the texture itself, so a filter that reads a painted mask finds the paint past the
+/// islands' borders.
+pub fn rasterize_uv_unclipped(canvas: &mut StrokeCanvas, gbuf: &UvGBuffer, shape: Shape, stamps: &[UvStamp]) {
+    lay_uv(canvas, gbuf, shape, stamps, false);
+}
+
+fn lay_uv(canvas: &mut StrokeCanvas, gbuf: &UvGBuffer, shape: Shape, stamps: &[UvStamp], islands_only: bool) {
     canvas.fit(gbuf);
     for stamp in stamps {
-        if let Some(center) = uv_stamp_texels(&mut canvas.texels, gbuf, shape, stamp) {
+        if let Some(center) = uv_stamp_texels(&mut canvas.texels, gbuf, shape, stamp, islands_only) {
             canvas.add_stamp(center, stamp.source);
         }
     }
+}
+
+/// The texels one UV-space stamp reaches, `(x, y, alpha)`: what [`rasterize_uv`] lays for it, without laying it.
+pub fn footprint_uv(gbuf: &UvGBuffer, shape: Shape, stamp: &UvStamp) -> Vec<(u32, u32, f32)> {
+    let mut texels = Vec::new();
+    uv_stamp_texels(&mut texels, gbuf, shape, stamp, true);
+    texels
+}
+
+/// [`footprint_uv`] over every texel the stamp reaches, on the UV islands or between them: what
+/// [`rasterize_uv_unclipped`] lays.
+pub fn footprint_uv_unclipped(gbuf: &UvGBuffer, shape: Shape, stamp: &UvStamp) -> Vec<(u32, u32, f32)> {
+    let mut texels = Vec::new();
+    uv_stamp_texels(&mut texels, gbuf, shape, stamp, false);
+    texels
 }
 
 /// Smudge one mixed-resolution UV dab. Every tile part reads from the same pre-dab canvas.
@@ -744,7 +1034,7 @@ pub fn rasterize_uv_smudge(canvas: &mut StrokeCanvas, gbuf: &UvGBuffer, shape: S
 
     let painted = pickup.dab(&mut canvas.alpha, source, canvas.stamp_blending, |gather| {
         for part in parts {
-            let Some(center) = uv_stamp_texels(&mut canvas.texels, gbuf, shape, &part) else { continue };
+            let Some(center) = uv_stamp_texels(&mut canvas.texels, gbuf, shape, &part, true) else { continue };
 
             limit_stamp(&mut canvas.texels, canvas.limit.as_ref());
             gather(&canvas.texels, center);
@@ -760,7 +1050,9 @@ pub fn rasterize_uv_smudge(canvas: &mut StrokeCanvas, gbuf: &UvGBuffer, shape: S
     canvas.pickup = Some(pickup);
 }
 
-fn uv_stamp_texels(texels: &mut Vec<(u32, u32, f32)>, gbuf: &UvGBuffer, shape: Shape, stamp: &UvStamp) -> Option<[f32; 2]> {
+/// Appends the texels `stamp` reaches to `texels` (on the texture set's islands only, when `islands_only`); its centre
+/// in texels, `None` for a stamp that is no stamp.
+fn uv_stamp_texels(texels: &mut Vec<(u32, u32, f32)>, gbuf: &UvGBuffer, shape: Shape, stamp: &UvStamp, islands_only: bool) -> Option<[f32; 2]> {
     if stamp.radius.is_nan() || stamp.radius <= 0.0 || !stamp.center.is_finite() {
         return None;
     }
@@ -774,10 +1066,10 @@ fn uv_stamp_texels(texels: &mut Vec<(u32, u32, f32)>, gbuf: &UvGBuffer, shape: S
     let y0 = ((cy - reach).floor() as u32).max(top);
     let y1 = ((cy + reach).ceil() as u32).min(height).min(bottom);
     let (sin, cos) = stamp.angle.to_radians().sin_cos();
-    let shape = shape.at_radius(radius);
+    let shape = shape.at_steps(radius, [Vec2::new(cos, -sin) / radius, Vec2::new(-sin, -cos) / radius]);
     for y in y0..y1 {
         for x in x0..x1 {
-            if gbuf.tri.get((y * width + x) as usize).copied().unwrap_or(NO_TRI) == NO_TRI {
+            if islands_only && gbuf.tri.get((y * width + x) as usize).copied().unwrap_or(NO_TRI) == NO_TRI {
                 continue;
             }
 
@@ -880,6 +1172,8 @@ mod tests {
             backface_culling: false,
             angle_fade: (89.0, 90.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
         let stamp = Stamp {
             center: Vec3::new(0.0, 0.03, 0.0),
@@ -925,6 +1219,8 @@ mod tests {
             backface_culling: true,
             angle_fade: (89.0, 90.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
         let point = Vec3::ZERO;
         let to_eye = (camera.eye() - point).normalize();
@@ -956,6 +1252,8 @@ mod tests {
             backface_culling: true,
             angle_fade: (89.0, 90.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
         let point = Vec3::new(1.0, 0.0, 0.0);
         let to_eye = (camera.eye() - point).normalize();
@@ -982,6 +1280,8 @@ mod tests {
             backface_culling: false,
             angle_fade: (89.0, 90.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
         let to_eye = -camera.forward();
         let behind = context.eye + to_eye;
@@ -1044,6 +1344,8 @@ mod tests {
             backface_culling: culling,
             angle_fade: (89.0, 90.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
         let stamp =
             Stamp { center, normal: Vec3::Y, tangent: Vec3::X, bitangent: Vec3::Z, radius, flow: 1.0, hardness: 0.9, depth: 1.0, seed: 0, source: None };
@@ -1173,6 +1475,8 @@ mod tests {
             backface_culling: false,
             angle_fade: (89.0, 90.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
 
         // A silhouette normal is perpendicular to the direction from the surface to the eye
@@ -1228,6 +1532,35 @@ mod tests {
     }
 
     #[test]
+    fn a_2d_view_stamp_lies_along_the_meshs_tangent_or_the_textures_u() {
+        // a wall facing +Z with the texture's u along x, or against it, its stored tangents turned by 10° at one side only
+        for flip in [1.0f32, -1.0] {
+            let p = |x: f32, y: f32| Vec3::new(x, y, 0.0);
+            let uv = |x: f32, y: f32| Vec2::new(0.5 + flip * (x - 0.5), 1.0 - y);
+            let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+            let mut m = Mesh::from_parts(
+                corners.map(|(x, y)| p(x, y)).to_vec(),
+                Some(vec![Vec3::Z; 4]),
+                corners.map(|(x, y)| uv(x, y)).to_vec(),
+                vec![0, 1, 2, 0, 2, 3],
+                "m",
+            )
+            .unwrap();
+            let (sin, cos) = 10f32.to_radians().sin_cos();
+            m.tangents = corners.map(|(x, _)| if x > 0.5 { Vec3::new(flip * cos, sin, 0.0) } else { Vec3::X * flip }.extend(flip)).to_vec();
+            let gbuf = UvGBuffer::new(&m, 0, 64, 64).unwrap();
+            let stamp = |angle| UvStamp { clip: None, center: uv(0.75, 0.5), radius: 0.1, angle, flow: 1.0, hardness: 1.0, seed: 0, source: None };
+            let turn = |v: Vec3| (v.y).atan2(v.x * flip).to_degrees();
+            let (flat, along) = (stamp(0.0).on_mesh(&m, &gbuf, 1.0).unwrap(), stamp(0.0).along_tangent(&m, &gbuf, 1.0).unwrap());
+            assert!(turn(flat.tangent).abs() < 0.01 && (turn(along.tangent) - 7.5).abs() < 0.3, "{flip}: {} {}", turn(flat.tangent), turn(along.tangent));
+            assert_eq!(flat.center, along.center);
+            assert!(flat.bitangent.y > 0.99 && along.bitangent.y > 0.98, "up as the texture shows it, on a mirrored island too");
+            let turned = stamp(30.0).along_tangent(&m, &gbuf, 1.0).unwrap();
+            assert!((turn(turned.tangent) - 37.5).abs() < 0.3, "{flip}: {}", turn(turned.tangent));
+        }
+    }
+
+    #[test]
     fn one_stamp_on_a_plane_paints_a_disc() {
         let mesh = primitives::plane(2.0, 8);
         let bvh = Bvh::new(&mesh);
@@ -1243,6 +1576,8 @@ mod tests {
             backface_culling: true,
             angle_fade: (70.0, 85.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
         let stamp = Stamp {
             center: Vec3::ZERO,
@@ -1273,6 +1608,264 @@ mod tests {
         rasterize(&mut underside, &below, &[stamp]);
 
         assert!(underside.dirty.is_empty());
+
+        // its footprint is what it lays
+        let texels = footprint(&context, &stamp);
+        assert!(!texels.is_empty());
+        assert!(texels.iter().all(|&(x, y, a)| (from_u16(canvas.alpha.get(x, y)[0]) - a.min(1.0)).abs() < 1e-4));
+        let uv = UvStamp {
+            clip: None,
+            center: texturecraft_geom::glam::Vec2::splat(0.5),
+            radius: 0.125,
+            angle: 0.0,
+            flow: 0.5,
+            hardness: 0.9,
+            seed: 0,
+            source: None,
+        };
+        let mut c3 = StrokeCanvas::new(128, 128);
+        rasterize_uv(&mut c3, &uv_buffer, context.shape, &[uv]);
+        let texels = footprint_uv(&uv_buffer, context.shape, &uv);
+        assert!(!texels.is_empty() && texels.iter().all(|&(x, y, a)| (from_u16(c3.alpha.get(x, y)[0]) - a).abs() < 1e-4));
+    }
+
+    #[test]
+    fn facing_fades_or_reaches_surfaces_turned_from_the_stamp() {
+        // a folded strip: the left half faces +Y, the right half turns down to face +X (a wall at x = 0)
+        let mut m = primitives::plane(2.0, 16);
+        for (p, n) in m.positions.iter_mut().zip(m.normals.iter_mut()) {
+            if p.x > 0.0 {
+                *p = Vec3::new(0.0, -p.x, p.z);
+                *n = Vec3::X;
+            }
+        }
+        let bvh = Bvh::new(&m);
+        let g = UvGBuffer::new(&m, 0, 128, 128).unwrap();
+        let ctx = |facing| RasterCtx {
+            mesh: &m,
+            bvh: &bvh,
+            gbuf: &g,
+            material: 0,
+            depth: None,
+            eye: Vec3::new(1.0, 5.0, 0.0),
+            backface_culling: false,
+            angle_fade: (70.0, 85.0),
+            shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing,
+            reach: Reach::Plane,
+        };
+        // a stamp on the fold, facing up: the wall turns a quarter from it (cosine 0)
+        let st = Stamp {
+            center: Vec3::new(0.0, 0.0, 0.0),
+            normal: Vec3::Y,
+            tangent: Vec3::X,
+            bitangent: Vec3::Z,
+            radius: 0.6,
+            flow: 1.0,
+            hardness: 0.9,
+            depth: 1.0,
+            seed: 0,
+            source: None,
+        };
+        let wall = |facing| {
+            let mut c = StrokeCanvas::new(128, 128);
+            rasterize(&mut c, &ctx(facing), &[st]);
+            // a wall texel a quarter below the fold (past the triangles whose normals blend across it), and a floor
+            // texel as far the other way
+            (from_u16(c.alpha.get(64 + 16, 64)[0]), from_u16(c.alpha.get(64 - 16, 64)[0]))
+        };
+        let (front, floor) = wall(Facing::Front);
+        assert_eq!(front, 0.0, "a quarter turn is not on the stamp's side");
+        assert!(floor > 0.9);
+        let (half, floor) = wall(Facing::Fade { full: 0.25, none: -0.25 });
+        assert!((half - 0.5).abs() < 0.05 && floor > 0.9, "cosine 0 sits halfway through the fade: {half}");
+        let (none, _) = wall(Facing::Fade { full: 1.0, none: 0.5 });
+        assert_eq!(none, 0.0);
+        assert!(wall(Facing::Any).0 > 0.9);
+    }
+
+    #[test]
+    fn round_reach_narrows_with_the_height_off_the_stamp() {
+        let n = Vec3::Z;
+        let reach = |x: f32, height: f32| round_reach(Vec3::new(x, 0.0, height), n, 0.5, 0.0);
+        // on the stamp's plane it is the flat offset, whatever the direction
+        assert!((reach(0.25, 0.0) - 0.5).abs() < 1e-6);
+        assert!((round_reach(Vec3::new(0.15, 0.2, 0.0), n, 0.5, 0.0) - 0.5).abs() < 1e-6);
+        // half a radius off, in front or behind, the same offset lies nearer the rim: 0.5 / 0.75^0.87
+        for height in [-0.25, 0.25] {
+            assert!((reach(0.25, height) - 0.642_183).abs() < 1e-4, "{}", reach(0.25, height));
+        }
+        // straight under the centre stays at the centre until a radius off, which is out of reach
+        assert!(reach(0.0, -0.45) < 1e-6);
+        assert!(reach(0.0, -0.5).is_infinite() && reach(0.1, 0.6).is_infinite());
+        // no radius, no reach (and no panic on hostile values)
+        for radius in [0.0, -1.0, f32::NAN] {
+            assert!(round_reach(Vec3::X, n, radius, 0.1).is_infinite());
+        }
+        assert!(round_reach(Vec3::splat(f32::NAN), n, 1.0, 0.1).is_infinite(), "a hostile offset reaches nothing");
+    }
+
+    #[test]
+    fn round_reach_counts_heights_from_its_slack() {
+        let reach = |height: f32, slack: f32| round_reach(Vec3::new(0.25, 0.0, height), Vec3::Z, 0.5, slack);
+        // within the slack it is the flat offset, beyond it the height counts from there, in front and behind
+        assert!((reach(0.1, 0.1) - 0.5).abs() < 1e-6 && (reach(-0.05, 0.1) - 0.5).abs() < 1e-6);
+        for side in [-1.0, 1.0] {
+            assert!((reach(side * 0.35, 0.1) - reach(side * 0.25, 0.0)).abs() < 1e-5);
+        }
+        // a surface over a radius off is reached by as much, but never further than surfaces are gathered
+        assert!(reach(-0.55, 0.0).is_infinite() && reach(-0.55, 0.1).is_finite() && reach(-0.61, 0.1).is_infinite());
+        assert!(reach(-0.7, 9.0).is_finite() && reach(-0.72, 9.0).is_infinite());
+        assert!((reach(0.25, -1.0) - reach(0.25, 0.0)).abs() < 1e-6, "a negative slack takes nothing");
+    }
+
+    #[test]
+    fn a_coarse_texture_is_reached_deeper_than_a_fine_one() {
+        // the wall lies 1.1 radii behind the stamp: with three quarters of a texel of slack it is reached where the
+        // texels are over 0.13 radii wide
+        let radius = 0.2;
+        let m = primitives::plane(2.0, 4);
+        let bvh = Bvh::new(&m);
+        let stamp = Stamp {
+            center: Vec3::Y * 1.1 * radius,
+            normal: Vec3::Y,
+            tangent: Vec3::X,
+            bitangent: Vec3::Z,
+            radius,
+            flow: 1.0,
+            hardness: 1.0,
+            depth: 1.0,
+            seed: 0,
+            source: None,
+        };
+        let laid = |side: u32, reach: Reach| {
+            let g = UvGBuffer::new(&m, 0, side, side).unwrap();
+            let ctx = RasterCtx {
+                mesh: &m,
+                bvh: &bvh,
+                gbuf: &g,
+                material: 0,
+                depth: None,
+                eye: Vec3::Y * 5.0,
+                backface_culling: false,
+                angle_fade: (90.0, 90.0),
+                shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+                facing: Facing::Any,
+                reach,
+            };
+            footprint(&ctx, &stamp).iter().map(|(_, _, cover)| cover).sum::<f32>()
+        };
+        // 2 units over 32 texels: 0.31 radii a texel; over 128 texels: 0.08
+        for reach in [|slack| Reach::Round { slack }, |slack| Reach::Fading { eye: None, slack }] {
+            assert!(laid(32, reach(0.75)) > 0.5, "{}", laid(32, reach(0.75)));
+            assert_eq!((laid(32, reach(0.0)), laid(128, reach(0.75))), (0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn round_reach_fades_down_a_wall_past_an_edge() {
+        // a wall falling away square to the painted face, 0.4 radii from the stamp: the tip fades out with the depth
+        let down = |depth: f32| round_reach(Vec3::new(0.4, 0.0, -depth), Vec3::Z, 1.0, 0.0);
+        let steps = [0.0, 0.2, 0.4, 0.6, 0.8].map(down);
+        assert!(steps.windows(2).all(|pair| pair[0] < pair[1]), "{steps:?}");
+        assert!((steps[0] - 0.4).abs() < 1e-6 && steps[4] > 0.9, "{steps:?}");
+    }
+
+    #[test]
+    fn round_and_fading_reach_fade_a_sheet_behind_and_plane_reach_does_not() {
+        // two 2 × 2 sheets facing +Y, one `gap` under the other; the top on the left half of the texture, the bottom on the right
+        let radius = 0.4;
+        let gap = 0.5 * radius;
+        let mut m = primitives::plane(2.0, 16);
+        let mut under = m.clone();
+        for uv in &mut m.uvs {
+            uv.x *= 0.5;
+        }
+        for (p, uv) in under.positions.iter_mut().zip(under.uvs.iter_mut()) {
+            p.y = -gap;
+            uv.x = 0.5 + uv.x * 0.5;
+        }
+        under.materials.clear();
+        under.submeshes.clear();
+        m.append(&under).unwrap();
+        let count = m.indices.len() as u32;
+        if let Some(s) = m.submeshes.first_mut() {
+            s.count = count;
+        }
+        let bvh = Bvh::new(&m);
+        let g = UvGBuffer::new(&m, 0, 256, 128).unwrap();
+        let st = Stamp {
+            center: Vec3::ZERO,
+            normal: Vec3::Y,
+            tangent: Vec3::X,
+            bitangent: Vec3::Z,
+            radius,
+            flow: 1.0,
+            hardness: 0.5,
+            depth: 1.0,
+            seed: 0,
+            source: None,
+        };
+        let laid = |reach| {
+            let ctx = RasterCtx {
+                mesh: &m,
+                bvh: &bvh,
+                gbuf: &g,
+                material: 0,
+                depth: None,
+                eye: Vec3::new(0.0, 5.0, 0.0),
+                backface_culling: false,
+                angle_fade: (90.0, 90.0),
+                shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+                facing: Facing::Any,
+                reach,
+            };
+            let mut c = StrokeCanvas::new(256, 128);
+            rasterize(&mut c, &ctx, &[st]);
+            let sum = |x0: u32| (x0..x0 + 128).flat_map(|x| (0..128).map(move |y| (x, y))).map(|(x, y)| from_u16(c.alpha.get(x, y)[0])).sum::<f32>();
+            // the top sheet, the sheet behind, and a texel of the sheet behind about 0.6 radii off the centre (15 texels of 64 per unit)
+            (sum(0), sum(128), from_u16(c.alpha.get(128 + 64, 64 + 15)[0]))
+        };
+        let (top_plane, under_plane, side_plane) = laid(Reach::Plane);
+        let (top_round, under_round, side_round) = laid(Reach::Round { slack: 0.0 });
+        assert!((top_plane - top_round).abs() < 1e-3 * top_plane, "the dab's own surface is the same: {top_plane} vs {top_round}");
+        assert!((under_plane - top_plane).abs() < 0.02 * top_plane, "the plane reach lays the same disc on the sheet behind");
+        assert!(under_round < 0.8 * under_plane && under_round > 0.0, "the sheet behind fades: {under_round} vs {under_plane}");
+        let (top_fading, under_fading, side_fading) = laid(Reach::Fading { eye: None, slack: 0.0 });
+        assert!((top_plane - top_fading).abs() < 1e-3 * top_plane, "the dab's own surface is the same: {top_plane} vs {top_fading}");
+        assert!((under_fading - 0.5 * under_plane).abs() < 0.01 * under_plane, "half a radius off, half the cover: {under_fading} vs {under_plane}");
+        assert!((side_fading - 0.5 * side_plane).abs() < 1e-3, "at every offset: {side_fading} vs {side_plane}");
+        assert!(side_round < side_plane, "off the centre the sheet behind nears the rim: {side_round} vs {side_plane}");
+        assert_eq!(Reach::default(), Reach::Plane);
+    }
+
+    #[test]
+    fn fading_reach_reads_the_tip_along_the_rays_from_the_eye() {
+        let stamp = Stamp {
+            center: Vec3::ZERO,
+            normal: Vec3::Y,
+            tangent: Vec3::X,
+            bitangent: Vec3::Z,
+            radius: 1.0,
+            flow: 1.0,
+            hardness: 1.0,
+            depth: 1.0,
+            seed: 0,
+            source: None,
+        };
+        let eye = Some(Vec3::Y * 4.0);
+        let read = |eye, at| Reach::Fading { eye, slack: 0.0 }.read_at(&stamp, at);
+        // on the plane every texel reads its own place
+        assert!((read(eye, Vec3::X * 0.5) - Vec3::X * 0.5).length() < 1e-6);
+        // a unit behind it, five from the eye, the ray crossed the plane at four fifths of the way; in front it goes on
+        assert!((read(eye, Vec3::new(0.5, -1.0, 0.0)) - Vec3::X * 0.4).length() < 1e-6);
+        assert!((read(eye, Vec3::new(0.3, 1.0, 0.3)) - Vec3::new(0.4, 0.0, 0.4)).length() < 1e-6);
+        // without an eye, beside it, behind it and with one behind the stamp: straight along the normal
+        for (eye, height) in [(None, -1.0), (eye, 4.0), (eye, 9.0), (Some(Vec3::Y * -4.0), -1.0)] {
+            assert!((read(eye, Vec3::new(0.5, height, 0.0)) - Vec3::X * 0.5).length() < 1e-6, "{eye:?} {height}");
+        }
+        // the other reaches take the texel's own offset
+        assert_eq!(Reach::Plane.read_at(&stamp, Vec3::splat(0.5)), Vec3::splat(0.5));
     }
 
     /// A mesh part mapped to the same UVs as another part (a mirrored/symmetric model): a
@@ -1320,6 +1913,8 @@ mod tests {
                 backface_culling: true,
                 angle_fade: (70.0, 85.0),
                 shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+                facing: Facing::Front,
+                reach: Reach::Plane,
             }
         }
 
@@ -1370,6 +1965,8 @@ mod tests {
             backface_culling: true,
             angle_fade: (70.0, 85.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
         let (fade_hi, fade_lo) = (70.0f32.to_radians().cos(), 85.0f32.to_radians().cos());
 
@@ -1460,6 +2057,8 @@ mod tests {
                 backface_culling: true,
                 angle_fade: (70.0, 85.0),
                 shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+                facing: Facing::Front,
+                reach: Reach::Plane,
             };
             let mut canvas = StrokeCanvas::new(128, 128);
 
@@ -1512,6 +2111,8 @@ mod tests {
                 backface_culling: true,
                 angle_fade: (70.0, 85.0),
                 shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+                facing: Facing::Front,
+                reach: Reach::Plane,
             };
             let mut canvas = StrokeCanvas::new(256, 256);
 
@@ -1558,6 +2159,8 @@ mod tests {
             backface_culling: false,
             angle_fade: (70.0, 85.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
         let mut canvas = StrokeCanvas::new(SIZE, SIZE);
 
@@ -1595,6 +2198,8 @@ mod tests {
             backface_culling: false,
             angle_fade: (70.0, 85.0),
             shape: Shape::new(crate::BrushAlpha::Round, None, None, Default::default()),
+            facing: Facing::Front,
+            reach: Reach::Plane,
         };
         let image = std::sync::Arc::new(ImageRes::new(1, 1, vec![[1.0, 0.0, 0.0, 0.5]], false));
         let stamp = Stamp {

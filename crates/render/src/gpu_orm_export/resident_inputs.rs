@@ -7,7 +7,7 @@ use super::CHANNEL_COUNT;
 pub(super) struct ResidentInputs {
     pub(super) size: (u32, u32),
     pub(super) channels: [Option<TileIdentity>; CHANNEL_COUNT],
-    pub(super) bake: Option<Weak<Vec<f32>>>,
+    pub(super) bake: Option<Weak<texturecraft_compose::Texels>>,
     pub(super) tiles: wgpu::Buffer,
     pub(super) occlusion: wgpu::Buffer,
 }

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use texturecraft_compose::{BakedMaps, ImageRes};
+use texturecraft_compose::{BakedMaps, ImageRes, Texels};
 use texturecraft_core::{BakedMap, BlockScales};
 
 /// What [`crate::Renderer::draw_aux_view`] draws into a texture set's aux texture.
@@ -10,7 +10,7 @@ pub enum AuxSource {
     Fill([u8; 4]),
     /// A baked map's texels (`components` floats each, `width` texels a row) placed over the
     /// texture set through its block scales, as [`crate::mesh_maps::mesh_map_rgba`] places them
-    MeshMap { data: Arc<Vec<f32>>, components: usize, width: u32, block_scales: BlockScales },
+    MeshMap { data: Arc<Texels>, components: usize, width: u32, block_scales: BlockScales },
     /// An image stretched over the texture set, bilinear (the "Other..." image view)
     Image(Arc<ImageRes>),
     /// An image a color selection reads as its ID mask: each view texel shows the image texel

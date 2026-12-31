@@ -7,7 +7,13 @@ fn content_over(content: vec4<f32>, source: vec4<f32>, effect: Operation, channe
     var blended = source.rgb;
     if content.a > 0.0 {
         let mode = u32(effect.balance.z);
-        if channel == 0u || (channel >= 7u && channel <= 11u) {
+        if measured_blend {
+            blended = layer_blended_color(mode, content.rgb, source.rgb, channel);
+            // The mode acts only as far as something is below (compose/src/eval.rs `over_comps`)
+            if mode != 1u {
+                blended = mix(source.rgb, blended, min(content.a, 1.0));
+            }
+        } else if group_color_slot(channel) {
             blended = blend_rgb(mode, content.rgb, source.rgb);
         } else {
             blended = vec3(blend_scalar(mode, content.x, source.x));
@@ -93,7 +99,7 @@ fn content_apply(layer: Operation, texel: LayerTexel, count: u32, sampled: vec4<
     var content = stack_value;
     let fetch = !content_base && !stack_fetched && is_extended_effect(effect.ids.y) && effect.effects.w != 0u;
     if content_base || fetch || is_fill_opcode(effect.ids.y) {
-        let source = sampled;
+        var source = sampled;
         if fetch {
             effect_input_cache = source;
             stack_fetched = true;
@@ -102,6 +108,22 @@ fn content_apply(layer: Operation, texel: LayerTexel, count: u32, sampled: vec4<
 
         if content_base {
             content_base = false;
+            if content_passthrough {
+                let previous = content_previous;
+                if measured_blend {
+                    let empty = empty_channel(layer.ids.x);
+                    var straight = empty;
+                    if previous.a > 0.0 {
+                        straight = (previous.rgb - empty * (1.0 - previous.a)) / previous.a;
+                    }
+                    var addition = layer;
+                    addition.low.w = 1.0;
+                    addition.balance.z = 0.0;
+                    source = content_over(vec4(straight, previous.a), source, addition, layer.ids.x);
+                } else {
+                    source = vec4(mix(previous.rgb, source.rgb, clamp(source.a, 0.0, 1.0)), 1.0);
+                }
+            }
             stack_value = source;
             if source.a <= 0.0 && layer.spatial.w == 0u {
                 stack_value = vec4(0.0);
@@ -111,7 +133,17 @@ fn content_apply(layer: Operation, texel: LayerTexel, count: u32, sampled: vec4<
             return;
         }
 
-        content = content_over(content, source, effect, layer.ids.x);
+        // A graph reading the stack can preserve the current layer coverage.
+        if effect.ids.y == IMAGE_SOURCE_OPCODE && is_graph_image(effect.ids.w) && effect.procedural.x == 1u {
+            source.a = content.a;
+        }
+        // One filtering the coverage too takes the content's place
+        if effect.ids.y == IMAGE_SOURCE_OPCODE && is_graph_image(effect.ids.w) && effect.procedural.x == 3u {
+            let coverage = mix(content.a, source.a, effect.low.w);
+            content = vec4(content_over(content, vec4(source.rgb, 1.0), effect, layer.ids.x).rgb, coverage);
+        } else {
+            content = content_over(content, source, effect, layer.ids.x);
+        }
     } else if is_extended_effect(effect.ids.y) {
         content = extended_content_effect(effect, content, layer.ids.x, texel);
     } else if effect.ids.y != 39u {

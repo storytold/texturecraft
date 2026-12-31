@@ -260,9 +260,9 @@ pub(super) fn shader_sources(flags: ShaderFlags) -> [&'static str; 9] {
         if !flags.projection {
             ""
         } else if flags.projection_uv_images {
-            "const PROJECTION_FILLS: bool = true;\nfn projection_fill_value(layer: Operation, uv: vec2<f32>, surface: Surface) -> vec4<f32> { return p1_uv_image_fill(layer, uv); }"
+            "const PROJECTION_FILLS: bool = true;\nfn projection_fill_value(layer: Operation, uv: vec2<f32>, surface: Surface, with_alpha: bool) -> vec4<f32> { return p1_uv_image_fill(layer, uv, with_alpha); }"
         } else {
-            "const PROJECTION_FILLS: bool = true;\nfn projection_fill_value(layer: Operation, uv: vec2<f32>, surface: Surface) -> vec4<f32> { return p1_projected_fill(layer, uv, surface); }"
+            "const PROJECTION_FILLS: bool = true;\nfn projection_fill_value(layer: Operation, uv: vec2<f32>, surface: Surface, with_alpha: bool) -> vec4<f32> { return p1_projected_fill(layer, uv, surface, with_alpha); }"
         },
         pick(flags.point, point::WGSL, point::WGSL_STUB),
         pick(flags.stack, stack::WGSL, stack::WGSL_STUB),
@@ -514,6 +514,7 @@ mod tests {
         pixels.masks.insert(mask_paint, mask_pixels);
 
         let inputs = Inputs {
+            graphs: texturecraft_compose::GraphStore::empty(),
             project: &cpu_project,
             ts: 0,
             mesh: &mesh,
@@ -641,6 +642,7 @@ mod tests {
             }
             pixels.masks.insert(mask_paint, mask_pixels);
             let inputs = Inputs {
+                graphs: texturecraft_compose::GraphStore::empty(),
                 project: &cpu_project,
                 ts: 0,
                 mesh: &mesh,
@@ -1036,9 +1038,9 @@ mod tests {
         // Exercise both bake row blocks and the fallback for missing height
         let texels = (SIZE * SIZE) as usize;
         let mut baked = BakedMaps { resolution: SIZE, ..Default::default() };
-        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; texels]));
+        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; texels].into()));
         let without_height = baked.clone();
-        baked.maps.insert(BakedMap::Height, Arc::new(vec![0.4; texels]));
+        baked.maps.insert(BakedMap::Height, Arc::new(vec![0.4; texels].into()));
         for (selector, maps, expected) in [(7, &baked, 0.4), (8, &baked, 0.7), (7, &without_height, 0.25), (8, &without_height, 0.7)] {
             let mut program = build(selector, 0.0, 0.0);
             inputs(&plane, &mut program, Some(maps));
@@ -1113,8 +1115,8 @@ mod tests {
         use texturecraft_core::{BakedMap, Effect, PbrValidate};
 
         let mut baked = BakedMaps { resolution: 4, ..Default::default() };
-        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; 16]));
-        baked.maps.insert(BakedMap::Height, Arc::new(vec![0.4; 16]));
+        baked.maps.insert(BakedMap::AmbientOcclusion, Arc::new(vec![0.7; 16].into()));
+        baked.maps.insert(BakedMap::Height, Arc::new(vec![0.4; 16].into()));
         let plain = super::super::BakedInputs::new(&baked, false).unwrap().unwrap();
         assert!(plain.blocks() == 1 && plain.uniform_words() == [0, 0] && plain.rows.iter().all(Option::is_none));
         let rows = super::super::BakedInputs::new(&baked, true).unwrap().unwrap();

@@ -104,7 +104,7 @@ fn a_skew_stroke_rebakes_only_its_box_and_the_box_matches_a_whole_bake() {
     execute(&mut session, "bake.run", &json!({ "maps": ["position"], "dilation": 2 })).unwrap();
     execute(&mut session, "bake.autoRebake", &json!({ "map": "position" })).unwrap();
     assert!(session.auto_rebake_painted().is_empty(), "nothing painted since the bake");
-    let before = session.baked(0).unwrap().maps[&BakedMap::Position].clone();
+    let before = session.baked(0).unwrap().maps[&BakedMap::Position].to_f32().into_owned();
 
     execute(&mut session, "bake.skew.paint", &json!({ "points": [[0.3, 0.3], [0.4, 0.35]], "radius": 0.05, "size": 64 })).unwrap();
     let painted: Vec<_> = session.auto_rebake_painted().into_iter().map(|(set, map, _, _)| (set, map)).collect();
@@ -122,7 +122,8 @@ fn a_skew_stroke_rebakes_only_its_box_and_the_box_matches_a_whole_bake() {
     let width = output.resolution as usize;
     assert!(((region.max.0 - region.min.0) as usize) < width / 2, "the box is far smaller than the map: {region:?}");
     let components = BakedMap::Position.components();
-    let pixels = output.maps[&BakedMap::Position].chunks(components).zip(before.chunks(components)).zip(whole.chunks(components));
+    let rebaked = output.maps[&BakedMap::Position].to_f32();
+    let pixels = rebaked.chunks(components).zip(before.chunks(components)).zip(whole.chunks(components));
     let mut changed = 0;
     for (index, ((rebaked, kept), baked_whole)) in pixels.enumerate() {
         assert_eq!(rebaked, baked_whole, "texel {index} matches a whole bake");

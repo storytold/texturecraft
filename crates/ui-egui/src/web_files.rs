@@ -113,6 +113,9 @@ pub(crate) fn use_environment(app: &mut TextureCraftApp, name: &str) {
 /// Import an image as a project resource, or replace the session with a `.tcraft` project or a
 /// mesh file's bytes, after asking to save unsaved changes (errors become toasts).
 pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
+    if crate::import_ui::active(app) {
+        return;
+    }
     let path = std::path::Path::new(name);
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if (IMAGE_EXTS.contains(&ext.as_str()) || MATERIAL_EXTS.contains(&ext.as_str())) && !app.session.project_open {
@@ -142,7 +145,11 @@ pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
     if crate::windows::ask_to_save(app, crate::state::Unsaved::Load(name.into(), bytes.clone())) {
         return;
     }
-
+    // a project file of the reference app is converted, behind the import's notice
+    if ext == texturecraft_engine::import_cmds::PROJECT_EXT {
+        crate::import_ui::ask(app, texturecraft_engine::import_cmds::ImportTask::bytes(name, std::sync::Arc::unwrap_or_clone(bytes)));
+        return;
+    }
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled");
     let next = if ext == PROJECT_EXT { Session::from_project_bytes(&bytes) } else { Session::from_mesh_bytes(name, &bytes, MESH_RESOLUTION, stem) };
     match next {
@@ -196,6 +203,10 @@ fn is_image_path(path: &std::path::Path) -> bool {
 
 /// The files the window's drop target took in this pass. A desktop file is a path; a browser file carries its bytes.
 pub(crate) fn dropped_files(app: &mut TextureCraftApp, policy: DropPolicy, files: &OsFiles) {
+    if crate::import_ui::active(app) {
+        return;
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     if app.loading() {
         refuse_drop_while_loading(app);
@@ -302,7 +313,7 @@ use texturecraft_engine::shader_parameters::shader_parameters_sidecar;
 
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    download, export_mesh, export_textures, import_bake_mesh, import_environment, import_images, import_material, open, open_sample_project,
+    download, export_mesh, export_textures, import_bake_mesh, import_environment, import_images, import_material, import_project, open, open_sample_project,
     pick_new_project_mesh, save_project, sync_unsaved, unsaved,
 };
 
@@ -340,6 +351,12 @@ mod web {
     /// File > Open Sample Project: choose a saved TextureCraft project.
     pub fn open_sample_project(app: &mut TextureCraftApp) {
         app.ask_contents(PickRequest::open("project").filter(tr("TextureCraft project"), &[PROJECT_EXT]), Bound::App, load_all);
+    }
+
+    /// File › Import project: pick a project file to convert; it loads on a later frame and asks with the notice.
+    pub fn import_project(app: &mut TextureCraftApp) {
+        let request = PickRequest::open("project").filter(tr("Project to convert"), &[texturecraft_engine::import_cmds::PROJECT_EXT]);
+        app.ask_contents(request, Bound::App, load_all);
     }
 
     /// File › Import material: pick materials; they add as layers on a later frame.

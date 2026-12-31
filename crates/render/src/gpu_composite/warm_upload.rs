@@ -120,7 +120,7 @@ mod tests {
                 budget_bytes,
                 budget_bytes,
                 |device, queue, budget| {
-                    let input = IdBake { size: [2, 1], data: Arc::new(vec![1.0; 6]) };
+                    let input = IdBake { size: [2, 1], data: Arc::new(vec![1.0; 6].into()) };
                     Ok(UploadedInput::IdBake(0, IdBakeCache::upload(device, queue, &input, Some(budget), false)?))
                 },
                 || {},
@@ -212,7 +212,7 @@ mod tests {
             64,
             64,
             move |device, queue, budget| {
-                let input = IdBake { size: [2, 1], data: Arc::new(vec![1.0; 6]) };
+                let input = IdBake { size: [2, 1], data: Arc::new(vec![1.0; 6].into()) };
                 let cache = IdBakeCache::upload(device, queue, &input, Some(budget), false)?;
                 ready.send(()).unwrap();
                 next.recv().unwrap();
@@ -252,7 +252,7 @@ mod tests {
     fn a_background_upload_over_the_pending_limit_never_blocks_the_device() {
         let Some(gpu) = oracle::headless() else { return };
         let (width, height) = (2048, 3000);
-        let input = IdBake { size: [width, height], data: Arc::new(vec![0.5; (width * height * 3) as usize]) };
+        let input = IdBake { size: [width, height], data: Arc::new(vec![0.5; (width * height * 3) as usize].into()) };
         let budget = UploadBudget::new(u64::MAX, u64::MAX);
         crate::gpu_composite::UPLOAD_WAITS.set(0);
 

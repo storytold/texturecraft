@@ -91,6 +91,7 @@ pub const CATALOG: &[Item] = &[
     sub("File", "Recent Projects", "Clear", "ui.recent.clear", None),
     sep("File"),
     it("File", "Open Sample Project", "project.sample", None),
+    it("File", "Import Project", "file.importProject", None),
     sep("File"),
     it("File", "Close", "file.close", Some(texturecraft_engine::file_cmds::close_shortcut(cfg!(target_os = "macos")))),
     sep("File"),
@@ -320,6 +321,11 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     // PLAN: chrome-w7's keymap `RETIRED_IDS` is the one alias table; read it here once it is `pub(crate)`
     let id = if id == "ui.hideUi" { TOGGLE_PANELS } else { id };
     if !enabled(app, id) {
+        return;
+    }
+
+    // the import's windows hold the project until the converted one opens
+    if crate::import_ui::active(app) && id != "ui.quit" {
         return;
     }
 
@@ -643,7 +649,9 @@ pub(crate) fn run_fired(app: &mut TextureCraftApp, ctx: &egui::Context, fired: V
         queue
     };
 
-    for fired in fired {
+    // The import owns the input: only Quit reaches the previous project
+    let importing = crate::import_ui::active(app);
+    for fired in fired.into_iter().filter(|fired| !importing || fired.command.id.as_str() == "ui.quit") {
         run_fired_command(app, ctx, &fired, over_layers);
     }
 }

@@ -11,6 +11,8 @@ pub(crate) use device_variants::DeviceVariants;
 mod tests {
     use std::collections::HashMap;
 
+    use texturecraft_core::MinifiedReads;
+
     use super::super::packages::ShaderFlags;
     use super::pipeline_features::PipelineFeatures;
     use crate::gpu_composite::{GpuCompositor, oracle};
@@ -46,9 +48,14 @@ mod tests {
             tile_generator: true,
             authored_images: true,
             built_in_image_fills: true,
+            placed_uv: true,
+            graph_prefilter: true,
+            curved_warp: true,
             mask_preview: false,
             thumb: 0,
             extended_blend_modes: true,
+            measured_blend: true,
+            minified: MinifiedReads::Nine,
             generators: true,
             generator_controls: true,
             curvature: true,

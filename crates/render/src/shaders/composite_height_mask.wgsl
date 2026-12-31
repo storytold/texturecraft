@@ -5,7 +5,7 @@ fn mask_height_op(layer: Operation, mask: f32) -> u32 {
         return 0u;
     }
 
-    return layer.constraints.y;
+    return layer.constraints.y & ~PASSTHROUGH_STACK;
 }
 
 // Apply height contrast with zero height when there was no source

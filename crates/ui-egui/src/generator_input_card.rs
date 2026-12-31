@@ -40,6 +40,7 @@ pub(crate) fn input_card(app: &mut TextureCraftApp, ui: &mut Ui, (layer, id): (L
         (Some(Source::Image { .. } | Source::ImageTiles { .. }), _) => trf("Image: {name}", &[("name", &image_name.map_or("", String::as_str))]),
         (Some(Source::Anchor { anchor, channel, .. }), _) => anchor_label(app, *anchor, *channel),
         (Some(Source::Procedural { .. }), _) => tr("Procedural").to_string(),
+        (Some(Source::Graph(graph)), _) => trf("Graph: {name}", &[("name", &graph.name)]),
     };
 
     // A mesh map input reading its baked map shows the map's data colour; an unbaked one keeps the empty well
@@ -76,7 +77,7 @@ pub(crate) fn input_card(app: &mut TextureCraftApp, ui: &mut Ui, (layer, id): (L
 
     // A mesh map input goes back to its map with its reset part; an image slot empties with its clear part while it holds something
     let map_slot = matches!(slot, GeneratorInputSlot::Map(_));
-    let current = source.map(|source| source_choice(&app.session, source));
+    let current = source.and_then(|source| source_choice(&app.session, source));
     let mut shown = current.clone();
     let thumbs = &app.thumbs;
     let card = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
@@ -106,7 +107,7 @@ pub(crate) fn input_card(app: &mut TextureCraftApp, ui: &mut Ui, (layer, id): (L
         app.run("effect.set", json!({"effect": id, "input": input, "inputBaked": true}));
     }
     match picker.picked.filter(|choice| match (source, &current) {
-        (Some(source), Some(current)) => replaces_source(source, current, choice),
+        (Some(source), Some(current)) => replaces_source(source, Some(current), choice),
         _ => current.is_none(),
     }) {
         Some(SourceChoice::Uniform) => {

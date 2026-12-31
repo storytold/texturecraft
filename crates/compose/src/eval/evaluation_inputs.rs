@@ -2,14 +2,16 @@ use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use texturecraft_core::{FillSymmetry, Filter, LayerId, PreparedGradient, Project, Projection, Sampling, TileGrid, udim_at};
+use texturecraft_core::{Channel, FillSymmetry, Filter, GraphRef, LayerId, PreparedGradient, Project, Projection, Sampling, TileGrid, udim_at};
 use texturecraft_geom::glam::Vec2;
 
 use super::Inputs;
+use super::outside::Outside;
 use crate::ProjectorDepthCache;
 use crate::environment_sh::EnvironmentSh;
 use crate::fill_depth::FillDepth;
 use crate::generator_maps::GeneratorMaps;
+use crate::graphs::Cooked;
 use crate::pattern::mesh_frame;
 use crate::projector_depth_cache::ViewDepth;
 use crate::projector_view::ProjectorView;
@@ -28,9 +30,22 @@ pub(super) struct EvaluationInputs<'a> {
     pub(super) anchor_maps: HashMap<(LayerId, usize), GeneratorMaps>,
     gradients: Mutex<HashMap<usize, Arc<PreparedGradient>>>,
     field_geometry: OnceLock<u64>,
+    /// The cooks of graphs made from what only the compositor knows ([`super::cooked_by_compositor`]), by use and graph
+    /// address (the borrowed project keeps them for this evaluation): their inputs are drawn and hashed once, not again
+    /// for each tile plan.
+    static_cooks: StaticCooks,
     /// The project is the session's own stack as the viewport composites it, not one cut down (a histogram's, a thumbnail's, a solo layer's)
     session_stack: bool,
+    /// The stacks under a graph filter evaluated with an earlier channel of the same layer, kept for the channels still to
+    /// come ([`super::batched_stack_region`])
+    pub(super) stack_batches: Mutex<HashMap<super::StackBatchKey, super::StackRegion>>,
+    /// What a graph filter gave on those channels, cooked alongside the first ([`super::graph_region`])
+    pub(super) graph_batches: Mutex<HashMap<super::StackBatchKey, super::GraphRegion>>,
+    /// What the texels outside the UV islands show the graphs reading the stack, with the texels evaluated it is for
+    outside: Mutex<Option<(Vec<bool>, Arc<Outside>)>>,
 }
+
+type StaticCooks = Mutex<HashMap<(LayerId, Option<Channel>, usize), Option<Arc<Cooked>>>>;
 
 impl<'a> EvaluationInputs<'a> {
     pub(super) fn new(inputs: &'a Inputs<'a>, projectors: &'a ProjectorDepthCache) -> Self {
@@ -47,7 +62,11 @@ impl<'a> EvaluationInputs<'a> {
             anchor_maps: HashMap::new(),
             gradients: Mutex::default(),
             field_geometry: OnceLock::new(),
+            static_cooks: Mutex::default(),
             session_stack: false,
+            stack_batches: Mutex::default(),
+            graph_batches: Mutex::default(),
+            outside: Mutex::default(),
         }
     }
 
@@ -82,6 +101,17 @@ impl<'a> EvaluationInputs<'a> {
     /// Whether the project evaluated is the session's own stack (see [`EvaluationInputs::of_the_session_stack`])
     pub(super) fn is_session_stack(&self) -> bool {
         self.session_stack
+    }
+
+    /// The whole texture's [`Outside`] kept by [`EvaluationInputs::keep_outside`], when it was made for the same `evaluated` texels
+    pub(super) fn kept_outside(&self, evaluated: &[bool]) -> Option<Arc<Outside>> {
+        let kept = self.outside.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.as_ref().filter(|(texels, _)| texels == evaluated).map(|(_, outside)| outside.clone())
+    }
+
+    /// Keep `outside` for the filters still to come: they read the same islands
+    pub(super) fn keep_outside(&self, evaluated: Vec<bool>, outside: &Arc<Outside>) {
+        *self.outside.lock().unwrap_or_else(PoisonError::into_inner) = Some((evaluated, outside.clone()));
     }
 
     /// The whole-map fields share one fingerprint of the sampled geometry and layout
@@ -140,6 +170,21 @@ impl<'a> EvaluationInputs<'a> {
         let depth = self.projectors.get(self.mesh, key);
         depth_maps.push((key, depth.clone()));
         depth
+    }
+
+    /// [`Inputs::static_cook`], once per evaluation for a graph whose cook the compositor makes.
+    pub(super) fn static_cook(&self, id: LayerId, channel: Option<Channel>, g: &GraphRef, projection: &Projection) -> Option<Arc<Cooked>> {
+        let tiles = self.tile_grid.map_or(1, |grid| grid.cols * grid.rows);
+        if !super::cooked_by_compositor(g, projection, tiles) {
+            return self.inputs.static_cook(id, channel, g, projection);
+        }
+        let key = (id, channel, std::ptr::from_ref(g) as usize);
+        if let Some(cooked) = self.static_cooks.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
+            return cooked.clone();
+        }
+        let cooked = self.inputs.static_cook(id, channel, g, projection);
+        self.static_cooks.lock().unwrap_or_else(PoisonError::into_inner).insert(key, cooked.clone());
+        cooked
     }
 
     pub(super) fn gradient(&self, filter: &'a Filter) -> Option<Arc<PreparedGradient>> {

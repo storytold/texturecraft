@@ -48,7 +48,7 @@ fn orm_export_streams_the_same_png_with_coverage_seam_padding_or_device_fallback
     let mesh = primitives::plane(1.0, 1);
     let partition = TrianglePartition::new(&mesh, 0, |_, _| Vec::<u32>::new());
     let seams = SeamPaddingInput::new(vec![UvSeam { sides: [left, right] }], &triangles, partition);
-    let baked = BakedMaps { resolution: SIDE_TEXELS, maps: [(BakedMap::AmbientOcclusion, Arc::new(vec![0.4; coverage.len()]))].into() };
+    let baked = BakedMaps { resolution: SIDE_TEXELS, maps: [(BakedMap::AmbientOcclusion, Arc::new(vec![0.4; coverage.len()].into()))].into() };
     let input = ExportInput { project: &project, ts: 0, composite: &composite, baked: &baked, coverage: &coverage, seams: Some(&seams), mesh_name: "plane" };
 
     let mut preset = texturecraft_formats::builtin_preset("glTF PBR Metal Roughness").unwrap();

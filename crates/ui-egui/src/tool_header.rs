@@ -129,7 +129,7 @@ fn geometry_tool_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     let (layer_id, masked) = (layer.id.0, layer.geometry_mask.is_some());
 
     for part in texturecraft_engine::set_cmds::parts(&app.session, ts) {
-        let shown = layer.geometry_mask.as_ref().is_none_or(|mask| mask.contains(&part));
+        let shown = layer.geometry_mask.as_ref().is_none_or(|mask| mask.includes_part(&part));
         Row::new().show(ui, |ui, _| {
             // The eye and the muted name both say a part is hidden, so colour is not the only sign
             let (icon, state) = if shown { ("eye", tr("Shown")) } else { ("eye_off", tr("Hidden")) };

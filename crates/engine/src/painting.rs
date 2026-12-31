@@ -41,7 +41,7 @@ fn clone_view_offset(layout: &texturecraft_core::BlockScales, source: [f32; 2], 
 
 impl Session {
     pub fn pick(&self, screen: Vec2, viewport: Vec2) -> Option<SurfaceHit> {
-        let ctx = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &self.camera, viewport };
+        let ctx = PickCtx { mesh: &self.mesh, bvh: &self.bvh, camera: &self.camera, viewport, near: None };
         let sets = &self.doc.project.texture_sets;
         if sets.iter().all(|set| set.visible) {
             pick(&ctx, screen)
@@ -71,6 +71,11 @@ impl Session {
         // Painting an instance paints its source unless its own mask overrides the mask
         let p = &self.doc.project;
         let id = if self.target == StackTarget::Mask { p.mask_owner(id) } else { p.content_layer(id).map_or(id, |l| l.id) };
+        let owner = match self.target {
+            StackTarget::Effect(e) => p.effect(e).map_or(id, |(owner, _)| owner),
+            _ => id,
+        };
+        crate::lock_cmds::refuse_locked(p, owner)?;
         match self.target {
             StackTarget::Content => {
                 let l = self.doc.project.layer(id)?;
@@ -189,6 +194,7 @@ impl Session {
             pixels: Default::default(),
             baked: self.doc.baked.get(&ts).cloned().unwrap_or_default(),
             images: Default::default(),
+            graphs: Default::default(),
         };
         Some(Pickup::from_snapshot(PickupMode::Clone { offset: [0; 2] }, snapshot, self.caches.get(ts)?.gbuf.clone(), values.keys().copied()))
     }
@@ -338,6 +344,7 @@ impl Session {
                 pixels: before.pixels.clone(),
                 baked: before.baked.get(&ts).cloned().unwrap_or_default(),
                 images: self.images.clone(),
+                graphs: before.graphs.clone(),
             };
 
             let mut pickup = match (&layer_source, mask_owner, smudge_target) {
@@ -745,7 +752,7 @@ impl Session {
         let Some(active) = self.stroke.as_mut().filter(|s| !s.releasing) else { return false };
         let Some(cache) = self.caches.get_mut(active.ts) else { return false };
         let material = self.doc.project.texture_sets.get(active.ts).map(|set| set.material).unwrap_or(0);
-        let pick_context = PickCtx { mesh: &self.mesh, bvh: &active.bvh, camera: &active.camera, viewport: active.viewport };
+        let pick_context = PickCtx { mesh: &self.mesh, bvh: &active.bvh, camera: &active.camera, viewport: active.viewport, near: None };
         let stamps = add(&mut active.stroke, &pick_context);
         let hit = active.stroke.last_hit().is_some();
 
@@ -768,6 +775,8 @@ impl Session {
                 active.library_alpha.as_deref(),
                 active.stroke.settings.alpha_params,
             ),
+            facing: texturecraft_paint::Facing::Front,
+            reach: texturecraft_paint::Reach::Plane,
         };
 
         if let Some(device) = &mut active.device {
@@ -808,7 +817,7 @@ impl Session {
             return;
         };
 
-        let gbuf = self.caches.get(ts).map(|c| c.gbuf.clone());
+        let gbuf = self.caches.get(ts).map(|c| c.gbuf().clone());
         let pixels = &self.doc.pixels;
         let mut staging = std::mem::take(&mut stroke.staging);
         with_commit_source(stroke, gbuf.as_deref(), &self.mesh, &recent, None, |src| match paint_target {
@@ -1056,13 +1065,12 @@ impl Session {
             self.path_tiles.extend(stroke.canvas.dirty.iter().copied());
         }
 
-        let gbuf = self.caches.get(stroke.ts).map(|c| c.gbuf.clone());
+        let gbuf = self.caches.get(stroke.ts).map(|c| c.gbuf().clone());
         if stroke.stencil.is_some() && !with_commit_source(&stroke, gbuf.as_deref(), &self.mesh, &stroke.canvas.dirty, None, stencil_allows_stroke) {
             self.mark_painted(stroke.ts, stroke.target, stroke.canvas.dirty.iter().copied(), false);
             self.discard_unused_stroke_mask(&stroke);
             return Ok(());
         }
-
         let mesh = self.mesh.clone();
         let mut staging = std::mem::take(&mut stroke.staging);
         let Some(target) = stroke.target else {
@@ -1310,7 +1318,7 @@ impl Session {
     /// The G-buffer of texture set `ts` and an empty canvas for a one-shot fill, limited by the
     /// quick mask unless the fill edits it.
     pub(crate) fn fill_canvas(&self, ts: usize) -> Result<(std::sync::Arc<texturecraft_geom::UvGBuffer>, StrokeCanvas)> {
-        let gbuf = self.caches.get(ts).map(|c| c.gbuf.clone()).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
+        let gbuf = self.caches.get(ts).map(|c| c.gbuf().clone()).ok_or_else(|| EngineError::Other("texture set not ready".into()))?;
         let mut canvas = StrokeCanvas::new(gbuf.width, gbuf.height);
         if !self.quick_mask.editing {
             canvas.limit = self.stroke_limit(ts, (gbuf.width, gbuf.height));

@@ -128,7 +128,6 @@ mod tests {
     use craft::update::{Arch, Asset, Os, PackageKind, Paths, Platform, Release, pick_asset};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable as _;
-    use texturecraft_engine::bake::Progress;
     use texturecraft_engine::geom::glam::Vec2;
 
     use super::*;
@@ -244,8 +243,7 @@ mod tests {
         h.state_mut().high_poly_job = None;
 
         let project = h.state().session.project_id;
-        // PLAN: `ResizeJob` loses `rx` with the bake sets' job queue (bk.A1); the tree keeps it until they land
-        h.state_mut().resize = Some(crate::ResizeJob { progress: Arc::new(Progress::new()), project });
+        h.state_mut().resize = Some(crate::ResizeJob { progress: Arc::new(texturecraft_engine::ResizeProgress::default()), project });
         assert!(!safe_to_close(h.state()), "a resize");
         h.state_mut().resize = None;
 

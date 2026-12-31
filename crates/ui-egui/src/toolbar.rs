@@ -22,7 +22,7 @@ use texturecraft_engine::{FillMode, Tool};
 
 use crate::TextureCraftApp;
 use crate::frame_gizmo::warp_toolbar::{self, WarpTarget};
-use crate::i18n::{n_, tr};
+use crate::i18n::{n_, tr, trf};
 use crate::project_form::NOT_AVAILABLE;
 use crate::state::{Mode, ViewLayout};
 
@@ -491,6 +491,7 @@ fn resources_updater_button(ui: &mut Ui, _: bool, _: bool) -> bool {
 /// last log line, and the cache readout with the version and the GPU at the end
 pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraftApp) {
     let mut cancel_bake = false;
+    let mut cancel_resize = false;
     #[cfg(not(target_arch = "wasm32"))]
     let (mut cancel_load, mut focus_cancel_load) = (false, false);
     let readout_app: &TextureCraftApp = app;
@@ -521,8 +522,25 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
 
         if let Some(progress) = app.bake_progress() {
             cancel_bake |= StatusProgress::new(tr("Baking"), Some(progress)).cancel(tr("Cancel")).show(ui).cancelled;
-        } else if let Some(job) = &app.resize {
-            StatusProgress::new(tr("Resizing textures"), Some(job.progress.fraction())).show(ui);
+        } else if let Some(job) = app.resize.as_ref().filter(|job| !job.progress.is_cancelled() || app.queued_resize.is_some()) {
+            use texturecraft_engine::ResizeStage;
+            let (fraction, stage) = job.progress.status();
+            let waiting = job.progress.is_cancelled();
+            let label = if waiting {
+                tr("Waiting for the previous resize").to_owned()
+            } else {
+                match stage {
+                    ResizeStage::Paint => tr("Resizing textures").to_owned(),
+                    ResizeStage::Graphs(Some((graph, done, total))) => {
+                        trf("{graph} ({done}/{total} nodes)", &[("graph", &graph), ("done", &done), ("total", &total)])
+                    }
+                    ResizeStage::Graphs(None) => tr("Preparing material graphs").to_owned(),
+                    ResizeStage::Display | ResizeStage::Ready => tr("Computing the view").to_owned(),
+                }
+            };
+            cancel_resize |= StatusProgress::new(label, Some(if waiting { 0.0 } else { fraction })).cancel(tr("Cancel")).show(ui).cancelled;
+            // The stages advance on the worker without waking the window
+            ui.ctx().request_repaint();
         } else if app.gpu.as_ref().is_some_and(|gpu| gpu.cpu_padding_pending()) {
             StatusProgress::new(tr("CPU preparing UV padding"), None).show(ui);
         } else if let Some(progress) = app.gpu.as_ref().and_then(|gpu| gpu.composite_progress(&app.session)) {
@@ -538,6 +556,9 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
 
     if cancel_bake {
         app.cancel_bake();
+    }
+    if cancel_resize {
+        app.cancel_resize();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
