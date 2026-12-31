@@ -158,7 +158,7 @@ set_env = { RUST_MIN_STACK = "8388608" }
 
 [workspace.metadata.cl.expected_features]
 egui = ["bytemuck", "default", "default_fonts", "persistence", "ron", "serde"]
-eframe = ["accesskit", "default_fonts", "links", "persistence", "ron", "serde", "wayland", "wgpu", "wgpu_no_default_features", "x11"]
+eframe = ["accesskit", "clipboard", "default_fonts", "links", "persistence", "ron", "serde", "wayland", "wgpu", "wgpu_no_default_features", "x11"]
 
 # BEGIN port-kit framework patch
 [patch.crates-io]
