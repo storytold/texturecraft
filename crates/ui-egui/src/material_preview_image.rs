@@ -25,6 +25,7 @@ const DIELECTRIC_F0: f32 = 0.04;
 const EXPOSURE: f32 = 1.4;
 
 /// A smart material preview (sRGB, transparent off the shape) from `size²` preview pixels; height bumps the normals
+#[expect(clippy::disallowed_methods, reason = "image data: the shaded pixels of the material preview")]
 pub fn material_preview_image(size: usize, pixels: &[Option<MaterialPreviewPixel>]) -> ColorImage {
     let radius = preview_radius(size);
     let height = |index: usize| pixels.get(index).copied().flatten().map(|pixel| pixel.sample.height);

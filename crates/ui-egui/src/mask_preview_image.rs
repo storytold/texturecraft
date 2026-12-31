@@ -19,6 +19,7 @@ const SHEEN_EXPONENT: f32 = 40.0;
 const WHITE_SHADING: f32 = 0.2;
 
 /// Shade row-major `size²` mask pixels in sRGB with a transparent background
+#[expect(clippy::disallowed_methods, reason = "image data: the shaded pixels of the mask preview")]
 pub fn mask_preview_image(size: usize, pixels: &[Option<MaskPreviewPixel>]) -> ColorImage {
     let key = Vec3::from(KEY).normalize();
     let fill = Vec3::from(FILL).normalize();

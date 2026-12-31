@@ -684,6 +684,7 @@ pub(crate) mod tests {
 
     /// The colours the preview square's revision is read with: the same for every read, so only the projection and the held level change it
     // PLAN: the decision asks for `PreviewColors::of` of the harness's tokens, but the runtime keeps a context's resolved tokens private; any fixed colours keep the revision's relations
+    #[expect(clippy::disallowed_methods, reason = "stand-ins for a theme's resolved colours: the runtime keeps a context's tokens private")]
     fn preview_colors() -> crate::projection_preview::PreviewColors {
         crate::projection_preview::PreviewColors {
             field: egui::Color32::from_gray(38),

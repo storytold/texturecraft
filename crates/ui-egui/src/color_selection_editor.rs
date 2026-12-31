@@ -140,6 +140,7 @@ pub(crate) fn merged_edits<T: craft::behavior::Value>(ctx: &egui::Context, event
 }
 
 /// One ID color's row: its well (a press repicks it), its values and its remove part
+#[expect(clippy::disallowed_methods, reason = "the well is the ID colour as stored: data, which no theme token names")]
 fn color_row(ui: &mut Ui, color: [f32; 3], repicking: bool) -> Option<RowAction> {
     let [red, green, blue] = display_bytes(color);
     let name = format!("{} R {red} G {green} B {blue}", tr("Pick color"));

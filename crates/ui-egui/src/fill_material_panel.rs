@@ -202,6 +202,7 @@ pub(crate) fn texture_set_size(app: &TextureCraftApp, fallback: u32) -> u32 {
 }
 
 /// A linear colour as the sRGB colour the screen shows
+#[expect(clippy::disallowed_methods, reason = "the colour is data: a fill's own colour as the screen shows it")]
 pub(crate) fn shown_color(linear: [f32; 3]) -> Color32 {
     let [r, g, b] = linear.map(|channel_value| (linear_to_srgb(channel_value.clamp(0.0, 1.0)) * 255.0).round() as u8);
     Color32::from_rgb(r, g, b)

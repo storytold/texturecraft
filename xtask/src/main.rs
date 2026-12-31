@@ -1,6 +1,7 @@
 //! Workspace tooling: `cargo xtask <command>`.
 //!
-//! Pure Rust (std + serde_json). `cargo` itself is invoked through `std::process::Command`.
+//! Pure Rust (std + serde_json, and craft-design-lint for `widgets`). `cargo` itself is invoked through
+//! `std::process::Command`.
 
 mod ico;
 mod layers;
@@ -14,8 +15,11 @@ usage: cargo xtask <command>
 
 commands:
   layers          enforce the crate dependency layering (xtask/src/layers.rs)
+  widgets [--write|--list]
+                  hold the UI to the suite's shared widgets (clippy.toml template, design-lint.toml and its
+                  baseline); --list prints every finding, --write records the template and lower counts
   wasm            cargo check --target wasm32-unknown-unknown for the wasm crates and the web app
-  ci              fmt --check, layers, clippy -D warnings, test, wasm (stops at the first failure)
+  ci              fmt --check, layers, widgets, clippy -D warnings, test, wasm (stops at the first failure)
   version [set X.Y.Z[-pre]]
                   print the workspace version, or set it (Cargo.toml + Cargo.lock)
   ico <out.ico> <in.png>...
@@ -29,6 +33,7 @@ fn main() -> ExitCode {
     let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
     let result = match args.first().map(String::as_str) {
         Some("layers") => cmd_layers(),
+        Some("widgets") => cmd_widgets(rest.first().copied()),
         Some("wasm") => cmd_wasm(),
         Some("ci") => cmd_ci(),
         Some("version") => version::run(&root(), &rest),
@@ -109,6 +114,44 @@ fn cmd_layers() -> Result<(), String> {
     }
 }
 
+/// The design-lint findings the UI had when the check was added. A count may fall, never rise.
+const DESIGN_BASELINE: &str = "design-lint.baseline.toml";
+
+/// Keeps the UI on the suite's shared widgets, with the suite's own checker (craft-design-lint).
+///
+/// `clippy.toml` must carry the suite's template, which makes `cargo clippy` refuse stock egui widgets, stock
+/// tooltips and raw colour constructors. The sources named in `design-lint.toml` are then read for literal sizes,
+/// named colour constants and style changes, and each file's count is held at its baseline. `--list` prints every
+/// finding. `--write` merges the template into `clippy.toml` and records the counts again: use it after removing
+/// findings, never to admit one.
+fn cmd_widgets(option: Option<&str>) -> Result<(), String> {
+    use craft_design_lint::{Baseline, Config, check, check_clippy, write_clippy};
+    let root = root();
+    let text = |e: craft_design_lint::Error| e.to_string();
+    let config = Config::load(&root.join("design-lint.toml")).map_err(text)?;
+    let baseline = root.join(DESIGN_BASELINE);
+    match option {
+        Some("--write") => {
+            write_clippy(&root).map_err(text)?;
+            let report = check(&config, &root).map_err(text)?;
+            std::fs::write(&baseline, Baseline::from_report(&report).to_toml()).map_err(|e| format!("{DESIGN_BASELINE}: {e}"))?;
+            println!("Wrote clippy.toml and {DESIGN_BASELINE}: {}", report.summary_line());
+            Ok(())
+        }
+        Some("--list") => {
+            print!("{}", check(&config, &root).map_err(text)?.render_with_table());
+            Ok(())
+        }
+        Some(other) => Err(format!("unknown option `{other}`; usage: cargo xtask widgets [--write|--list]")),
+        None => {
+            check_clippy(&root).map_err(text)?;
+            let result = Baseline::load(&baseline).map_err(text)?.check(&check(&config, &root).map_err(text)?);
+            print!("{}", result.render());
+            if result.exit_code() == 0 { Ok(()) } else { Err("design-system findings above the baseline".into()) }
+        }
+    }
+}
+
 /// Packages that must build for wasm32-unknown-unknown, in dependency order.
 const WASM_PACKAGES: &[&str] = &[
     "texturecraft-core",
@@ -160,6 +203,7 @@ fn cmd_ci() -> Result<(), String> {
     let mut steps: Vec<Step> = vec![
         ("fmt", Box::new(cargo_step(&["fmt", "--all", "--", "--check"]))),
         ("layers", Box::new(cmd_layers)),
+        ("widgets", Box::new(|| cmd_widgets(None))),
         ("clippy", Box::new(cargo_step(&["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]))),
         ("test", Box::new(cargo_step(&["test", "--workspace"]))),
     ];

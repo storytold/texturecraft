@@ -609,6 +609,7 @@ fn linear(color: Color32) -> Vec3 {
 }
 
 /// A linear-light `color` back as a display colour
+#[expect(clippy::disallowed_methods, reason = "shaded preview pixels: token colours mixed in linear light, brought back to a display colour")]
 fn from_linear(color: Vec3) -> Color32 {
     egui::Rgba::from_rgb(color.x, color.y, color.z).into()
 }
@@ -619,6 +620,7 @@ mod tests {
     use texturecraft_engine::core::{Projector, ShapeCrop, UvTransform};
 
     /// A dark well, light text and a blue accent, as a dark theme resolves them
+    #[expect(clippy::disallowed_methods, reason = "stand-ins for a theme's resolved colours, which a unit test has no context to read")]
     fn colors() -> PreviewColors {
         PreviewColors { field: Color32::from_gray(38), text: Color32::from_gray(222), accent: Color32::from_rgb(64, 140, 230) }
     }
@@ -899,6 +901,7 @@ mod tests {
         assert_ne!(released, rest, "the release shows the new projection");
         assert_eq!(released, preview_revision(&spherical(2.0), false, colors), "and keeps the full picture while nothing changes");
 
+        #[expect(clippy::disallowed_methods, reason = "stand-ins for another theme's resolved colours")]
         let light = PreviewColors { text: Color32::from_gray(20), field: Color32::from_gray(240), ..colors };
         assert_ne!(preview_revision(&spherical(2.0), false, light), released, "another theme renders it again");
     }

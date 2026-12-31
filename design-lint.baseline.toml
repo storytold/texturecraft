@@ -1,0 +1,35 @@
+# craft-design-lint baseline: finding counts per file and rule.
+# `check --baseline` fails when a count rises; regenerate with `check --write-baseline`.
+
+["crates/ui-egui/src/autosave_recovery.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/bake_mode/mesh_map_bakers.rs"]
+"literal-size/stroke" = 1
+
+["crates/ui-egui/src/docking.rs"]
+"literal-size/vec2" = 1
+
+["crates/ui-egui/src/layer_pick_list.rs"]
+"raw-colour/const" = 1
+
+["crates/ui-egui/src/lib.rs"]
+style-mutation = 1
+
+["crates/ui-egui/src/preview_image.rs"]
+"raw-colour/const" = 2
+
+["crates/ui-egui/src/render_mode.rs"]
+"raw-colour/const" = 1
+
+["crates/ui-egui/src/resource_picker.rs"]
+"raw-colour/const" = 1
+
+["crates/ui-egui/src/stencil_sheet.rs"]
+"raw-colour/const" = 1
+
+["crates/ui-egui/src/symmetry/settings_popup.rs"]
+"literal-size/vec2" = 2
+
+["crates/ui-egui/src/symmetry/view_overlay.rs"]
+"raw-colour/const" = 4

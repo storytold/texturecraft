@@ -67,6 +67,7 @@ pub(crate) fn render(material: &OrbMaterial, side: usize) -> ColorImage {
 }
 
 /// Display-space sRGBA, unmultiplied: each pixel's colour with its coverage times opacity as alpha
+#[expect(clippy::disallowed_methods, reason = "image data: the shaded pixels of the material orb")]
 fn render_pixels(side: usize, pixel: f32, shade_pixel: impl Fn(Vec3, f32) -> ([f32; 3], f32) + Sync) -> ColorImage {
     let mut pixels = vec![Color32::TRANSPARENT; side * side];
     pixels.par_chunks_mut(side).enumerate().for_each(|(y, row)| {
@@ -269,6 +270,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "image data: the pixels the material orb is expected to show")]
     fn a_channel_alone_shows_unlit_as_the_viewports_channel_view_draws_it() {
         let mut fill = fill_with(Channel::BaseColor, Source::Uniform([0.8, 0.35, 0.18]));
         fill.sources.insert(Channel::Roughness, Source::Uniform([0.3; 3]));

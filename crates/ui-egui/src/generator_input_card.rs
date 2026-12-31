@@ -61,6 +61,7 @@ pub(crate) fn input_card(app: &mut TextureCraftApp, ui: &mut Ui, (layer, id): (L
         Some(Source::Uniform(value)) => value[0],
         _ => slot.neutral(),
     };
+    #[expect(clippy::disallowed_methods, reason = "the colour is data: the gray the input slot holds")]
     let uniform = Color32::from_gray((gray.clamp(0.0, 1.0) * 255.0).round() as u8);
     let anchors = if slot.takes_anchor() { project_effect_anchors_below(&app.session.doc.project, layer, LayerId(id)) } else { Vec::new() };
     let mut tabs = source_tabs(&app.session, &anchors, uniform, false);
