@@ -33,7 +33,11 @@ fn main() -> ExitCode {
     let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
     let result = match args.first().map(String::as_str) {
         Some("layers") => cmd_layers(),
-        Some("widgets") => cmd_widgets(rest.first().copied()),
+        Some("widgets") => match rest.as_slice() {
+            [] => cmd_widgets(None),
+            [option] => cmd_widgets(Some(option)),
+            _ => Err("usage: cargo xtask widgets [--write|--list]".into()),
+        },
         Some("wasm") => cmd_wasm(),
         Some("ci") => cmd_ci(),
         Some("version") => version::run(&root(), &rest),
@@ -122,8 +126,8 @@ const DESIGN_BASELINE: &str = "design-lint.baseline.toml";
 /// `clippy.toml` must carry the suite's template, which makes `cargo clippy` refuse stock egui widgets, stock
 /// tooltips and raw colour constructors. The sources named in `design-lint.toml` are then read for literal sizes,
 /// named colour constants and style changes, and each file's count is held at its baseline. `--list` prints every
-/// finding. `--write` merges the template into `clippy.toml` and records the counts again: use it after removing
-/// findings, never to admit one.
+/// finding. `--write` merges the template into `clippy.toml` and records the counts again after findings were
+/// removed; it refuses, and writes nothing, when a count is above the recorded one.
 fn cmd_widgets(option: Option<&str>) -> Result<(), String> {
     use craft_design_lint::{Baseline, Config, check, check_clippy, write_clippy};
     let root = root();
@@ -132,8 +136,16 @@ fn cmd_widgets(option: Option<&str>) -> Result<(), String> {
     let baseline = root.join(DESIGN_BASELINE);
     match option {
         Some("--write") => {
-            write_clippy(&root).map_err(text)?;
             let report = check(&config, &root).map_err(text)?;
+            // A recorded count only falls: a rise is a finding to remove, and nothing is written for it.
+            if baseline.is_file() {
+                let result = Baseline::load(&baseline).map_err(text)?.check(&report);
+                if result.exit_code() != 0 {
+                    print!("{}", result.render());
+                    return Err(format!("design-system findings above the baseline; {DESIGN_BASELINE} is unchanged"));
+                }
+            }
+            write_clippy(&root).map_err(text)?;
             std::fs::write(&baseline, Baseline::from_report(&report).to_toml()).map_err(|e| format!("{DESIGN_BASELINE}: {e}"))?;
             println!("Wrote clippy.toml and {DESIGN_BASELINE}: {}", report.summary_line());
             Ok(())
