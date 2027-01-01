@@ -468,6 +468,10 @@ fn cross_resolution_instance_commit_refreshes_neighbouring_tiles() {
     let (stroke_id, _) = session.pending_display_stroke(1).unwrap();
     assert_eq!(session.stroke_tiles(), 1, "tiny stroke stays inside tile (0, {})", boundary_y / TILE);
     session.end_stroke().unwrap();
+    assert!(
+        session.finished_display_stroke(1, stroke_id, revision_before).is_none(),
+        "cross-resolution commit must not restrict GPU release recomposite to stroke tiles alone"
+    );
 
     session.update();
     let incremental = session.caches[1].composite.clone();
@@ -486,10 +490,6 @@ fn cross_resolution_instance_commit_refreshes_neighbouring_tiles() {
         "neighbouring instance tile must not stay stale after cross-resolution commit"
     );
     assert!(incremental == recomposited, "instance cache matches full recomposite");
-    assert!(
-        session.finished_display_stroke(1, stroke_id, revision_before).is_none(),
-        "cross-resolution commit must not restrict GPU release recomposite to stroke tiles alone"
-    );
 
     // Undo and redo keep the neighbouring instance tile consistent with a full recomposite
     execute(&mut session, "edit.undo", &Value::Null).unwrap();

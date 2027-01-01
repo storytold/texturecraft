@@ -8,8 +8,8 @@ use texturecraft_compose::{MaskGray, PaintTarget};
 use texturecraft_core::{BlendMode, Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, Source};
 use texturecraft_geom::glam::Vec2;
 use texturecraft_paint::{
-    CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask, pick,
-    pick_filtered,
+    CommitBatch, CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask,
+    pick, pick_filtered,
 };
 use texturecraft_texel::{TILE, TILE_AREA};
 
@@ -1105,13 +1105,8 @@ impl Session {
         let rollback = (batched_projection && self.revision != stroke.start_revision).then(|| self.doc.pixels.clone());
         let target_size = self.paint_target_size(target, size);
         let pixels = &mut self.doc.pixels;
-        let mut commit = |tiles: &BrushTiles, projection: Option<&ProjectedTiles>| {
-            with_commit_source(&stroke, gbuf.as_deref(), &mesh, tiles, projection, |src| match target {
-                PaintTarget::Layer(id) => commit_layer(pixels, id, target_size, &stroke.values, src, &mut staging),
-                PaintTarget::Mask(eid) => commit_mask(pixels, eid, target_size, &stroke.mask_gray, src, &mut staging),
-            });
-        };
         if let Some(device) = device.as_deref().filter(|_| stroke.stencil.is_some()) {
+            let mut batch_commit = batched_projection.then(|| CommitBatch::new(&stroke.canvas.dirty));
             let tiles: Vec<_> = stroke.canvas.dirty.iter().copied().collect();
             for batch in tiles.chunks(PROJECTION_READBACK_BATCH) {
                 let tiles: BrushTiles = batch.iter().copied().collect();
@@ -1122,9 +1117,21 @@ impl Session {
                 }
                 .map_err(|error| format!("GPU stencil readback failed: {error}"));
                 match projection {
-                    Ok(projection) => commit(&tiles, Some(&projection)),
+                    Ok(projection) => with_commit_source(&stroke, gbuf.as_deref(), &mesh, &tiles, Some(&projection), |src| {
+                        if let Some(batch_commit) = batch_commit.as_mut() {
+                            match target {
+                                PaintTarget::Layer(id) => batch_commit.commit_layer(pixels, id, target_size, &stroke.values, src, &mut staging),
+                                PaintTarget::Mask(eid) => batch_commit.commit_mask(pixels, eid, target_size, &stroke.mask_gray, src, &mut staging),
+                            }
+                        } else {
+                            match target {
+                                PaintTarget::Layer(id) => commit_layer(pixels, id, target_size, &stroke.values, src, &mut staging),
+                                PaintTarget::Mask(eid) => commit_mask(pixels, eid, target_size, &stroke.mask_gray, src, &mut staging),
+                            }
+                        }
+                    }),
                     Err(error) => {
-                        drop(commit);
+                        drop(batch_commit);
                         if let Some(pixels) = rollback {
                             self.doc.pixels = pixels;
                         }
@@ -1136,7 +1143,10 @@ impl Session {
                 }
             }
         } else {
-            commit(&stroke.canvas.dirty, None);
+            with_commit_source(&stroke, gbuf.as_deref(), &mesh, &stroke.canvas.dirty, None, |src| match target {
+                PaintTarget::Layer(id) => commit_layer(pixels, id, target_size, &stroke.values, src, &mut staging),
+                PaintTarget::Mask(eid) => commit_mask(pixels, eid, target_size, &stroke.mask_gray, src, &mut staging),
+            });
         }
         drop(rollback);
 
@@ -1563,6 +1573,10 @@ mod tests {
     use counting_stroke::CountingStroke;
     mod counting_brush;
     use counting_brush::CountingBrush;
+    mod batched_projection_stroke;
+    use batched_projection_stroke::BatchedProjectionStroke;
+    mod batched_projection_brush;
+    use batched_projection_brush::BatchedProjectionBrush;
 
     use serde_json::{Value, json};
     use texturecraft_core::{Channel, LayerId};
@@ -1807,5 +1821,41 @@ mod tests {
         assert!(recomposited.value(Channel::BaseColor, 64, 96)[0] > 0.5, "the blur reaches the neighbouring tile");
         assert_eq!(incremental.value(Channel::BaseColor, 64, 96), recomposited.value(Channel::BaseColor, 64, 96));
         assert!(incremental == recomposited, "the complete cache matches a full recomposite");
+    }
+
+    #[test]
+    fn cross_resolution_batched_gpu_stencil_commit_has_no_batch_seam() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut session = Session::new_project("Batched stencil", texturecraft_geom::primitives::plane(1.0, 1), "builtin:plane", None, 1024).unwrap();
+        let layer = session.selected_layer().unwrap();
+        session.doc.pixels.layer_mut(layer, Channel::BaseColor, (2048, 2048));
+        session.update();
+
+        let solid = image::RgbaImage::from_pixel(16, 16, image::Rgba([0, 0, 255, 255]));
+        let mut png = Vec::new();
+        solid.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let name = session.import_resource_bytes("solid_blue.png", png).unwrap();
+        execute(&mut session, "tool.select", &json!({"tool": "projection"})).unwrap();
+        execute(&mut session, "tool.stencil", &json!({"image": name, "scale": 1.0, "tile": true})).unwrap();
+        execute(&mut session, "tool.brush", &json!({"opacity": 100})).unwrap();
+
+        let batches = Arc::new(AtomicUsize::new(0));
+        let device = Arc::new(BatchedProjectionBrush { size: (1024, 1024), color: [0.0, 0.0, 1.0, 1.0], projection_batches: Arc::clone(&batches) });
+        session.brush_device = Some(crate::brush_device::BrushBackend { device, surface: Arc::downgrade(&session.caches[0].gbuf) });
+
+        session.begin_stroke_uv(Vec2::splat(0.5), 1.0).unwrap();
+        session.end_stroke().unwrap();
+
+        assert_eq!(batches.load(Ordering::Relaxed), 2, "256 dirty tiles split across two 128-tile projection batches");
+        let committed = session.doc.pixels.layer(layer, Channel::BaseColor).unwrap();
+        assert_eq!((committed.width(), committed.height()), (2048, 2048));
+        assert_eq!(
+            committed.get(1023, 32),
+            [0, 0, u16::MAX, u16::MAX],
+            "destination texel straddling batch columns 511 and 512 must blend once to full coverage"
+        );
+        assert_eq!(committed.get(1024, 32), [0, 0, u16::MAX, u16::MAX]);
     }
 }

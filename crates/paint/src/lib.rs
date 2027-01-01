@@ -29,7 +29,7 @@ pub mod visibility;
 
 pub use alpha_params::AlphaParams;
 pub use brush::{Alignment, BrushAlpha, BrushSettings, FULL_TURN_DEGREES, MAX_RADIAL_COPIES, Shape, StampBlending, Symmetry, image_alpha};
-pub use commit::{CommitSource, Staging, TexelFn, commit_coverage, commit_layer, commit_mask};
+pub use commit::{CommitBatch, CommitSource, Staging, TexelFn, commit_coverage, commit_layer, commit_mask};
 pub use path::{Lasso, spline, spline_segments, spline_segments_3d_stream, spline_segments_stream, spline_segments_with_corners, spline_with_corners};
 pub use pickup::{CloneSource, PICKUP_SOURCE_REFUSED, Pickup, PickupMode, SmudgeLane, SmudgeSource};
 pub use raster::{

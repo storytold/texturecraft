@@ -11,6 +11,12 @@ use texturecraft_compose::{ImageRes, MaskGray, PixelStore};
 use texturecraft_core::{Channel, ChannelKind, LayerId};
 use texturecraft_texel::{TILE, TILE_AREA, TileData, TileImage, from_u16, from_u16_signed, to_u16, to_u16_signed};
 
+mod commit_batch;
+mod resampled_tile;
+
+pub use commit_batch::CommitBatch;
+use resampled_tile::ResampledTile;
+
 pub(crate) fn dec(kind: ChannelKind, v: u16) -> f32 {
     if kind == ChannelKind::Signed { from_u16_signed(v) } else { from_u16(v) }
 }
@@ -38,7 +44,9 @@ struct Blend<'a> {
 fn over(img: &mut TileImage, b: &Blend, src: &CommitSource, mut staged: Option<StagedImage>) {
     let stroke_alpha = b.alpha.unwrap_or(src.alpha);
     if (img.width(), img.height()) != (stroke_alpha.width(), stroke_alpha.height()) {
-        over_resampled(img, b, src, stroke_alpha);
+        let mut pending = HashMap::new();
+        let remaining = BTreeSet::new();
+        over_resampled_batched(img, b, src, stroke_alpha, &mut pending, &remaining);
         return;
     }
 
@@ -80,6 +88,24 @@ fn over(img: &mut TileImage, b: &Blend, src: &CommitSource, mut staged: Option<S
     }
 }
 
+/// Blend one source batch into `img`, preserving pending cross-resolution accumulators until
+/// every source tile overlapping a destination tile has arrived.
+fn over_with_pending(
+    img: &mut TileImage,
+    blend: &Blend,
+    src: &CommitSource,
+    staged: Option<StagedImage>,
+    pending: &mut HashMap<(u32, u32), ResampledTile>,
+    remaining: &BTreeSet<(u32, u32)>,
+) {
+    let stroke_alpha = blend.alpha.unwrap_or(src.alpha);
+    if (img.width(), img.height()) != (stroke_alpha.width(), stroke_alpha.height()) {
+        over_resampled_batched(img, blend, src, stroke_alpha, pending, remaining);
+    } else {
+        over(img, blend, src, staged);
+    }
+}
+
 /// Fixed-point unit matching `TileImage::resampled_tile`
 const RESIZE_ONE: u32 = 1 << 16;
 
@@ -100,17 +126,35 @@ fn resize_axis(pixel: u32, source: u32, dest: u32) -> (u32, u32, u32) {
     (base.min(source - 1) as u32, (base + 1).min(source - 1) as u32, weight)
 }
 
-/// Precomputed 1D resampling taps `(source_coord, weight)` and per-pixel slices along one tile edge
-type AxisTaps = (Vec<(u32, f32)>, [(usize, usize); TILE as usize]);
+/// Precomputed 1D resampling taps `(source_coord, weight)`, grouped into contiguous per-tile
+/// runs `(tile_coord, tap_start, tap_end)`, and per-pixel slices of those runs along one tile edge
+type AxisTileTaps = (Vec<(u32, f32)>, Vec<(u32, usize, usize)>, [(usize, usize); TILE as usize]);
 
-/// Precompute 1D resampling taps `(source_coord, weight)` for each pixel along one tile edge.
+/// Active source tile slices `(alpha_tile, optional_carried_tile)`
+type ActiveSourceTile<'a> = (&'a [u16], Option<&'a [u16]>);
+
+/// Pending cross-resolution accumulators keyed by destination tile coordinate
+type PendingTiles = HashMap<(u32, u32), ResampledTile>;
+
+/// Active source tiles overlapping a destination tile, plus their active x and y tile coordinates
+type ActiveSourceGrid<'a> = (HashMap<(u32, u32), ActiveSourceTile<'a>>, BTreeSet<u32>, BTreeSet<u32>);
+
+/// One destination tile queued for cross-resolution accumulation or finalization
+type ResampledWork = ((u32, u32), bool, bool, Option<ResampledTile>);
+
+/// Finished tile pixels or deferred accumulator produced for one destination tile
+type ResampledOutcome = ((u32, u32), Option<Vec<u16>>, Option<ResampledTile>);
+
+/// Precompute 1D resampling taps `(source_coord, weight)` restricted to source tile coordinates
+/// in `active_tiles`, grouped by source tile for each pixel along one tile edge.
 /// Uses bilinear interpolation when `source <= dest` and exact area box-averaging when
-/// `source > dest` so sparse high-resolution marks cannot fall between sample points.
-fn axis_taps(origin: u32, count: u32, source: u32, dest: u32) -> AxisTaps {
+/// `source > dest`, preserving exact original area weights while skipping untouched source tiles.
+fn axis_taps_for_tiles(origin: u32, count: u32, source: u32, dest: u32, active_tiles: &BTreeSet<u32>) -> AxisTileTaps {
     let mut taps = Vec::new();
-    let mut ranges = [(0usize, 0usize); TILE as usize];
-    for (local, range) in ranges.iter_mut().take(count as usize).enumerate() {
-        let start = taps.len();
+    let mut tile_runs = Vec::new();
+    let mut pixel_runs = [(0usize, 0usize); TILE as usize];
+    for (local, pixel_range) in pixel_runs.iter_mut().take(count as usize).enumerate() {
+        let run_start = tile_runs.len();
         let pixel = origin + local as u32;
         if source > dest {
             let lo = u64::from(pixel) * u64::from(source);
@@ -118,172 +162,379 @@ fn axis_taps(origin: u32, count: u32, source: u32, dest: u32) -> AxisTaps {
             let dest_u64 = u64::from(dest);
             let first = (lo / dest_u64) as u32;
             let last_excl = (hi.div_ceil(dest_u64) as u32).min(source);
-            let inv_source = 1.0 / source as f32;
-            for sample in first..last_excl {
-                let sample_lo = u64::from(sample) * dest_u64;
-                let sample_hi = u64::from(sample + 1) * dest_u64;
-                let overlap = hi.min(sample_hi).saturating_sub(lo.max(sample_lo));
-                if overlap > 0 {
-                    taps.push((sample, overlap as f32 * inv_source));
+            if first < last_excl {
+                let inv_source = 1.0 / source as f32;
+                let first_tile = first / TILE;
+                let last_tile_incl = (last_excl - 1) / TILE;
+                for &tile_coord in active_tiles.range(first_tile..=last_tile_incl) {
+                    let tap_start = taps.len();
+                    let sample_lo = first.max(tile_coord * TILE);
+                    let sample_hi = last_excl.min((tile_coord + 1).saturating_mul(TILE));
+                    for sample in sample_lo..sample_hi {
+                        let cell_lo = u64::from(sample) * dest_u64;
+                        let cell_hi = u64::from(sample + 1) * dest_u64;
+                        let overlap = hi.min(cell_hi).saturating_sub(lo.max(cell_lo));
+                        if overlap > 0 {
+                            taps.push((sample, overlap as f32 * inv_source));
+                        }
+                    }
+                    if taps.len() > tap_start {
+                        tile_runs.push((tile_coord, tap_start, taps.len()));
+                    }
                 }
             }
         } else {
             let (first, second, weight) = resize_axis(pixel, source, dest);
-            if first == second || weight == 0 {
-                taps.push((first, 1.0));
+            let pair: [(u32, f32); 2] = if first == second || weight == 0 {
+                [(first, 1.0), (first, 0.0)]
             } else if weight >= RESIZE_ONE {
-                taps.push((second, 1.0));
+                [(second, 1.0), (second, 0.0)]
             } else {
                 let fraction = weight as f32 / RESIZE_ONE as f32;
-                taps.push((first, 1.0 - fraction));
-                taps.push((second, fraction));
+                [(first, 1.0 - fraction), (second, fraction)]
+            };
+            for (sample, tap_weight) in pair {
+                if tap_weight <= 0.0 {
+                    continue;
+                }
+
+                let tile_coord = sample / TILE;
+                if !active_tiles.contains(&tile_coord) {
+                    continue;
+                }
+
+                let tap_index = taps.len();
+                taps.push((sample, tap_weight));
+                if tile_runs.len() > run_start
+                    && let Some(last) = tile_runs.last_mut()
+                    && last.0 == tile_coord
+                {
+                    last.2 = taps.len();
+                } else {
+                    tile_runs.push((tile_coord, tap_index, taps.len()));
+                }
             }
         }
-        *range = (start, taps.len());
+        *pixel_range = (run_start, tile_runs.len());
     }
 
-    (taps, ranges)
+    (taps, tile_runs, pixel_runs)
 }
 
-/// Blend a stroke rasterized at another resolution into `img` while keeping `img`'s size and
-/// untouched tiles intact.
-fn over_resampled(img: &mut TileImage, blend: &Blend, source: &CommitSource, stroke_alpha: &TileImage) {
+/// Whether destination tile `(tile_x, tile_y)` has any allocated source tile from `tiles` in its
+/// resampling footprint.
+fn footprint_overlaps_tiles(
+    stroke_alpha: &TileImage,
+    carried: Option<&TileImage>,
+    tiles: &BTreeSet<(u32, u32)>,
+    dst_size: [u32; 2],
+    (tile_x, tile_y): (u32, u32),
+) -> bool {
+    if tiles.is_empty() {
+        return false;
+    }
+
+    let (start, end) = stroke_alpha.resize_footprint(dst_size, [tile_x..tile_x + 1, tile_y..tile_y + 1]);
+    let (min_sx, max_sx) = (start[0] / TILE, end[0].div_ceil(TILE));
+    let (min_sy, max_sy) = (start[1] / TILE, end[1].div_ceil(TILE));
+    let tile_active = |sx: u32, sy: u32| stroke_alpha.is_allocated(sx, sy) && carried.is_none_or(|img| img.is_allocated(sx, sy));
+    let footprint_area = u64::from(max_sx.saturating_sub(min_sx)) * u64::from(max_sy.saturating_sub(min_sy));
+    if (tiles.len() as u64) <= footprint_area {
+        tiles.iter().any(|&(sx, sy)| sx >= min_sx && sx < max_sx && sy >= min_sy && sy < max_sy && tile_active(sx, sy))
+    } else {
+        (min_sy..max_sy).any(|sy| (min_sx..max_sx).any(|sx| tiles.contains(&(sx, sy)) && tile_active(sx, sy)))
+    }
+}
+
+/// Collect allocated source tiles from `batch_tiles` overlapping destination tile `(tile_x, tile_y)`
+/// together with their active x and y tile coordinates.
+fn active_tiles_for_dest<'a>(
+    stroke_alpha: &'a TileImage,
+    carried: Option<&'a TileImage>,
+    batch_tiles: &BTreeSet<(u32, u32)>,
+    dst_size: [u32; 2],
+    (tile_x, tile_y): (u32, u32),
+) -> ActiveSourceGrid<'a> {
+    let (start, end) = stroke_alpha.resize_footprint(dst_size, [tile_x..tile_x + 1, tile_y..tile_y + 1]);
+    let (min_sx, max_sx) = (start[0] / TILE, end[0].div_ceil(TILE));
+    let (min_sy, max_sy) = (start[1] / TILE, end[1].div_ceil(TILE));
+    let mut active = HashMap::new();
+    let mut active_x = BTreeSet::new();
+    let mut active_y = BTreeSet::new();
+
+    let mut insert_if_allocated = |sx: u32, sy: u32| {
+        let Some(alpha_tile) = stroke_alpha.tile(sx, sy) else {
+            return;
+        };
+
+        let carried_tile = match carried {
+            Some(img) => match img.tile(sx, sy) {
+                Some(tile) => Some(tile),
+                None => return,
+            },
+            None => None,
+        };
+        active.insert((sx, sy), (alpha_tile, carried_tile));
+        active_x.insert(sx);
+        active_y.insert(sy);
+    };
+
+    let footprint_area = u64::from(max_sx.saturating_sub(min_sx)) * u64::from(max_sy.saturating_sub(min_sy));
+    if (batch_tiles.len() as u64) <= footprint_area {
+        for &(sx, sy) in batch_tiles {
+            if sx >= min_sx && sx < max_sx && sy >= min_sy && sy < max_sy {
+                insert_if_allocated(sx, sy);
+            }
+        }
+    } else {
+        for sy in min_sy..max_sy {
+            for sx in min_sx..max_sx {
+                if batch_tiles.contains(&(sx, sy)) {
+                    insert_if_allocated(sx, sy);
+                }
+            }
+        }
+    }
+
+    (active, active_x, active_y)
+}
+
+/// Blend a cross-resolution stroke batch into `img` while keeping `img`'s size and untouched tiles
+/// intact. Any destination tile that still has unsubmitted source tiles in `remaining` stays in
+/// `pending` until its final contributing batch arrives, so each destination pixel blends once.
+fn over_resampled_batched(
+    img: &mut TileImage,
+    blend: &Blend,
+    source: &CommitSource,
+    stroke_alpha: &TileImage,
+    pending: &mut HashMap<(u32, u32), ResampledTile>,
+    remaining: &BTreeSet<(u32, u32)>,
+) {
     let (dst_w, dst_h) = (img.width(), img.height());
     let (src_w, src_h) = (stroke_alpha.width(), stroke_alpha.height());
-    if dst_w == 0 || dst_h == 0 || src_w == 0 || src_h == 0 || source.tiles.is_empty() {
+    if dst_w == 0 || dst_h == 0 || src_w == 0 || src_h == 0 || (source.tiles.is_empty() && pending.is_empty()) {
         return;
     }
 
     let comps = img.comps();
     let empty = empty_texel(blend.kind, comps);
+    let gray_source = if source.erase || blend.carried.is_some() { None } else { blend.gray };
+    let track_values = blend.carried.is_some() || (blend.stencil_color && gray_source.is_none());
+    let dst_size = [dst_w, dst_h];
     let dst_tiles_x = dst_w.div_ceil(TILE);
     let dst_tiles_y = dst_h.div_ceil(TILE);
-    let mut candidate_tiles = Vec::new();
+
+    let mut work: Vec<ResampledWork> = Vec::new();
     for tile_y in 0..dst_tiles_y {
         for tile_x in 0..dst_tiles_x {
+            let coord = (tile_x, tile_y);
             if source.erase && !img.is_allocated(tile_x, tile_y) {
+                pending.remove(&coord);
                 continue;
             }
 
-            let (start, end) = stroke_alpha.resize_footprint([dst_w, dst_h], [tile_x..tile_x + 1, tile_y..tile_y + 1]);
-            let overlaps = (start[1] / TILE..end[1].div_ceil(TILE))
-                .any(|sy| (start[0] / TILE..end[0].div_ceil(TILE)).any(|sx| source.tiles.contains(&(sx, sy)) && stroke_alpha.is_allocated(sx, sy)));
-            if overlaps {
-                candidate_tiles.push((tile_x, tile_y));
+            let overlaps_batch = footprint_overlaps_tiles(stroke_alpha, blend.carried, source.tiles, dst_size, coord);
+            let has_pending = pending.contains_key(&coord);
+            if !overlaps_batch && !has_pending {
+                continue;
             }
+
+            let overlaps_remaining = footprint_overlaps_tiles(stroke_alpha, blend.carried, remaining, dst_size, coord);
+            if !overlaps_batch && overlaps_remaining {
+                continue;
+            }
+
+            work.push((coord, overlaps_batch, overlaps_remaining, pending.remove(&coord)));
         }
     }
 
     let image = &*img;
-    let updated: Vec<((u32, u32), Vec<u16>)> = candidate_tiles
+    let outcomes: Vec<ResampledOutcome> = work
         .into_par_iter()
-        .filter_map(|(tile_x, tile_y)| {
-            let mut dst = match image.tile(tile_x, tile_y) {
-                Some(existing) => existing.to_vec(),
+        .filter_map(|(coord, overlaps_batch, overlaps_remaining, existing)| {
+            let mut accum = existing.unwrap_or_else(|| ResampledTile::new(track_values));
+            if overlaps_batch {
+                accumulate_tile_resampled(&mut accum, (dst_w, dst_h, comps), coord, stroke_alpha, blend, source);
+            }
+            if overlaps_remaining {
+                return accum.has_contributions.then_some((coord, None, Some(accum)));
+            }
+
+            if !accum.has_contributions {
+                return None;
+            }
+
+            let mut dst = match image.tile(coord.0, coord.1) {
+                Some(tile) => tile.to_vec(),
                 None => empty.repeat(TILE_AREA),
             };
-            let changed = blend_tile_resampled(&mut dst, (dst_w, dst_h, comps), (tile_x, tile_y), stroke_alpha, blend, source);
-            changed.then_some(((tile_x, tile_y), dst))
+            let changed = blend_accumulated_tile(&mut dst, &accum, (dst_w, dst_h, comps), coord, blend, source);
+            changed.then_some((coord, Some(dst), None))
         })
         .collect();
-    for ((tile_x, tile_y), data) in updated {
-        img.set_tile(tile_x, tile_y, Some(Arc::new(data)));
+
+    for ((tile_x, tile_y), finished, deferred) in outcomes {
+        if let Some(data) = finished {
+            img.set_tile(tile_x, tile_y, Some(Arc::new(data)));
+        } else if let Some(accum) = deferred {
+            pending.insert((tile_x, tile_y), accum);
+        }
     }
 }
 
-/// Resample and blend a cross-resolution stroke into destination tile `(tile_x, tile_y)`.
-/// Returns whether any texel in `dst` changed.
-fn blend_tile_resampled(
-    dst: &mut [u16],
+/// Accumulate cross-resolution stroke contributions from `source.tiles` into destination tile
+/// `(tile_x, tile_y)`.
+fn accumulate_tile_resampled(
+    accum: &mut ResampledTile,
     (dst_w, dst_h, components): (u32, u32, usize),
     (tile_x, tile_y): (u32, u32),
     stroke_alpha: &TileImage,
     blend: &Blend,
     source: &CommitSource,
-) -> bool {
+) {
     let (src_w, src_h) = (stroke_alpha.width(), stroke_alpha.height());
     let value_count = components.saturating_sub(1);
+    let carried_comps = blend.carried.map_or(0, TileImage::comps);
+    let gray_source = if source.erase || blend.carried.is_some() { None } else { blend.gray };
+    let left = tile_x * TILE;
+    let top = tile_y * TILE;
+    let columns = TILE.min(dst_w.saturating_sub(left));
+    let rows = TILE.min(dst_h.saturating_sub(top));
+    let (active_tiles, active_x, active_y) = active_tiles_for_dest(stroke_alpha, blend.carried, source.tiles, [dst_w, dst_h], (tile_x, tile_y));
+    if active_tiles.is_empty() {
+        return;
+    }
+
+    let (x_taps, x_runs, x_pixel_runs) = axis_taps_for_tiles(left, columns, src_w, dst_w, &active_x);
+    let (y_taps, y_runs, y_pixel_runs) = axis_taps_for_tiles(top, rows, src_h, dst_h, &active_y);
+
+    for local_y in 0..rows {
+        let (yr_start, yr_end) = y_pixel_runs.get(local_y as usize).copied().unwrap_or((0, 0));
+        if yr_start == yr_end {
+            continue;
+        }
+
+        let y_run_slice = y_runs.get(yr_start..yr_end).unwrap_or(&[]);
+        for local_x in 0..columns {
+            let (xr_start, xr_end) = x_pixel_runs.get(local_x as usize).copied().unwrap_or((0, 0));
+            if xr_start == xr_end {
+                continue;
+            }
+
+            let x_run_slice = x_runs.get(xr_start..xr_end).unwrap_or(&[]);
+            let mut alpha_sum = 0.0f32;
+            let mut value_sum = [0.0f32; 3];
+            let mut has_stencil_color = false;
+
+            for &(sty, yt_start, yt_end) in y_run_slice {
+                let y_slice = y_taps.get(yt_start..yt_end).unwrap_or(&[]);
+                for &(stx, xt_start, xt_end) in x_run_slice {
+                    let Some(&(alpha_tile, carried_tile)) = active_tiles.get(&(stx, sty)) else {
+                        continue;
+                    };
+
+                    let x_slice = x_taps.get(xt_start..xt_end).unwrap_or(&[]);
+                    for &(sy, wy) in y_slice {
+                        let row_offset = (sy % TILE) * TILE;
+                        for &(sx, wx) in x_slice {
+                            let local_idx = (row_offset + sx % TILE) as usize;
+                            let alpha = from_u16(alpha_tile.get(local_idx).copied().unwrap_or(0));
+                            if alpha <= 0.0 {
+                                continue;
+                            }
+
+                            let mut contrib = wx * wy * alpha;
+                            let mut tap_stencil_color = None;
+                            if let Some(per_texel) = source.per_texel {
+                                let Some((color, alpha_factor)) = per_texel(sx, sy) else {
+                                    continue;
+                                };
+                                if !alpha_factor.is_finite() || alpha_factor <= 0.0 {
+                                    continue;
+                                }
+
+                                contrib *= alpha_factor;
+                                tap_stencil_color = color;
+                            }
+                            if contrib <= 0.0 {
+                                continue;
+                            }
+
+                            if let Some(carried_data) = carried_tile {
+                                let base = local_idx * carried_comps;
+                                let raw = carried_data.get(base..base + carried_comps).unwrap_or(&[]);
+                                for (acc, &v) in value_sum.iter_mut().zip(raw.iter().take(value_count)) {
+                                    *acc += contrib * dec(blend.kind, v);
+                                }
+                            } else if blend.stencil_color && gray_source.is_none() {
+                                if let Some(color) = tap_stencil_color {
+                                    for (acc, &c) in value_sum.iter_mut().zip(&color) {
+                                        *acc += contrib * c;
+                                    }
+                                    has_stencil_color = true;
+                                } else {
+                                    for (acc, &v) in value_sum.iter_mut().zip(blend.value.iter().take(3)) {
+                                        *acc += contrib * v;
+                                    }
+                                }
+                            }
+
+                            alpha_sum += contrib;
+                        }
+                    }
+                }
+            }
+
+            if alpha_sum <= 0.0 {
+                continue;
+            }
+
+            let texel_index = (local_y * TILE + local_x) as usize;
+            if let Some(slot) = accum.alpha.get_mut(texel_index) {
+                *slot += alpha_sum;
+            }
+            if let Some(values) = accum.values.as_mut()
+                && let Some(slot) = values.get_mut(texel_index)
+            {
+                for (acc, &v) in slot.iter_mut().zip(&value_sum) {
+                    *acc += v;
+                }
+            }
+            if has_stencil_color {
+                accum.mark_stencil_color(texel_index);
+            }
+            accum.has_contributions = true;
+        }
+    }
+}
+
+/// Blend completed cross-resolution contributions from `accum` once into destination tile `dst`.
+/// Returns whether any texel in `dst` changed.
+fn blend_accumulated_tile(
+    dst: &mut [u16],
+    accum: &ResampledTile,
+    (dst_w, dst_h, components): (u32, u32, usize),
+    (tile_x, tile_y): (u32, u32),
+    blend: &Blend,
+    source: &CommitSource,
+) -> bool {
+    if !accum.has_contributions {
+        return false;
+    }
+
     let opacity = source.opacity.clamp(0.0, 1.0);
     let gray_source = if source.erase || blend.carried.is_some() { None } else { blend.gray };
     let left = tile_x * TILE;
     let top = tile_y * TILE;
     let columns = TILE.min(dst_w.saturating_sub(left));
     let rows = TILE.min(dst_h.saturating_sub(top));
-    let alpha_at = |sx: u32, sy: u32| -> f32 {
-        let tile = (sx / TILE, sy / TILE);
-        if source.tiles.contains(&tile) && stroke_alpha.is_allocated(tile.0, tile.1) { from_u16(stroke_alpha.get(sx, sy)[0]) } else { 0.0 }
-    };
-
-    let (x_taps, x_ranges) = axis_taps(left, columns, src_w, dst_w);
-    let (y_taps, y_ranges) = axis_taps(top, rows, src_h, dst_h);
-
     let mut changed = false;
+
     for local_y in 0..rows {
         let dy = top + local_y;
-        let (y_start, y_end) = y_ranges.get(local_y as usize).copied().unwrap_or((0, 0));
-        let y_slice = y_taps.get(y_start..y_end).unwrap_or(&[]);
-
         for local_x in 0..columns {
-            let dx = left + local_x;
-            let (x_start, x_end) = x_ranges.get(local_x as usize).copied().unwrap_or((0, 0));
-            let x_slice = x_taps.get(x_start..x_end).unwrap_or(&[]);
-            let mut alpha_sum = 0.0f32;
-            let mut color_sum = [0.0f32; 3];
-            let mut carried_sum = [0.0f32; 3];
-            let mut has_stencil_color = false;
-            let mut has_carried = false;
-
-            for &(sy, wy) in y_slice {
-                for &(sx, wx) in x_slice {
-                    let alpha = alpha_at(sx, sy);
-                    if alpha <= 0.0 {
-                        continue;
-                    }
-
-                    let mut contrib = wx * wy * alpha;
-                    let mut tap_stencil_color = None;
-                    if let Some(per_texel) = source.per_texel {
-                        let Some((color, alpha_factor)) = per_texel(sx, sy) else {
-                            continue;
-                        };
-                        if !alpha_factor.is_finite() || alpha_factor <= 0.0 {
-                            continue;
-                        }
-
-                        contrib *= alpha_factor;
-                        tap_stencil_color = color;
-                    }
-                    if contrib <= 0.0 {
-                        continue;
-                    }
-
-                    if let Some(carried_img) = blend.carried {
-                        if !carried_img.is_allocated(sx / TILE, sy / TILE) {
-                            continue;
-                        }
-
-                        let raw = carried_img.get(sx, sy);
-                        for (acc, &v) in carried_sum.iter_mut().zip(raw.iter().take(value_count)) {
-                            *acc += contrib * dec(blend.kind, v);
-                        }
-                        has_carried = true;
-                    } else if blend.stencil_color && gray_source.is_none() {
-                        if let Some(color) = tap_stencil_color {
-                            for (acc, &c) in color_sum.iter_mut().zip(&color) {
-                                *acc += contrib * c;
-                            }
-                            has_stencil_color = true;
-                        } else {
-                            for (acc, &v) in color_sum.iter_mut().zip(blend.value.iter().take(3)) {
-                                *acc += contrib * v;
-                            }
-                        }
-                    }
-
-                    alpha_sum += contrib;
-                }
-            }
-
+            let texel_index = (local_y * TILE + local_x) as usize;
+            let alpha_sum = accum.alpha.get(texel_index).copied().unwrap_or(0.0);
             if alpha_sum <= 0.0 {
                 continue;
             }
@@ -293,14 +544,15 @@ fn blend_tile_resampled(
                 continue;
             }
 
-            let carried_value = has_carried.then(|| carried_sum.map(|sum| sum / alpha_sum));
-            let stencil = has_stencil_color.then(|| color_sum.map(|sum| sum / alpha_sum));
+            let accumulated_value = accum.values.as_ref().and_then(|values| values.get(texel_index)).map(|sum| sum.map(|v| v / alpha_sum));
+            let carried_value = blend.carried.is_some().then_some(accumulated_value).flatten();
+            let stencil = (blend.carried.is_none() && accum.has_stencil_color(texel_index)).then_some(accumulated_value).flatten();
 
-            let texel_index = (local_y * TILE + local_x) as usize;
             let Some((coverage_slot, values)) = dst.get_mut(texel_index * components..(texel_index + 1) * components).and_then(<[u16]>::split_last_mut) else {
                 continue;
             };
 
+            let dx = left + local_x;
             let gray = gray_source.map(|gray| gray.at(dx, dy, (dst_w, dst_h)));
             let coverage = from_u16(*coverage_slot);
             for (component, slot) in values.iter_mut().enumerate() {
@@ -1069,5 +1321,198 @@ mod tests {
         let cov_carried = from_u16(px_carried[3]);
         assert!((cov_carried - 0.0625).abs() < 1e-3, "4:1 carried sparse mark keeps 1/16 coverage, got {cov_carried}");
         assert!((from_u16(px_carried[1]) / cov_carried - 1.0).abs() < 0.02, "4:1 carried green keeps full straight value");
+    }
+
+    #[test]
+    fn axis_taps_exclude_untouched_source_tiles_and_preserve_sparse_weights() {
+        // 8192×8192 -> 128×128 with only tile (0, 0) allocated expands taps only for pixel 0
+        let active: BTreeSet<u32> = [0].into_iter().collect();
+        let (taps, tile_runs, pixel_runs) = axis_taps_for_tiles(0, TILE, 8192, 128, &active);
+        assert_eq!(taps.len(), TILE as usize, "only the 64 texels of the one allocated source tile are emitted");
+        assert_eq!(tile_runs, vec![(0, 0, TILE as usize)]);
+        assert_eq!(pixel_runs[0], (0, 1));
+        assert!(pixel_runs[1..].iter().all(|&(start, end)| start == end), "untouched pixels have zero tap runs");
+        assert!(taps.iter().all(|&(_, weight)| (weight - 1.0 / 64.0).abs() < 1e-6), "exact 1/64 area weights preserved");
+
+        // End-to-end 8192×8192 -> 128×128 sparse mark keeps exact 1/4096 area-weighted coverage
+        let mut pixels = PixelStore::default();
+        let mask_id = LayerId(40);
+        let mut sparse_8k = TileImage::new(8192, 8192, 1);
+        for y in 0..8 {
+            for x in 0..8 {
+                sparse_8k.set(x, y, &[to_u16(1.0)]);
+            }
+        }
+        let tiles_8k: BTreeSet<(u32, u32)> = [(0, 0)].into_iter().collect();
+        commit_mask(&mut pixels, mask_id, (128, 128), &MaskGray::Value(1.0), src(&sparse_8k, &tiles_8k, 1.0, false), &mut Staging::default());
+        let reduced = pixels.masks[&mask_id].get(0, 0);
+        assert!((from_u16(reduced[1]) - (64.0 / 4096.0)).abs() < 1e-3, "expected 64/4096 coverage, got {}", from_u16(reduced[1]));
+        assert_eq!(pixels.masks[&mask_id].get(1, 0)[1], 0, "untouched destination texel remains unpainted");
+    }
+
+    #[test]
+    fn cross_resolution_batched_stencil_commit_matches_single_batch() {
+        let red: BTreeMap<Channel, [f32; 3]> = [(Channel::BaseColor, [1.0, 0.0, 0.0])].into_iter().collect();
+
+        // 1) 1024×1024 -> 2048×2048 upsampling across batch boundary between source columns 511 and 512
+        let mut alpha_1k = TileImage::new(1024, 1024, 1);
+        let full_tile = Arc::new(vec![u16::MAX; TILE_AREA]);
+        let batch_a: BTreeSet<(u32, u32)> = [(7, 0)].into_iter().collect();
+        let batch_b: BTreeSet<(u32, u32)> = [(8, 0)].into_iter().collect();
+        let all_tiles: BTreeSet<(u32, u32)> = batch_a.union(&batch_b).copied().collect();
+        for &(tx, ty) in &all_tiles {
+            alpha_1k.set_tile(tx, ty, Some(Arc::clone(&full_tile)));
+        }
+
+        let stencil_fn = |x: u32, _y: u32| -> Option<(Option<[f32; 3]>, f32)> {
+            let color = if x < 512 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
+            Some((Some(color), 1.0))
+        };
+        let per_texel: Option<TexelFn> = Some(&stencil_fn);
+
+        let mut single = PixelStore::default();
+        let mut batched = PixelStore::default();
+        let layer = LayerId(50);
+        let mask = LayerId(51);
+        commit_layer(&mut single, layer, (2048, 2048), &red, CommitSource { per_texel, ..src(&alpha_1k, &all_tiles, 1.0, false) }, &mut Staging::default());
+        commit_mask(
+            &mut single,
+            mask,
+            (2048, 2048),
+            &MaskGray::Value(1.0),
+            CommitSource { per_texel, ..src(&alpha_1k, &all_tiles, 1.0, false) },
+            &mut Staging::default(),
+        );
+
+        let mut layer_batch = CommitBatch::new(&all_tiles);
+        let mut mask_batch = CommitBatch::new(&all_tiles);
+        for batch in [&batch_a, &batch_b] {
+            layer_batch.commit_layer(
+                &mut batched,
+                layer,
+                (2048, 2048),
+                &red,
+                CommitSource { per_texel, ..src(&alpha_1k, batch, 1.0, false) },
+                &mut Staging::default(),
+            );
+            mask_batch.commit_mask(
+                &mut batched,
+                mask,
+                (2048, 2048),
+                &MaskGray::Value(1.0),
+                CommitSource { per_texel, ..src(&alpha_1k, batch, 1.0, false) },
+                &mut Staging::default(),
+            );
+        }
+        assert!(!layer_batch.has_pending(), "layer batch flushed all boundary accumulators");
+        assert!(!mask_batch.has_pending(), "mask batch flushed all boundary accumulators");
+        assert_eq!(batched.layers, single.layers, "two-batch cross-res stencil layer commit matches single-batch commit");
+        assert_eq!(batched.masks, single.masks, "two-batch cross-res stencil mask commit matches single-batch commit");
+        assert_eq!(batched.layer(layer, Channel::BaseColor).unwrap().get(1023, 32)[3], u16::MAX, "straddling pixel reaches full coverage");
+        assert_eq!(batched.masks[&mask].get(1023, 32)[1], u16::MAX, "straddling mask pixel reaches full coverage");
+
+        // Erasing the same straddling tiles in two batches matches a single-batch erase
+        commit_layer(&mut single, layer, (2048, 2048), &red, CommitSource { per_texel, ..src(&alpha_1k, &all_tiles, 1.0, true) }, &mut Staging::default());
+        let mut erase_batch = CommitBatch::new(&all_tiles);
+        for batch in [&batch_a, &batch_b] {
+            erase_batch.commit_layer(
+                &mut batched,
+                layer,
+                (2048, 2048),
+                &red,
+                CommitSource { per_texel, ..src(&alpha_1k, batch, 1.0, true) },
+                &mut Staging::default(),
+            );
+        }
+        assert!(!erase_batch.has_pending());
+        assert_eq!(batched.layers, single.layers, "two-batch cross-res stencil erase matches single-batch erase");
+        assert_eq!(batched.layer(layer, Channel::BaseColor).unwrap().get(1023, 32)[3], 0, "straddling pixel erases cleanly to zero");
+
+        // 2) 512×512 -> 128×128 (4:1 reduction) across two batches preserves sparse reduction marks identically
+        let mut alpha_512 = TileImage::new(512, 512, 1);
+        alpha_512.set(32, 32, &[to_u16(1.0)]);
+        alpha_512.set(64, 32, &[to_u16(1.0)]);
+        let red_a: BTreeSet<(u32, u32)> = [(0, 0)].into_iter().collect();
+        let red_b: BTreeSet<(u32, u32)> = [(1, 0)].into_iter().collect();
+        let red_all: BTreeSet<(u32, u32)> = red_a.union(&red_b).copied().collect();
+        let all_pass = |_: u32, _: u32| -> Option<(Option<[f32; 3]>, f32)> { Some((Some([0.0, 1.0, 0.0]), 1.0)) };
+        let per_texel_512: Option<TexelFn> = Some(&all_pass);
+
+        let mut single_down = PixelStore::default();
+        let mut batched_down = PixelStore::default();
+        let layer_down = LayerId(52);
+        commit_layer(
+            &mut single_down,
+            layer_down,
+            (128, 128),
+            &red,
+            CommitSource { per_texel: per_texel_512, ..src(&alpha_512, &red_all, 1.0, false) },
+            &mut Staging::default(),
+        );
+        let mut down_batch = CommitBatch::new(&red_all);
+        for batch in [&red_a, &red_b] {
+            down_batch.commit_layer(
+                &mut batched_down,
+                layer_down,
+                (128, 128),
+                &red,
+                CommitSource { per_texel: per_texel_512, ..src(&alpha_512, batch, 1.0, false) },
+                &mut Staging::default(),
+            );
+        }
+        assert!(!down_batch.has_pending());
+        assert_eq!(batched_down.layers, single_down.layers, "two-batch 4:1 reduction commit matches single-batch commit");
+        assert!((from_u16(batched_down.layer(layer_down, Channel::BaseColor).unwrap().get(8, 8)[3]) - 0.0625).abs() < 1e-3);
+        assert!((from_u16(batched_down.layer(layer_down, Channel::BaseColor).unwrap().get(16, 8)[3]) - 0.0625).abs() < 1e-3);
+
+        // 2b) 192×192 -> 128×128 (3:2 reduction): destination pixel (42, 42) straddles tiles (0, 0) and (1, 0)
+        let mut alpha_192 = TileImage::new(192, 192, 1);
+        for &(tx, ty) in &[(0, 0), (1, 0)] {
+            alpha_192.set_tile(tx, ty, Some(Arc::clone(&full_tile)));
+        }
+        let mut single_3_2 = PixelStore::default();
+        let mut batched_3_2 = PixelStore::default();
+        let layer_3_2 = LayerId(54);
+        commit_layer(
+            &mut single_3_2,
+            layer_3_2,
+            (128, 128),
+            &red,
+            CommitSource { per_texel: per_texel_512, ..src(&alpha_192, &red_all, 1.0, false) },
+            &mut Staging::default(),
+        );
+        let mut batch_3_2 = CommitBatch::new(&red_all);
+        for batch in [&red_a, &red_b] {
+            batch_3_2.commit_layer(
+                &mut batched_3_2,
+                layer_3_2,
+                (128, 128),
+                &red,
+                CommitSource { per_texel: per_texel_512, ..src(&alpha_192, batch, 1.0, false) },
+                &mut Staging::default(),
+            );
+        }
+        assert!(!batch_3_2.has_pending());
+        assert_eq!(batched_3_2.layers, single_3_2.layers, "two-batch 3:2 straddling reduction matches single-batch commit");
+        assert_eq!(batched_3_2.layer(layer_3_2, Channel::BaseColor).unwrap().get(42, 10)[3], u16::MAX, "straddling 3:2 reduction pixel reaches full coverage");
+
+        // 3) Blocking stencil across batches leaves zero allocated tiles and no pending state
+        let blocked = |_: u32, _: u32| -> Option<(Option<[f32; 3]>, f32)> { None };
+        let per_texel_blocked: Option<TexelFn> = Some(&blocked);
+        let mut blocked_pixels = PixelStore::default();
+        let blocked_layer = LayerId(53);
+        let mut blocked_batch = CommitBatch::new(&all_tiles);
+        for batch in [&batch_a, &batch_b] {
+            blocked_batch.commit_layer(
+                &mut blocked_pixels,
+                blocked_layer,
+                (2048, 2048),
+                &red,
+                CommitSource { per_texel: per_texel_blocked, ..src(&alpha_1k, batch, 1.0, false) },
+                &mut Staging::default(),
+            );
+        }
+        assert!(!blocked_batch.has_pending());
+        assert_eq!(blocked_pixels.layer(blocked_layer, Channel::BaseColor).unwrap().allocated_count(), 0);
     }
 }
