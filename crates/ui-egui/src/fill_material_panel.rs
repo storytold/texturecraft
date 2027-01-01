@@ -20,7 +20,6 @@ use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::patterns::presets::PickerField;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::FacePaint;
-use craft::ui::runtime::env::Label;
 use craft::ui::sections::{DropAction, JumpTabs, Section};
 use craft::ui::text::TextField;
 use craft::ui::value_drag::SliderFill;
@@ -38,7 +37,7 @@ use texturecraft_engine::paint::alphas;
 use texturecraft_engine::texel::linear_to_srgb;
 
 use crate::TextureCraftApp;
-use crate::channel_pills::{channel_pills, pill_name};
+use crate::channel_pills::{channel_pills, pill_names};
 use crate::color_bar::{ColorEdit, color_bar};
 use crate::dock::{anchors_below, project_effect_anchors_below, with};
 use crate::edit_merge::merged;
@@ -120,7 +119,7 @@ pub(crate) fn material_section(
 /// The Material section's rows: the strip, the orb and its switch, then the side the switch shows
 fn material_rows(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Value, on: &[Channel], reader: LayerId) {
     let channels = app.session.doc.project.texture_set(app.session.ts()).map(|texture_set| texture_set.channel_list()).unwrap_or_default();
-    let names: Vec<Label> = channels.iter().map(|channel| Label::from(tr(pill_name(*channel)))).collect();
+    let names = pill_names(app, &channels);
     let enabled: Vec<bool> = channels.iter().map(|channel| on.contains(channel)).collect();
     if let Some(pick) = channel_pills(ui, tr("Channels"), &names, &enabled, None, None)
         && let Some(channel) = channels.get(pick.index)

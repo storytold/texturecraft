@@ -9,7 +9,8 @@ use craft::ui::runtime::env::Label;
 use egui::Ui;
 use texturecraft_engine::core::Channel;
 
-use crate::i18n::n_;
+use crate::TextureCraftApp;
+use crate::i18n::{n_, tr};
 
 /// The pill a click activated this pass
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,8 +75,15 @@ pub(crate) fn channel_pills(
     shown.inner.flatten()
 }
 
+/// The names on the pills of `channels` in the active texture set: the user's custom name as typed, else the short name
+pub(crate) fn pill_names(app: &TextureCraftApp, channels: &[Channel]) -> Vec<Label> {
+    let custom = app.session.doc.project.texture_set(app.session.ts()).ok().map(|set| &set.channel_names);
+    let named = |channel: &Channel| custom.and_then(|names| names.get(channel)).cloned();
+    channels.iter().map(|channel| named(channel).map_or_else(|| Label::from(tr(pill_name(*channel))), Label::from)).collect()
+}
+
 /// A channel's name on its pill: the reference strip's short Title Case words, the full name where it has none
-pub(crate) fn pill_name(channel: Channel) -> &'static str {
+fn pill_name(channel: Channel) -> &'static str {
     match channel {
         Channel::BaseColor => n_("Color"),
         Channel::Metallic => n_("Metal"),

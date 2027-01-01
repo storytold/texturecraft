@@ -15,12 +15,15 @@ fn channel_name_in_inspect(session: &mut Session, ts: usize, channel_id: &str) -
 #[test]
 fn renaming_a_user_channel_updates_inspect_and_undoes() {
     let mut session = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
-    execute(&mut session, "textureSet.channel.add", &json!({"ts": 1, "channel": "user0"})).unwrap();
-    assert_eq!(channel_name_in_inspect(&mut session, 1, "user0"), "User0");
+    for ts in [0, 1] {
+        execute(&mut session, "textureSet.channel.add", &json!({"ts": ts, "channel": "user0"})).unwrap();
+        assert_eq!(channel_name_in_inspect(&mut session, ts, "user0"), "User0");
+    }
 
     execute(&mut session, "textureSet.renameChannel", &json!({"ts": 1, "channel": "user0", "name": "  Wear Mask  "})).unwrap();
     assert_eq!(channel_name_in_inspect(&mut session, 1, "user0"), "Wear Mask");
     assert_eq!(session.doc.project.texture_sets[1].channel_name(Channel::User0), "Wear Mask");
+    assert_eq!(channel_name_in_inspect(&mut session, 0, "user0"), "User0", "the other set that has the channel keeps its name");
     assert_eq!(session.doc.project.texture_sets[0].channel_name(Channel::User0), "User0");
 
     execute(&mut session, "edit.undo", &Value::Null).unwrap();

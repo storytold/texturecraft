@@ -3,7 +3,6 @@
 use craft::ui::contract::{Show as _, ShowContainer as _};
 use craft::ui::display::Text;
 use craft::ui::form::Field;
-use craft::ui::runtime::env::Label;
 use craft::ui::sections::Section;
 use craft::ui::text::SelectableText;
 use egui::Ui;
@@ -12,7 +11,7 @@ use texturecraft_engine::core::{Channel, EffectKind, Filter, ImageInput, LayerId
 use texturecraft_engine::filter_lib::{FilterDef, build, definition};
 
 use crate::TextureCraftApp;
-use crate::channel_pills::{PillPick, channel_pills, pill_name};
+use crate::channel_pills::{PillPick, channel_pills, pill_names};
 use crate::filter_rows::{self, FilterEdit};
 use crate::i18n::tr;
 
@@ -69,7 +68,7 @@ fn card(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId, filter: &Filter
 fn pills(app: &mut TextureCraftApp, ui: &mut Ui, effect: LayerId) {
     let off: Vec<Channel> = app.session.doc.project.effect(effect).map(|(_, found)| found.off_channels.iter().copied().collect()).unwrap_or_default();
     let channels = app.session.doc.project.texture_set(app.session.ts()).map(|texture_set| texture_set.channel_list()).unwrap_or_default();
-    let names: Vec<Label> = channels.iter().map(|channel| Label::from(tr(pill_name(*channel)))).collect();
+    let names = pill_names(app, &channels);
     let on: Vec<bool> = channels.iter().map(|channel| !off.contains(channel)).collect();
     let Some(PillPick { index, solo }) = channel_pills(ui, tr("Channels"), &names, &on, None, None) else { return };
     let Some(clicked) = channels.get(index) else { return };
