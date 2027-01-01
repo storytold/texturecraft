@@ -1793,6 +1793,8 @@ impl eframe::App for TextureCraftApp {
         if !self.paint_release.blocks_project_requests() {
             control::poll(self, ctx);
         }
+        // The settings window and control requests change the preference: what the polls below say is kept as said
+        i18n::set_language(&self.ui.prefs.language);
         shelf_updates::tick(self, ctx);
         if !self.paint_release.blocks_project_requests() && !self.project_loading() {
             file_dialogs::run_file_dialog_answers(self);
@@ -1864,7 +1866,6 @@ impl eframe::App for TextureCraftApp {
             self.autosave(ctx, now);
             autosave_notice::poll(self);
         }
-        i18n::set_language(&self.ui.prefs.language);
         #[cfg(target_arch = "wasm32")]
         {
             self.bindings.sync_captured();

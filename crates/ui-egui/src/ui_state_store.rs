@@ -228,7 +228,7 @@ fn ron_has_shelf_path(text: &str) -> bool {
 
 /// The UI state saved in `file`, if it reads
 pub fn read(file: &Path) -> Option<UiState> {
-    decode_json_ui(&read_bytes(file).ok()?)
+    decode_json_ui(&read_bytes(file).ok().filter(|bytes| bytes.len() as u64 <= MAX_FILE_BYTES)?)
 }
 
 /// eframe's browser storage reports write failures only through logging, so verify before discarding old settings
@@ -237,23 +237,13 @@ fn write_storage(storage: &mut dyn eframe::Storage, key: &str, text: String) -> 
     storage.get_string(key).as_deref() == Some(text.as_str())
 }
 
+/// The contents of `file`, read at most one byte past the limit: the caller says what is too large
 #[cfg(not(target_arch = "wasm32"))]
 fn read_bytes(file: &Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
 
-    let input = std::fs::File::open(file)?;
-    let too_large = || std::io::Error::new(std::io::ErrorKind::InvalidData, "UI settings exceed the 16 MiB limit");
-    if input.metadata()?.len() > MAX_FILE_BYTES {
-        return Err(too_large());
-    }
-
-    // Bound the read itself in case the file grows after its metadata was checked
     let mut bytes = Vec::new();
-    input.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(too_large());
-    }
-
+    std::fs::File::open(file)?.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -533,6 +523,9 @@ pub(crate) mod tests {
         let mut store = UiStateStore::new(Some(file.clone()));
         let mut storage = MemoryStorage::default();
         assert!(store.load(Some(&storage)).is_none());
+        // The warning is one of the app's own texts, with no English reason put in it
+        assert!(matches!(&store.warning, Some((detail, error)) if detail.starts_with("Settings exceed the 16 MiB limit.") && error.is_empty()));
+        assert!(read(&file).is_none());
         store.save(&UiState::default(), &mut storage);
         assert_eq!(std::fs::metadata(&file).unwrap().len(), MAX_FILE_BYTES + 1);
         std::fs::remove_dir_all(&folder).unwrap();
