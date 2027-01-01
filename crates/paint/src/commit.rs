@@ -100,11 +100,49 @@ fn resize_axis(pixel: u32, source: u32, dest: u32) -> (u32, u32, u32) {
     (base.min(source - 1) as u32, (base + 1).min(source - 1) as u32, weight)
 }
 
-/// Map an output pixel center onto its owning source texel
-fn nearest_axis(pixel: u32, source: u32, dest: u32) -> u32 {
-    let numerator = (u64::from(pixel) * 2 + 1) * u64::from(source);
-    let mapped = numerator / (2 * u64::from(dest));
-    mapped.min(u64::from(source.saturating_sub(1))) as u32
+/// Precomputed 1D resampling taps `(source_coord, weight)` and per-pixel slices along one tile edge
+type AxisTaps = (Vec<(u32, f32)>, [(usize, usize); TILE as usize]);
+
+/// Precompute 1D resampling taps `(source_coord, weight)` for each pixel along one tile edge.
+/// Uses bilinear interpolation when `source <= dest` and exact area box-averaging when
+/// `source > dest` so sparse high-resolution marks cannot fall between sample points.
+fn axis_taps(origin: u32, count: u32, source: u32, dest: u32) -> AxisTaps {
+    let mut taps = Vec::new();
+    let mut ranges = [(0usize, 0usize); TILE as usize];
+    for (local, range) in ranges.iter_mut().take(count as usize).enumerate() {
+        let start = taps.len();
+        let pixel = origin + local as u32;
+        if source > dest {
+            let lo = u64::from(pixel) * u64::from(source);
+            let hi = u64::from(pixel + 1) * u64::from(source);
+            let dest_u64 = u64::from(dest);
+            let first = (lo / dest_u64) as u32;
+            let last_excl = (hi.div_ceil(dest_u64) as u32).min(source);
+            let inv_source = 1.0 / source as f32;
+            for sample in first..last_excl {
+                let sample_lo = u64::from(sample) * dest_u64;
+                let sample_hi = u64::from(sample + 1) * dest_u64;
+                let overlap = hi.min(sample_hi).saturating_sub(lo.max(sample_lo));
+                if overlap > 0 {
+                    taps.push((sample, overlap as f32 * inv_source));
+                }
+            }
+        } else {
+            let (first, second, weight) = resize_axis(pixel, source, dest);
+            if first == second || weight == 0 {
+                taps.push((first, 1.0));
+            } else if weight >= RESIZE_ONE {
+                taps.push((second, 1.0));
+            } else {
+                let fraction = weight as f32 / RESIZE_ONE as f32;
+                taps.push((first, 1.0 - fraction));
+                taps.push((second, fraction));
+            }
+        }
+        *range = (start, taps.len());
+    }
+
+    (taps, ranges)
 }
 
 /// Blend a stroke rasterized at another resolution into `img` while keeping `img`'s size and
@@ -176,97 +214,87 @@ fn blend_tile_resampled(
         if source.tiles.contains(&tile) && stroke_alpha.is_allocated(tile.0, tile.1) { from_u16(stroke_alpha.get(sx, sy)[0]) } else { 0.0 }
     };
 
-    let mut x_samples = [(0u32, 0u32, 0u32); TILE as usize];
-    if source.per_texel.is_none() {
-        for (column, slot) in x_samples.iter_mut().take(columns as usize).enumerate() {
-            *slot = resize_axis(left + column as u32, src_w, dst_w);
-        }
-    }
+    let (x_taps, x_ranges) = axis_taps(left, columns, src_w, dst_w);
+    let (y_taps, y_ranges) = axis_taps(top, rows, src_h, dst_h);
 
     let mut changed = false;
     for local_y in 0..rows {
         let dy = top + local_y;
-        let (y0, y1, wy) = if source.per_texel.is_none() { resize_axis(dy, src_h, dst_h) } else { (0, 0, 0) };
-        let fy = wy as f32 / RESIZE_ONE as f32;
+        let (y_start, y_end) = y_ranges.get(local_y as usize).copied().unwrap_or((0, 0));
+        let y_slice = y_taps.get(y_start..y_end).unwrap_or(&[]);
 
         for local_x in 0..columns {
             let dx = left + local_x;
-            let (weight, stencil, carried_value) = if let Some(per_texel) = source.per_texel {
-                let (sx, sy) = (nearest_axis(dx, src_w, dst_w), nearest_axis(dy, src_h, dst_h));
-                let mut weight = alpha_at(sx, sy) * opacity;
-                if weight <= 0.0 {
-                    continue;
-                }
+            let (x_start, x_end) = x_ranges.get(local_x as usize).copied().unwrap_or((0, 0));
+            let x_slice = x_taps.get(x_start..x_end).unwrap_or(&[]);
+            let mut alpha_sum = 0.0f32;
+            let mut color_sum = [0.0f32; 3];
+            let mut carried_sum = [0.0f32; 3];
+            let mut has_stencil_color = false;
+            let mut has_carried = false;
 
-                let stencil = match per_texel(sx, sy) {
-                    Some((color, alpha_factor)) => {
-                        weight *= alpha_factor;
-                        color
+            for &(sy, wy) in y_slice {
+                for &(sx, wx) in x_slice {
+                    let alpha = alpha_at(sx, sy);
+                    if alpha <= 0.0 {
+                        continue;
                     }
-                    None => continue,
-                };
-                if weight <= 0.0 {
-                    continue;
-                }
 
-                let carried_value = match blend.carried {
-                    Some(carried_img) => {
+                    let mut contrib = wx * wy * alpha;
+                    let mut tap_stencil_color = None;
+                    if let Some(per_texel) = source.per_texel {
+                        let Some((color, alpha_factor)) = per_texel(sx, sy) else {
+                            continue;
+                        };
+                        if !alpha_factor.is_finite() || alpha_factor <= 0.0 {
+                            continue;
+                        }
+
+                        contrib *= alpha_factor;
+                        tap_stencil_color = color;
+                    }
+                    if contrib <= 0.0 {
+                        continue;
+                    }
+
+                    if let Some(carried_img) = blend.carried {
                         if !carried_img.is_allocated(sx / TILE, sy / TILE) {
                             continue;
                         }
 
                         let raw = carried_img.get(sx, sy);
-                        let mut values = [0.0f32; 3];
-                        for (slot, &v) in values.iter_mut().zip(raw.iter().take(value_count)) {
-                            *slot = dec(blend.kind, v);
+                        for (acc, &v) in carried_sum.iter_mut().zip(raw.iter().take(value_count)) {
+                            *acc += contrib * dec(blend.kind, v);
                         }
-                        Some(values)
+                        has_carried = true;
+                    } else if blend.stencil_color && gray_source.is_none() {
+                        if let Some(color) = tap_stencil_color {
+                            for (acc, &c) in color_sum.iter_mut().zip(&color) {
+                                *acc += contrib * c;
+                            }
+                            has_stencil_color = true;
+                        } else {
+                            for (acc, &v) in color_sum.iter_mut().zip(blend.value.iter().take(3)) {
+                                *acc += contrib * v;
+                            }
+                        }
                     }
-                    None => None,
-                };
-                (weight, stencil, carried_value)
-            } else {
-                let (x0, x1, wx) = x_samples[local_x as usize];
-                let fx = wx as f32 / RESIZE_ONE as f32;
-                let samples = [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)];
-                let mut alpha_sum = 0.0f32;
-                let mut sample_weights = [0.0f32; 4];
-                for (slot, &(sx, sy, w)) in sample_weights.iter_mut().zip(&samples) {
-                    let contrib = w * alpha_at(sx, sy);
-                    *slot = contrib;
+
                     alpha_sum += contrib;
                 }
+            }
 
-                let weight = alpha_sum * opacity;
-                if weight <= 0.0 {
-                    continue;
-                }
+            if alpha_sum <= 0.0 {
+                continue;
+            }
 
-                let carried_value = match blend.carried {
-                    Some(carried_img) => {
-                        let mut carried_sum = [0.0f32; 3];
-                        let mut carried_weight = 0.0f32;
-                        for (&(sx, sy, _), &sw_alpha) in samples.iter().zip(&sample_weights) {
-                            if sw_alpha <= 0.0 || !carried_img.is_allocated(sx / TILE, sy / TILE) {
-                                continue;
-                            }
+            let weight = (alpha_sum * opacity).clamp(0.0, 1.0);
+            if weight <= 0.0 {
+                continue;
+            }
 
-                            let raw = carried_img.get(sx, sy);
-                            for (acc, &v) in carried_sum.iter_mut().zip(raw.iter().take(value_count)) {
-                                *acc += sw_alpha * dec(blend.kind, v);
-                            }
-                            carried_weight += sw_alpha;
-                        }
-                        if carried_weight <= 0.0 {
-                            continue;
-                        }
-
-                        Some(carried_sum.map(|sum| sum / carried_weight))
-                    }
-                    None => None,
-                };
-                (weight, None, carried_value)
-            };
+            let carried_value = has_carried.then(|| carried_sum.map(|sum| sum / alpha_sum));
+            let stencil = has_stencil_color.then(|| color_sum.map(|sum| sum / alpha_sum));
 
             let texel_index = (local_y * TILE + local_x) as usize;
             let Some((coverage_slot, values)) = dst.get_mut(texel_index * components..(texel_index + 1) * components).and_then(<[u16]>::split_last_mut) else {
@@ -937,5 +965,109 @@ mod tests {
         let img = pixels.layer(layer, Channel::BaseColor).unwrap();
         assert!(from_u16(img.get(176, 176)[2]) > 0.95, "stencil blue mapped into 256×256");
         assert!(from_u16(img.get(220, 220)[0]) > 0.95, "existing red still preserved");
+    }
+
+    #[test]
+    fn cross_resolution_reduction_preserves_sparse_marks_with_and_without_stencil() {
+        let red: BTreeMap<Channel, [f32; 3]> = [(Channel::BaseColor, [1.0, 0.0, 0.0])].into_iter().collect();
+
+        // 4:1 reduction (512×512 -> 128×128): single texels at (32, 32) and (35, 35) survive without stencil
+        let mut pixels = PixelStore::default();
+        let mask_4x = LayerId(30);
+        let mut big_alpha = TileImage::new(512, 512, 1);
+        big_alpha.set(32, 32, &[to_u16(1.0)]);
+        big_alpha.set(35, 35, &[to_u16(1.0)]);
+        let tiles_4x: BTreeSet<(u32, u32)> = [(0, 0)].into_iter().collect();
+        commit_mask(&mut pixels, mask_4x, (128, 128), &MaskGray::Value(1.0), src(&big_alpha, &tiles_4x, 1.0, false), &mut Staging::default());
+        let reduced_4x = pixels.masks[&mask_4x].get(8, 8);
+        assert!((from_u16(reduced_4x[1]) - 0.125).abs() < 1e-3, "expected 2/16 coverage at (8, 8), got {}", from_u16(reduced_4x[1]));
+        assert!((from_u16(reduced_4x[0]) - 0.125).abs() < 1e-3, "expected premultiplied mask value 2/16 at (8, 8)");
+
+        // Single-texel 4:1 mark at (32, 32) alone also survives (4n+0 falls between bilinear samples)
+        let mask_4x_single = LayerId(31);
+        let mut single_512 = TileImage::new(512, 512, 1);
+        single_512.set(32, 32, &[to_u16(1.0)]);
+        commit_mask(&mut pixels, mask_4x_single, (128, 128), &MaskGray::Value(1.0), src(&single_512, &tiles_4x, 1.0, false), &mut Staging::default());
+        let single_reduced = pixels.masks[&mask_4x_single].get(8, 8);
+        assert!((from_u16(single_reduced[1]) - 0.0625).abs() < 1e-3, "expected 1/16 coverage at (8, 8), got {}", from_u16(single_reduced[1]));
+
+        // 4:1 reduction with all-pass stencil preserves sparse mark and pure stencil color
+        let layer_4x = LayerId(32);
+        let all_pass_512 = |x: u32, y: u32| -> Option<(Option<[f32; 3]>, f32)> {
+            assert!(x < 512 && y < 512, "per_texel coordinate out of 512×512 bounds: ({x}, {y})");
+            Some((Some([0.0, 0.0, 1.0]), 1.0))
+        };
+        let per_texel_512: Option<TexelFn> = Some(&all_pass_512);
+        commit_layer(
+            &mut pixels,
+            layer_4x,
+            (128, 128),
+            &red,
+            CommitSource { per_texel: per_texel_512, ..src(&single_512, &tiles_4x, 1.0, false) },
+            &mut Staging::default(),
+        );
+        let px_4x = pixels.layer(layer_4x, Channel::BaseColor).unwrap().get(8, 8);
+        let cov_4x = from_u16(px_4x[3]);
+        assert!((cov_4x - 0.0625).abs() < 1e-3, "expected 1/16 stencil coverage at (8, 8), got {cov_4x}");
+        assert!((from_u16(px_4x[2]) / cov_4x - 1.0).abs() < 0.02, "stencil blue keeps full straight value");
+
+        // 2:1 reduction (256×256 -> 128×128) at even coordinate (32, 32): survives both without stencil and with all-pass stencil
+        let mut single_256 = TileImage::new(256, 256, 1);
+        single_256.set(32, 32, &[to_u16(1.0)]);
+        let tiles_2x: BTreeSet<(u32, u32)> = [(0, 0)].into_iter().collect();
+        let mask_2x = LayerId(33);
+        commit_mask(&mut pixels, mask_2x, (128, 128), &MaskGray::Value(1.0), src(&single_256, &tiles_2x, 1.0, false), &mut Staging::default());
+        assert!((from_u16(pixels.masks[&mask_2x].get(16, 16)[1]) - 0.25).abs() < 1e-3, "2:1 sparse mark keeps 1/4 coverage");
+
+        let layer_2x = LayerId(34);
+        let all_pass_256 = |x: u32, y: u32| -> Option<(Option<[f32; 3]>, f32)> {
+            assert!(x < 256 && y < 256, "per_texel coordinate out of 256×256 bounds: ({x}, {y})");
+            Some((Some([0.0, 1.0, 0.0]), 1.0))
+        };
+        let per_texel_256: Option<TexelFn> = Some(&all_pass_256);
+        commit_layer(
+            &mut pixels,
+            layer_2x,
+            (128, 128),
+            &red,
+            CommitSource { per_texel: per_texel_256, ..src(&single_256, &tiles_2x, 1.0, false) },
+            &mut Staging::default(),
+        );
+        let px_2x = pixels.layer(layer_2x, Channel::BaseColor).unwrap().get(16, 16);
+        let cov_2x = from_u16(px_2x[3]);
+        assert!((cov_2x - 0.25).abs() < 1e-3, "2:1 stencil sparse mark at even coord keeps 1/4 coverage, got {cov_2x}");
+        assert!((from_u16(px_2x[1]) / cov_2x - 1.0).abs() < 0.02, "2:1 stencil green keeps full straight value");
+
+        // Nearby rejection: a blocking stencil still rejects the sparse mark completely
+        let layer_blocked = LayerId(35);
+        let blocked_256 = |_: u32, _: u32| -> Option<(Option<[f32; 3]>, f32)> { None };
+        let per_texel_blocked: Option<TexelFn> = Some(&blocked_256);
+        commit_layer(
+            &mut pixels,
+            layer_blocked,
+            (128, 128),
+            &red,
+            CommitSource { per_texel: per_texel_blocked, ..src(&single_256, &tiles_2x, 1.0, false) },
+            &mut Staging::default(),
+        );
+        assert_eq!(pixels.layer(layer_blocked, Channel::BaseColor).unwrap().allocated_count(), 0, "blocked stencil writes no tiles");
+
+        // 4:1 carried stroke preserves sparse straight color without dark fringing
+        let layer_carried = LayerId(36);
+        let mut carried_512 = TileImage::new(512, 512, 3);
+        carried_512.set(32, 32, &[0, to_u16(1.0), 0]);
+        let carried_map: BTreeMap<Channel, TileImage> = [(Channel::BaseColor, carried_512)].into_iter().collect();
+        commit_layer(
+            &mut pixels,
+            layer_carried,
+            (128, 128),
+            &red,
+            CommitSource { carried: Some(&carried_map), ..src(&single_512, &tiles_4x, 1.0, false) },
+            &mut Staging::default(),
+        );
+        let px_carried = pixels.layer(layer_carried, Channel::BaseColor).unwrap().get(8, 8);
+        let cov_carried = from_u16(px_carried[3]);
+        assert!((cov_carried - 0.0625).abs() < 1e-3, "4:1 carried sparse mark keeps 1/16 coverage, got {cov_carried}");
+        assert!((from_u16(px_carried[1]) / cov_carried - 1.0).abs() < 0.02, "4:1 carried green keeps full straight value");
     }
 }

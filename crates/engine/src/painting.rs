@@ -804,6 +804,18 @@ impl Session {
         self.caches.get(ts).map(|cache| cache.size).or_else(|| self.doc.project.texture_set(ts).ok().map(|set| set.size())).unwrap_or(fallback)
     }
 
+    /// Whether `target`'s owning texture set and any existing stored pixels match `size`.
+    pub(crate) fn paint_target_matches_size(&self, target: PaintTarget, size: (u32, u32)) -> bool {
+        if self.paint_target_size(target, size) != size {
+            return false;
+        }
+
+        match target {
+            PaintTarget::Mask(id) => self.doc.pixels.masks.get(&id).is_none_or(|image| (image.width(), image.height()) == size),
+            PaintTarget::Layer(id) => self.doc.pixels.layers.iter().all(|((layer, _), image)| *layer != id || (image.width(), image.height()) == size),
+        }
+    }
+
     /// After stamps were rasterized: prepare the tiles the commit will write (so it only swaps
     /// them in) and mark the touched tiles for the live preview.
     fn stroke_painted(&mut self) {
@@ -820,7 +832,7 @@ impl Session {
             return;
         };
 
-        let same_size = self.paint_target_size(paint_target, stroke_size) == stroke_size;
+        let same_size = self.paint_target_matches_size(paint_target, stroke_size);
         let Some(stroke) = self.stroke.as_mut() else { return };
         let recent = std::mem::take(&mut stroke.canvas.recent);
         if same_size {
@@ -1149,6 +1161,7 @@ impl Session {
         self.redo.clear();
         self.mark_modified();
 
+        let same_size_target = self.paint_target_matches_size(target, size);
         let previous_revision = self.caches.get(stroke.ts).map_or(0, |cache| cache.material_revision);
 
         // Recompute committed tiles at low priority because the live preview already shows them
@@ -1156,7 +1169,7 @@ impl Session {
         let revision_of = |set: usize| self.caches.get(set).map_or(0, |cache| cache.material_revision);
         let fed = fed_before.into_iter().map(|(set, before)| (set, before, revision_of(set))).collect();
         if let Some(cache) = self.caches.get_mut(stroke.ts) {
-            self.display_stroke_end = Some(DisplayStrokeEnd {
+            self.display_stroke_end = same_size_target.then_some(DisplayStrokeEnd {
                 id: stroke.display_id,
                 ts: stroke.ts,
                 previous_revision,

@@ -1901,6 +1901,7 @@ impl Session {
     fn mark_tiles(&mut self, ts: usize, target: Option<PaintTarget>, tiles: impl IntoIterator<Item = (u32, u32)>, settle: bool, changed_document: bool) {
         let size = self.caches.get(ts).map(|c| c.size);
         let Some(target) = target else { return };
+        let same_size_target = size.is_some_and(|size| self.paint_target_matches_size(target, size));
         let sets = self.doc.project.sets_drawing(self.paint_owner(target));
         let tiles: Vec<(u32, u32)> = tiles.into_iter().collect();
         for (i, c) in self.caches.iter_mut().enumerate() {
@@ -1908,13 +1909,13 @@ impl Session {
                 continue;
             }
 
-            if Some(c.size) == size {
+            if Some(c.size) == size && (!(settle || changed_document) || same_size_target) {
                 if changed_document {
                     c.material_revision = c.material_revision.wrapping_add(1);
                 }
                 c.queue_painted(&self.doc.project, i, target, &tiles, |c| if settle { &mut c.settle } else { &mut c.dirty });
             } else if settle || changed_document {
-                // Resampled instances read committed source pixels
+                // Resampled commits and instances read across neighbouring source texels
                 c.invalidate_all();
             }
         }

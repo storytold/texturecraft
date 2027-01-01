@@ -362,12 +362,18 @@ fn painting_and_filling_cross_resolution_instances_preserves_source_pixels() {
     assert!(initial_layer_pixel[0] > 0);
 
     let instance = LayerId(execute(&mut session, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap()["layer"].as_u64().unwrap());
+    let mapped = ((instance_uv.x * 256.0) as u32, (instance_uv.y * 256.0) as u32);
+    assert_eq!(session.doc.pixels.layer(source, Channel::BaseColor).unwrap().get(mapped.0, mapped.1)[3], 0, "destination pixel starts unpainted");
+
     execute(&mut session, "textureSet.select", &json!({"ts": 1})).unwrap();
     execute(&mut session, "layer.select", &json!({"layer": instance.0, "target": "content"})).unwrap();
+    execute(&mut session, "tool.material", &json!({"channel": "baseColor", "color": [0.0, 1.0, 0.0]})).unwrap();
     execute(&mut session, "tool.strokeUv", &json!({"points": [[instance_uv.x, instance_uv.y]]})).unwrap();
     let layer_after = session.doc.pixels.layer(source, Channel::BaseColor).unwrap();
     assert_eq!((layer_after.width(), layer_after.height()), (256, 256));
     assert_eq!(layer_after.get(source_texel.0, source_texel.1), initial_layer_pixel);
+    let painted_layer = layer_after.get(mapped.0, mapped.1);
+    assert!(painted_layer[1] > 0 && painted_layer[3] > 0, "inherited-layer stroke painted new green coverage at {mapped:?}");
 
     // 2) Brand-new empty source mask painted first from 128×128 instance allocates at 256×256 so a later 256×256 stroke keeps it
     execute(&mut session, "mask.add.black", &json!({"layer": source.0})).unwrap();
@@ -375,7 +381,6 @@ fn painting_and_filling_cross_resolution_instances_preserves_source_pixels() {
     execute(&mut session, "tool.material", &json!({"maskValue": 1.0})).unwrap();
     execute(&mut session, "tool.strokeUv", &json!({"points": [[instance_uv.x, instance_uv.y]]})).unwrap();
     let mask_effect = session.project().layer(source).unwrap().mask.as_ref().unwrap().effects[0].id;
-    let mapped = ((instance_uv.x * 256.0) as u32, (instance_uv.y * 256.0) as u32);
     assert_eq!(
         (session.doc.pixels.masks[&mask_effect].width(), session.doc.pixels.masks[&mask_effect].height()),
         (256, 256),
@@ -384,7 +389,7 @@ fn painting_and_filling_cross_resolution_instances_preserves_source_pixels() {
     let from_instance = session.doc.pixels.masks[&mask_effect].get(mapped.0, mapped.1);
     assert!(from_instance[0] > 0);
 
-    // 3) Live CPU display preview during a stroke on the 128×128 instance keeps existing 256×256 mask pixels
+    // 3) Live CPU display preview during a stroke on the 128×128 instance applies new preview paint while leaving the document unchanged
     execute(&mut session, "textureSet.select", &json!({"ts": 0})).unwrap();
     execute(&mut session, "layer.select", &json!({"layer": source.0, "target": "mask"})).unwrap();
     execute(&mut session, "tool.strokeUv", &json!({"points": [[source_uv.x, source_uv.y]]})).unwrap();
@@ -392,19 +397,105 @@ fn painting_and_filling_cross_resolution_instances_preserves_source_pixels() {
     assert!(from_source[0] > 0);
     assert_eq!(session.doc.pixels.masks[&mask_effect].get(mapped.0, mapped.1), from_instance);
 
+    let gbuf = &session.caches[1].gbuf;
+    let fresh_texel = (0..gbuf.height)
+        .flat_map(|y| (0..gbuf.width).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            gbuf.tri[(y * gbuf.width + x) as usize] != texturecraft_engine::geom::NO_TRI && session.doc.pixels.masks[&mask_effect].get(x * 2, y * 2)[1] == 0
+        })
+        .expect("second texture set has an unpainted covered texel");
+    let fresh_uv = Vec2::new((fresh_texel.0 as f32 + 0.5) / gbuf.width as f32, (fresh_texel.1 as f32 + 0.5) / gbuf.height as f32);
+    let fresh_mapped = (fresh_texel.0 * 2, fresh_texel.1 * 2);
+    assert_eq!(session.doc.pixels.masks[&mask_effect].get(fresh_mapped.0, fresh_mapped.1)[1], 0);
+
     execute(&mut session, "textureSet.select", &json!({"ts": 1})).unwrap();
     execute(&mut session, "layer.select", &json!({"layer": instance.0, "target": "mask"})).unwrap();
-    session.begin_stroke_uv(instance_uv, 1.0).unwrap();
+    session.begin_stroke_uv(fresh_uv, 1.0).unwrap();
     let preview_pixels = session.display_stroke_pixels(1, None).unwrap();
     let preview_mask = &preview_pixels.masks[&mask_effect];
     assert_eq!((preview_mask.width(), preview_mask.height()), (256, 256));
     assert_eq!(preview_mask.get(source_texel.0, source_texel.1), from_source);
+    assert!(preview_mask.get(fresh_mapped.0, fresh_mapped.1)[1] > 0, "preview reflects new stroke coverage at {fresh_mapped:?}");
+    assert_eq!(session.doc.pixels.masks[&mask_effect].get(fresh_mapped.0, fresh_mapped.1)[1], 0, "preview leaves document mask unchanged");
     session.cancel_stroke();
+    assert_eq!(session.doc.pixels.masks[&mask_effect].get(fresh_mapped.0, fresh_mapped.1)[1], 0);
 
-    // 4) Polygon fill on the 128×128 instance into the inherited 256×256 mask preserves existing pixels
+    // 4) Polygon fill on the 128×128 instance into the inherited 256×256 mask applies new fill coverage and preserves existing pixels
     execute(&mut session, "tool.polygonFill", &json!({"mode": "triangle"})).unwrap();
-    session.begin_stroke_uv(instance_uv, 1.0).unwrap();
+    session.begin_stroke_uv(fresh_uv, 1.0).unwrap();
     let after_fill = &session.doc.pixels.masks[&mask_effect];
     assert_eq!((after_fill.width(), after_fill.height()), (256, 256));
     assert_eq!(after_fill.get(source_texel.0, source_texel.1), from_source);
+    assert!(after_fill.get(fresh_mapped.0, fresh_mapped.1)[1] > 0, "polygon fill painted new mask coverage at {fresh_mapped:?}");
+}
+
+#[test]
+fn cross_resolution_instance_commit_refreshes_neighbouring_tiles() {
+    use texturecraft_engine::core::Channel;
+    use texturecraft_engine::texel::TILE;
+
+    let mut session = Session::new_project("Cross-res tile refresh", primitives::material_ball().unwrap(), "builtin:material_ball", None, 256).unwrap();
+    session.update();
+    execute(&mut session, "textureSet.resolution", &json!({"ts": 1, "resolution": 128})).unwrap();
+    execute(&mut session, "textureSet.select", &json!({"ts": 0})).unwrap();
+    let source = LayerId(execute(&mut session, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0]})).unwrap()["layer"].as_u64().unwrap());
+    execute(&mut session, "mask.add.black", &Value::Null).unwrap();
+    let instance = LayerId(execute(&mut session, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap()["layer"].as_u64().unwrap());
+    session.update();
+
+    // Find a covered texel on the 128×128 instance sitting right on the left side of tile boundary x = 64 whose right neighbour is also covered
+    let (gbuf_w, gbuf_h, boundary_y) = {
+        let gbuf = &session.caches[1].gbuf;
+        let boundary_y = (0..gbuf.height)
+            .find(|&y| {
+                let left = (y * gbuf.width + (TILE - 1)) as usize;
+                let right = (y * gbuf.width + TILE) as usize;
+                gbuf.tri[left] != texturecraft_engine::geom::NO_TRI && gbuf.tri[right] != texturecraft_engine::geom::NO_TRI
+            })
+            .expect("128×128 instance covers texels across the x=64 tile boundary");
+        (gbuf.width, gbuf.height, boundary_y)
+    };
+
+    execute(&mut session, "textureSet.select", &json!({"ts": 1})).unwrap();
+    execute(&mut session, "layer.select", &json!({"layer": instance.0, "target": "mask"})).unwrap();
+    execute(&mut session, "tool.brush", &json!({"size": 0.008, "hardness": 100, "opacity": 1.0})).unwrap();
+    execute(&mut session, "tool.material", &json!({"maskValue": 1.0})).unwrap();
+
+    let stroke_uv = Vec2::new((TILE as f32 - 0.5) / gbuf_w as f32, (boundary_y as f32 + 0.5) / gbuf_h as f32);
+    let baseline = session.caches[1].composite.clone();
+    let revision_before = session.caches[1].material_revision;
+    session.begin_stroke_uv(stroke_uv, 1.0).unwrap();
+    let (stroke_id, _) = session.pending_display_stroke(1).unwrap();
+    assert_eq!(session.stroke_tiles(), 1, "tiny stroke stays inside tile (0, {})", boundary_y / TILE);
+    session.end_stroke().unwrap();
+
+    session.update();
+    let incremental = session.caches[1].composite.clone();
+
+    session.caches[1].invalidate_all();
+    session.update();
+    let recomposited = session.caches[1].composite.clone();
+
+    assert!(
+        recomposited.value(Channel::BaseColor, TILE, boundary_y)[0] > baseline.value(Channel::BaseColor, TILE, boundary_y)[0],
+        "resampled owner texel at column 128 affects neighbouring instance tile at ({TILE}, {boundary_y})"
+    );
+    assert_eq!(
+        incremental.value(Channel::BaseColor, TILE, boundary_y),
+        recomposited.value(Channel::BaseColor, TILE, boundary_y),
+        "neighbouring instance tile must not stay stale after cross-resolution commit"
+    );
+    assert!(incremental == recomposited, "instance cache matches full recomposite");
+    assert!(
+        session.finished_display_stroke(1, stroke_id, revision_before).is_none(),
+        "cross-resolution commit must not restrict GPU release recomposite to stroke tiles alone"
+    );
+
+    // Undo and redo keep the neighbouring instance tile consistent with a full recomposite
+    execute(&mut session, "edit.undo", &Value::Null).unwrap();
+    session.update();
+    assert!(session.caches[1].composite == baseline, "undo restores the baseline instance composite");
+    execute(&mut session, "edit.redo", &Value::Null).unwrap();
+    session.update();
+    assert!(session.caches[1].composite == recomposited, "redo restores the committed instance composite");
 }
