@@ -269,3 +269,142 @@ fn redoing_instance_creation_keeps_content_selected() {
 fn redoing_masked_layer_duplication_keeps_content_selected() {
     assert_creation_redo_keeps_content("layer.duplicate");
 }
+
+/// Two covered texels on different texture sets whose UV tiles do not overlap at 256×256.
+fn disjoint_covered_uvs(session: &Session, first_ts: usize, second_ts: usize) -> ((u32, u32), Vec2, Vec2) {
+    let first_gbuf = &session.caches[first_ts].gbuf;
+    let first_texel = (0..first_gbuf.height)
+        .flat_map(|y| (0..first_gbuf.width).map(move |x| (x, y)))
+        .find(|&(x, y)| first_gbuf.tri[(y * first_gbuf.width + x) as usize] != texturecraft_engine::geom::NO_TRI)
+        .expect("first texture set has covered texels");
+    let first_uv = Vec2::new((first_texel.0 as f32 + 0.5) / first_gbuf.width as f32, (first_texel.1 as f32 + 0.5) / first_gbuf.height as f32);
+
+    let second_gbuf = &session.caches[second_ts].gbuf;
+    let second_texel = (0..second_gbuf.height)
+        .flat_map(|y| (0..second_gbuf.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| second_gbuf.tri[(y * second_gbuf.width + x) as usize] != texturecraft_engine::geom::NO_TRI)
+        .max_by(|&(ax, ay), &(bx, by)| {
+            let uv = |x, y| Vec2::new((x as f32 + 0.5) / second_gbuf.width as f32, (y as f32 + 0.5) / second_gbuf.height as f32);
+            uv(ax, ay).distance_squared(first_uv).total_cmp(&uv(bx, by).distance_squared(first_uv))
+        })
+        .expect("second texture set has covered texels");
+    let second_uv = Vec2::new((second_texel.0 as f32 + 0.5) / second_gbuf.width as f32, (second_texel.1 as f32 + 0.5) / second_gbuf.height as f32);
+
+    (first_texel, first_uv, second_uv)
+}
+
+#[test]
+fn undoing_inherited_mask_removal_across_resolutions_preserves_source_mask_pixels() {
+    let mut session = Session::new_project("Cross-res mask undo", primitives::material_ball().unwrap(), "builtin:material_ball", None, 256).unwrap();
+    session.update();
+    execute(&mut session, "textureSet.resolution", &json!({"ts": 1, "resolution": 128})).unwrap();
+    execute(&mut session, "textureSet.select", &json!({"ts": 0})).unwrap();
+    let source = LayerId(execute(&mut session, "layer.add.fill", &json!({"color": [1.0, 0.0, 0.0]})).unwrap()["layer"].as_u64().unwrap());
+    execute(&mut session, "mask.add.black", &Value::Null).unwrap();
+    execute(&mut session, "tool.brush", &json!({"size": 0.05, "hardness": 100, "opacity": 1.0})).unwrap();
+    execute(&mut session, "tool.material", &json!({"maskValue": 1.0})).unwrap();
+
+    let (source_texel, source_uv, instance_uv) = disjoint_covered_uvs(&session, 0, 1);
+    execute(&mut session, "tool.strokeUv", &json!({"points": [[source_uv.x, source_uv.y]]})).unwrap();
+    session.update();
+
+    let mask_effect = session.project().layer(source).unwrap().mask.as_ref().unwrap().effects[0].id;
+    let initial_mask = session.doc.pixels.masks.get(&mask_effect).unwrap();
+    assert_eq!((initial_mask.width(), initial_mask.height()), (256, 256));
+    let initial_pixel = initial_mask.get(source_texel.0, source_texel.1);
+    assert!(initial_pixel[0] > 0 && initial_pixel[1] > 0, "source mask was painted at {source_texel:?}");
+
+    let instance = LayerId(execute(&mut session, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap()["layer"].as_u64().unwrap());
+    execute(&mut session, "textureSet.select", &json!({"ts": 1})).unwrap();
+    execute(&mut session, "layer.select", &json!({"layer": instance.0})).unwrap();
+    execute(&mut session, "mask.remove", &Value::Null).unwrap();
+    execute(&mut session, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(session.target, StackTarget::Mask);
+
+    // Paint a small stroke on the 128×128 instance into the restored 256×256 inherited mask
+    execute(&mut session, "tool.strokeUv", &json!({"points": [[instance_uv.x, instance_uv.y]]})).unwrap();
+    session.update();
+
+    let after_mask = session.doc.pixels.masks.get(&mask_effect).unwrap();
+    assert_eq!((after_mask.width(), after_mask.height()), (256, 256), "source mask keeps its 256×256 resolution");
+    assert_eq!(
+        after_mask.get(source_texel.0, source_texel.1),
+        initial_pixel,
+        "previously painted source mask pixels outside the new stroke must not be erased"
+    );
+    let mapped = ((instance_uv.x * 256.0) as u32, (instance_uv.y * 256.0) as u32);
+    assert!(after_mask.get(mapped.0, mapped.1)[0] > 0, "new stroke painted into the restored source mask at {mapped:?}");
+
+    // Undoing the cross-resolution stroke cleanly restores the pre-stroke mask
+    execute(&mut session, "edit.undo", &Value::Null).unwrap();
+    session.update();
+    let undone_mask = session.doc.pixels.masks.get(&mask_effect).unwrap();
+    assert_eq!(undone_mask.get(source_texel.0, source_texel.1), initial_pixel);
+    assert_eq!(undone_mask.get(mapped.0, mapped.1)[1], 0);
+}
+
+#[test]
+fn painting_and_filling_cross_resolution_instances_preserves_source_pixels() {
+    use texturecraft_engine::core::Channel;
+
+    let mut session = Session::new_project("Cross-res instance paths", primitives::material_ball().unwrap(), "builtin:material_ball", None, 256).unwrap();
+    session.update();
+    execute(&mut session, "textureSet.resolution", &json!({"ts": 1, "resolution": 128})).unwrap();
+    execute(&mut session, "textureSet.select", &json!({"ts": 0})).unwrap();
+
+    // 1) Inherited paint layer painted from a 128×128 instance keeps its 256×256 source pixels
+    let source = session.selected_layer().unwrap();
+    execute(&mut session, "tool.brush", &json!({"size": 0.05, "hardness": 100, "opacity": 1.0})).unwrap();
+    execute(&mut session, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
+    let (source_texel, source_uv, instance_uv) = disjoint_covered_uvs(&session, 0, 1);
+    execute(&mut session, "tool.strokeUv", &json!({"points": [[source_uv.x, source_uv.y]]})).unwrap();
+    let initial_layer_pixel = session.doc.pixels.layer(source, Channel::BaseColor).unwrap().get(source_texel.0, source_texel.1);
+    assert!(initial_layer_pixel[0] > 0);
+
+    let instance = LayerId(execute(&mut session, "layer.instance", &json!({"layer": source.0, "ts": 1})).unwrap()["layer"].as_u64().unwrap());
+    execute(&mut session, "textureSet.select", &json!({"ts": 1})).unwrap();
+    execute(&mut session, "layer.select", &json!({"layer": instance.0, "target": "content"})).unwrap();
+    execute(&mut session, "tool.strokeUv", &json!({"points": [[instance_uv.x, instance_uv.y]]})).unwrap();
+    let layer_after = session.doc.pixels.layer(source, Channel::BaseColor).unwrap();
+    assert_eq!((layer_after.width(), layer_after.height()), (256, 256));
+    assert_eq!(layer_after.get(source_texel.0, source_texel.1), initial_layer_pixel);
+
+    // 2) Brand-new empty source mask painted first from 128×128 instance allocates at 256×256 so a later 256×256 stroke keeps it
+    execute(&mut session, "mask.add.black", &json!({"layer": source.0})).unwrap();
+    execute(&mut session, "layer.select", &json!({"layer": instance.0, "target": "mask"})).unwrap();
+    execute(&mut session, "tool.material", &json!({"maskValue": 1.0})).unwrap();
+    execute(&mut session, "tool.strokeUv", &json!({"points": [[instance_uv.x, instance_uv.y]]})).unwrap();
+    let mask_effect = session.project().layer(source).unwrap().mask.as_ref().unwrap().effects[0].id;
+    let mapped = ((instance_uv.x * 256.0) as u32, (instance_uv.y * 256.0) as u32);
+    assert_eq!(
+        (session.doc.pixels.masks[&mask_effect].width(), session.doc.pixels.masks[&mask_effect].height()),
+        (256, 256),
+        "new mask pixels allocate at the owner set's resolution"
+    );
+    let from_instance = session.doc.pixels.masks[&mask_effect].get(mapped.0, mapped.1);
+    assert!(from_instance[0] > 0);
+
+    // 3) Live CPU display preview during a stroke on the 128×128 instance keeps existing 256×256 mask pixels
+    execute(&mut session, "textureSet.select", &json!({"ts": 0})).unwrap();
+    execute(&mut session, "layer.select", &json!({"layer": source.0, "target": "mask"})).unwrap();
+    execute(&mut session, "tool.strokeUv", &json!({"points": [[source_uv.x, source_uv.y]]})).unwrap();
+    let from_source = session.doc.pixels.masks[&mask_effect].get(source_texel.0, source_texel.1);
+    assert!(from_source[0] > 0);
+    assert_eq!(session.doc.pixels.masks[&mask_effect].get(mapped.0, mapped.1), from_instance);
+
+    execute(&mut session, "textureSet.select", &json!({"ts": 1})).unwrap();
+    execute(&mut session, "layer.select", &json!({"layer": instance.0, "target": "mask"})).unwrap();
+    session.begin_stroke_uv(instance_uv, 1.0).unwrap();
+    let preview_pixels = session.display_stroke_pixels(1, None).unwrap();
+    let preview_mask = &preview_pixels.masks[&mask_effect];
+    assert_eq!((preview_mask.width(), preview_mask.height()), (256, 256));
+    assert_eq!(preview_mask.get(source_texel.0, source_texel.1), from_source);
+    session.cancel_stroke();
+
+    // 4) Polygon fill on the 128×128 instance into the inherited 256×256 mask preserves existing pixels
+    execute(&mut session, "tool.polygonFill", &json!({"mode": "triangle"})).unwrap();
+    session.begin_stroke_uv(instance_uv, 1.0).unwrap();
+    let after_fill = &session.doc.pixels.masks[&mask_effect];
+    assert_eq!((after_fill.width(), after_fill.height()), (256, 256));
+    assert_eq!(after_fill.get(source_texel.0, source_texel.1), from_source);
+}

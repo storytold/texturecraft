@@ -797,25 +797,42 @@ impl Session {
         hit
     }
 
+    /// Pixel dimensions owned by `target` (its owning layer's texture set, or `fallback` if unlocated).
+    fn paint_target_size(&self, target: PaintTarget, fallback: (u32, u32)) -> (u32, u32) {
+        let owner = self.paint_owner(target);
+        let Some((ts, _, _)) = self.doc.project.locate(owner) else { return fallback };
+        self.caches.get(ts).map(|cache| cache.size).or_else(|| self.doc.project.texture_set(ts).ok().map(|set| set.size())).unwrap_or(fallback)
+    }
+
     /// After stamps were rasterized: prepare the tiles the commit will write (so it only swaps
     /// them in) and mark the touched tiles for the live preview.
     fn stroke_painted(&mut self) {
-        let Some(stroke) = self.stroke.as_mut() else { return };
-        let recent = std::mem::take(&mut stroke.canvas.recent);
-        let (ts, target) = (stroke.ts, stroke.target);
+        let Some((ts, target, stroke_size)) =
+            self.stroke.as_ref().map(|stroke| (stroke.ts, stroke.target, (stroke.canvas.alpha.width(), stroke.canvas.alpha.height())))
+        else {
+            return;
+        };
         let Some(paint_target) = target else {
+            if let Some(stroke) = self.stroke.as_mut() {
+                stroke.canvas.recent.clear();
+            }
             self.quick_mask.revision = self.quick_mask.revision.wrapping_add(1);
             return;
         };
 
-        let gbuf = self.caches.get(ts).map(|c| c.gbuf.clone());
-        let pixels = &self.doc.pixels;
-        let mut staging = std::mem::take(&mut stroke.staging);
-        with_commit_source(stroke, gbuf.as_deref(), &self.mesh, &recent, None, |src| match paint_target {
-            PaintTarget::Layer(id) => staging.stage_layer(pixels, id, &stroke.values, &src),
-            PaintTarget::Mask(effect) => staging.stage_mask(pixels, effect, &stroke.mask_gray, &src),
-        });
-        stroke.staging = staging;
+        let same_size = self.paint_target_size(paint_target, stroke_size) == stroke_size;
+        let Some(stroke) = self.stroke.as_mut() else { return };
+        let recent = std::mem::take(&mut stroke.canvas.recent);
+        if same_size {
+            let gbuf = self.caches.get(ts).map(|c| c.gbuf.clone());
+            let pixels = &self.doc.pixels;
+            let mut staging = std::mem::take(&mut stroke.staging);
+            with_commit_source(stroke, gbuf.as_deref(), &self.mesh, &recent, None, |src| match paint_target {
+                PaintTarget::Layer(id) => staging.stage_layer(pixels, id, &stroke.values, &src),
+                PaintTarget::Mask(effect) => staging.stage_mask(pixels, effect, &stroke.mask_gray, &src),
+            });
+            stroke.staging = staging;
+        }
         stroke.display_tiles.extend(recent.iter().copied());
         self.mark_painted(ts, target, recent, false);
     }
@@ -977,11 +994,12 @@ impl Session {
             &stroke.canvas.dirty
         };
         let size = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
+        let target_size = stroke.target.map_or(size, |target| self.paint_target_size(target, size));
         let mut pixels = self.doc.pixels.clone();
         let mut staging = stroke.staging.snapshot(touched);
         with_commit_source(stroke, None, &self.mesh, touched, None, |source| match stroke.target {
-            Some(PaintTarget::Layer(id)) => commit_layer(&mut pixels, id, size, &stroke.values, source, &mut staging),
-            Some(PaintTarget::Mask(id)) => commit_mask(&mut pixels, id, size, &stroke.mask_gray, source, &mut staging),
+            Some(PaintTarget::Layer(id)) => commit_layer(&mut pixels, id, target_size, &stroke.values, source, &mut staging),
+            Some(PaintTarget::Mask(id)) => commit_mask(&mut pixels, id, target_size, &stroke.mask_gray, source, &mut staging),
             None => {}
         });
         Some(pixels)
@@ -1073,11 +1091,12 @@ impl Session {
         // Later stencil readbacks can fail after earlier batches wrote to an independently edited layer
         let batched_projection = device.is_some() && stroke.stencil.is_some() && stroke.canvas.dirty.len() > PROJECTION_READBACK_BATCH;
         let rollback = (batched_projection && self.revision != stroke.start_revision).then(|| self.doc.pixels.clone());
+        let target_size = self.paint_target_size(target, size);
         let pixels = &mut self.doc.pixels;
         let mut commit = |tiles: &BrushTiles, projection: Option<&ProjectedTiles>| {
             with_commit_source(&stroke, gbuf.as_deref(), &mesh, tiles, projection, |src| match target {
-                PaintTarget::Layer(id) => commit_layer(pixels, id, size, &stroke.values, src, &mut staging),
-                PaintTarget::Mask(eid) => commit_mask(pixels, eid, size, &stroke.mask_gray, src, &mut staging),
+                PaintTarget::Layer(id) => commit_layer(pixels, id, target_size, &stroke.values, src, &mut staging),
+                PaintTarget::Mask(eid) => commit_mask(pixels, eid, target_size, &stroke.mask_gray, src, &mut staging),
             });
         };
         if let Some(device) = device.as_deref().filter(|_| stroke.stencil.is_some()) {
@@ -1352,9 +1371,10 @@ impl Session {
 
         let target = self.paint_target()?;
         let values = self.stroke_values(target);
+        let target_size = self.paint_target_size(target, size);
         match target {
-            PaintTarget::Layer(id) => commit_layer(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default()),
-            PaintTarget::Mask(effect) => commit_mask(&mut self.doc.pixels, effect, size, gray, source, &mut Staging::default()),
+            PaintTarget::Layer(id) => commit_layer(&mut self.doc.pixels, id, target_size, &values, source, &mut Staging::default()),
+            PaintTarget::Mask(effect) => commit_mask(&mut self.doc.pixels, effect, target_size, gray, source, &mut Staging::default()),
         }
 
         Ok(())

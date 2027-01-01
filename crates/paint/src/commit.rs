@@ -36,10 +36,15 @@ struct Blend<'a> {
 /// replaces `value`; `carried` (clone, smudge) replaces `value` per texel. `staged` holds the
 /// destination tiles prepared while the stroke was drawn.
 fn over(img: &mut TileImage, b: &Blend, src: &CommitSource, mut staged: Option<StagedImage>) {
+    let stroke_alpha = b.alpha.unwrap_or(src.alpha);
+    if (img.width(), img.height()) != (stroke_alpha.width(), stroke_alpha.height()) {
+        over_resampled(img, b, src, stroke_alpha);
+        return;
+    }
+
     let comps = img.comps();
     let empty = empty_texel(b.kind, comps);
     let key = BlendKey::new(b, src);
-    let stroke_alpha = b.alpha.unwrap_or(src.alpha);
 
     // Compute replacement tiles in parallel while undo snapshots share the old tiles
     let image = &*img;
@@ -73,6 +78,220 @@ fn over(img: &mut TileImage, b: &Blend, src: &CommitSource, mut staged: Option<S
     for ((tx, ty), data) in updated {
         img.set_tile(tx, ty, Some(Arc::new(data)));
     }
+}
+
+/// Fixed-point unit matching `TileImage::resampled_tile`
+const RESIZE_ONE: u32 = 1 << 16;
+
+/// Map an output pixel center onto two source texels with a 16-bit fractional weight
+fn resize_axis(pixel: u32, source: u32, dest: u32) -> (u32, u32, u32) {
+    let (source, dest) = (u64::from(source), u64::from(dest));
+    let scaled = u64::from(pixel) * source;
+    let base = scaled / dest;
+    let center = 2 * (scaled % dest) + source;
+    let (base, fraction) = if center >= dest {
+        (base + (center - dest) / (2 * dest), (center - dest) % (2 * dest))
+    } else if base == 0 {
+        (0, 0)
+    } else {
+        (base - 1, center + dest)
+    };
+    let weight = ((fraction * u64::from(RESIZE_ONE) + dest) / (2 * dest)) as u32;
+    (base.min(source - 1) as u32, (base + 1).min(source - 1) as u32, weight)
+}
+
+/// Map an output pixel center onto its owning source texel
+fn nearest_axis(pixel: u32, source: u32, dest: u32) -> u32 {
+    let numerator = (u64::from(pixel) * 2 + 1) * u64::from(source);
+    let mapped = numerator / (2 * u64::from(dest));
+    mapped.min(u64::from(source.saturating_sub(1))) as u32
+}
+
+/// Blend a stroke rasterized at another resolution into `img` while keeping `img`'s size and
+/// untouched tiles intact.
+fn over_resampled(img: &mut TileImage, blend: &Blend, source: &CommitSource, stroke_alpha: &TileImage) {
+    let (dst_w, dst_h) = (img.width(), img.height());
+    let (src_w, src_h) = (stroke_alpha.width(), stroke_alpha.height());
+    if dst_w == 0 || dst_h == 0 || src_w == 0 || src_h == 0 || source.tiles.is_empty() {
+        return;
+    }
+
+    let comps = img.comps();
+    let empty = empty_texel(blend.kind, comps);
+    let dst_tiles_x = dst_w.div_ceil(TILE);
+    let dst_tiles_y = dst_h.div_ceil(TILE);
+    let mut candidate_tiles = Vec::new();
+    for tile_y in 0..dst_tiles_y {
+        for tile_x in 0..dst_tiles_x {
+            if source.erase && !img.is_allocated(tile_x, tile_y) {
+                continue;
+            }
+
+            let (start, end) = stroke_alpha.resize_footprint([dst_w, dst_h], [tile_x..tile_x + 1, tile_y..tile_y + 1]);
+            let overlaps = (start[1] / TILE..end[1].div_ceil(TILE))
+                .any(|sy| (start[0] / TILE..end[0].div_ceil(TILE)).any(|sx| source.tiles.contains(&(sx, sy)) && stroke_alpha.is_allocated(sx, sy)));
+            if overlaps {
+                candidate_tiles.push((tile_x, tile_y));
+            }
+        }
+    }
+
+    let image = &*img;
+    let updated: Vec<((u32, u32), Vec<u16>)> = candidate_tiles
+        .into_par_iter()
+        .filter_map(|(tile_x, tile_y)| {
+            let mut dst = match image.tile(tile_x, tile_y) {
+                Some(existing) => existing.to_vec(),
+                None => empty.repeat(TILE_AREA),
+            };
+            let changed = blend_tile_resampled(&mut dst, (dst_w, dst_h, comps), (tile_x, tile_y), stroke_alpha, blend, source);
+            changed.then_some(((tile_x, tile_y), dst))
+        })
+        .collect();
+    for ((tile_x, tile_y), data) in updated {
+        img.set_tile(tile_x, tile_y, Some(Arc::new(data)));
+    }
+}
+
+/// Resample and blend a cross-resolution stroke into destination tile `(tile_x, tile_y)`.
+/// Returns whether any texel in `dst` changed.
+fn blend_tile_resampled(
+    dst: &mut [u16],
+    (dst_w, dst_h, components): (u32, u32, usize),
+    (tile_x, tile_y): (u32, u32),
+    stroke_alpha: &TileImage,
+    blend: &Blend,
+    source: &CommitSource,
+) -> bool {
+    let (src_w, src_h) = (stroke_alpha.width(), stroke_alpha.height());
+    let value_count = components.saturating_sub(1);
+    let opacity = source.opacity.clamp(0.0, 1.0);
+    let gray_source = if source.erase || blend.carried.is_some() { None } else { blend.gray };
+    let left = tile_x * TILE;
+    let top = tile_y * TILE;
+    let columns = TILE.min(dst_w.saturating_sub(left));
+    let rows = TILE.min(dst_h.saturating_sub(top));
+    let alpha_at = |sx: u32, sy: u32| -> f32 {
+        let tile = (sx / TILE, sy / TILE);
+        if source.tiles.contains(&tile) && stroke_alpha.is_allocated(tile.0, tile.1) { from_u16(stroke_alpha.get(sx, sy)[0]) } else { 0.0 }
+    };
+
+    let mut x_samples = [(0u32, 0u32, 0u32); TILE as usize];
+    if source.per_texel.is_none() {
+        for (column, slot) in x_samples.iter_mut().take(columns as usize).enumerate() {
+            *slot = resize_axis(left + column as u32, src_w, dst_w);
+        }
+    }
+
+    let mut changed = false;
+    for local_y in 0..rows {
+        let dy = top + local_y;
+        let (y0, y1, wy) = if source.per_texel.is_none() { resize_axis(dy, src_h, dst_h) } else { (0, 0, 0) };
+        let fy = wy as f32 / RESIZE_ONE as f32;
+
+        for local_x in 0..columns {
+            let dx = left + local_x;
+            let (weight, stencil, carried_value) = if let Some(per_texel) = source.per_texel {
+                let (sx, sy) = (nearest_axis(dx, src_w, dst_w), nearest_axis(dy, src_h, dst_h));
+                let mut weight = alpha_at(sx, sy) * opacity;
+                if weight <= 0.0 {
+                    continue;
+                }
+
+                let stencil = match per_texel(sx, sy) {
+                    Some((color, alpha_factor)) => {
+                        weight *= alpha_factor;
+                        color
+                    }
+                    None => continue,
+                };
+                if weight <= 0.0 {
+                    continue;
+                }
+
+                let carried_value = match blend.carried {
+                    Some(carried_img) => {
+                        if !carried_img.is_allocated(sx / TILE, sy / TILE) {
+                            continue;
+                        }
+
+                        let raw = carried_img.get(sx, sy);
+                        let mut values = [0.0f32; 3];
+                        for (slot, &v) in values.iter_mut().zip(raw.iter().take(value_count)) {
+                            *slot = dec(blend.kind, v);
+                        }
+                        Some(values)
+                    }
+                    None => None,
+                };
+                (weight, stencil, carried_value)
+            } else {
+                let (x0, x1, wx) = x_samples[local_x as usize];
+                let fx = wx as f32 / RESIZE_ONE as f32;
+                let samples = [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)];
+                let mut alpha_sum = 0.0f32;
+                let mut sample_weights = [0.0f32; 4];
+                for (slot, &(sx, sy, w)) in sample_weights.iter_mut().zip(&samples) {
+                    let contrib = w * alpha_at(sx, sy);
+                    *slot = contrib;
+                    alpha_sum += contrib;
+                }
+
+                let weight = alpha_sum * opacity;
+                if weight <= 0.0 {
+                    continue;
+                }
+
+                let carried_value = match blend.carried {
+                    Some(carried_img) => {
+                        let mut carried_sum = [0.0f32; 3];
+                        let mut carried_weight = 0.0f32;
+                        for (&(sx, sy, _), &sw_alpha) in samples.iter().zip(&sample_weights) {
+                            if sw_alpha <= 0.0 || !carried_img.is_allocated(sx / TILE, sy / TILE) {
+                                continue;
+                            }
+
+                            let raw = carried_img.get(sx, sy);
+                            for (acc, &v) in carried_sum.iter_mut().zip(raw.iter().take(value_count)) {
+                                *acc += sw_alpha * dec(blend.kind, v);
+                            }
+                            carried_weight += sw_alpha;
+                        }
+                        if carried_weight <= 0.0 {
+                            continue;
+                        }
+
+                        Some(carried_sum.map(|sum| sum / carried_weight))
+                    }
+                    None => None,
+                };
+                (weight, None, carried_value)
+            };
+
+            let texel_index = (local_y * TILE + local_x) as usize;
+            let Some((coverage_slot, values)) = dst.get_mut(texel_index * components..(texel_index + 1) * components).and_then(<[u16]>::split_last_mut) else {
+                continue;
+            };
+
+            let gray = gray_source.map(|gray| gray.at(dx, dy, (dst_w, dst_h)));
+            let coverage = from_u16(*coverage_slot);
+            for (component, slot) in values.iter_mut().enumerate() {
+                let previous = dec(blend.kind, *slot);
+                let target = match (carried_value, stencil) {
+                    (Some(carried), _) => carried.get(component).copied().unwrap_or(0.0),
+                    (None, _) if let Some(gray) = gray => gray,
+                    (None, Some(color)) if blend.stencil_color => color.get(component).copied().unwrap_or(0.0),
+                    _ => blend.value.get(component).copied().unwrap_or(0.0),
+                };
+                let blended = if source.erase { previous * (1.0 - weight) } else { target * weight + previous * (1.0 - weight) };
+                *slot = enc(blend.kind, blended);
+            }
+            *coverage_slot = to_u16(if source.erase { coverage * (1.0 - weight) } else { weight + coverage * (1.0 - weight) });
+            changed = true;
+        }
+    }
+
+    changed
 }
 
 /// Blend the stroke's alpha tile `stroke_alpha` into tile `(tile_x, tile_y)` of an image (`dst`, `components` per texel)
@@ -212,6 +431,10 @@ impl StagedImage {
     /// agent's command): `(data, true)` when it is final, `(copy of the image tile, false)`
     /// when it still needs blending.
     fn take(&mut self, image: &TileImage, alpha: &TileImage, key: &BlendKey, empty: &[u16], coordinates: (u32, u32)) -> Option<(Vec<u16>, bool)> {
+        if (image.width(), image.height()) != (alpha.width(), alpha.height()) {
+            return None;
+        }
+
         let mut tile = self.tiles.remove(&coordinates)?;
         let current = image.tile_handle(coordinates.0, coordinates.1);
         if !tile.matches_source(current, image.comps()) {
@@ -245,6 +468,12 @@ impl StagedImage {
         }
 
         let stroke_alpha = blend.alpha.unwrap_or(source.alpha);
+        if image.is_some_and(|img| (img.width(), img.height()) != (stroke_alpha.width(), stroke_alpha.height())) {
+            self.tiles.clear();
+            self.key = None;
+            return;
+        }
+
         let preblend = source.per_texel.is_none() && blend.carried.is_none();
         let empty = empty_texel(blend.kind, components);
         let todo: Vec<((u32, u32), Option<StagedTile>)> = source.tiles.iter().map(|t| (*t, self.tiles.remove(t))).collect();
@@ -395,7 +624,7 @@ pub fn commit_layer(pixels: &mut PixelStore, layer: LayerId, size: (u32, u32), v
     }
 
     for &c in &channels {
-        pixels.layer_mut(layer, c, size);
+        pixels.layers.entry((layer, c)).or_insert_with(|| TileImage::new(size.0, size.1, c.components() + 1));
     }
 
     // The channels blend in parallel too: an 8K stroke touches hundreds of tiles per channel
@@ -406,7 +635,7 @@ pub fn commit_layer(pixels: &mut PixelStore, layer: LayerId, size: (u32, u32), v
 
 /// Commit a stroke into the paint effect `effect` of a mask, painting `gray`
 pub fn commit_mask(pixels: &mut PixelStore, effect: LayerId, size: (u32, u32), gray: &MaskGray, src: CommitSource, staging: &mut Staging) {
-    let img = pixels.mask_mut(effect, size);
+    let img = pixels.masks.entry(effect).or_insert_with(|| TileImage::new(size.0, size.1, 2));
     let value = mask_value(gray);
     over(img, &Blend { carried: src.carried_mask, ..mask_blend(gray, &value) }, &src, staging.take(None));
 }
@@ -585,5 +814,128 @@ mod tests {
         commit_mask(&mut staged, LayerId(4), (64, 64), &image("scratches", 0.0), src(&a, &tiles, 1.0, false), &mut staging);
 
         assert_eq!(staged.masks, plain.masks);
+    }
+
+    #[test]
+    fn cross_resolution_mask_commit_preserves_existing_pixels_and_untouched_tiles() {
+        let mut pixels = PixelStore::default();
+        let effect = LayerId(10);
+
+        // Existing 256×256 mask has paint in tile (3, 3) outside the upcoming 128×128 stroke
+        let mut existing_alpha = TileImage::new(256, 256, 1);
+        existing_alpha.set(220, 220, &[to_u16(1.0)]);
+        let existing_tiles: BTreeSet<(u32, u32)> = [(3, 3)].into_iter().collect();
+        commit_mask(&mut pixels, effect, (256, 256), &MaskGray::Value(0.75), src(&existing_alpha, &existing_tiles, 1.0, false), &mut Staging::default());
+        let untouched_before = Arc::clone(pixels.masks[&effect].tile_handle(3, 3).unwrap());
+
+        // A 128×128 stroke in tile (0, 0) must keep the 256×256 image and its untouched tile
+        let mut small_alpha = TileImage::new(128, 128, 1);
+        for y in 8..16 {
+            for x in 8..16 {
+                small_alpha.set(x, y, &[to_u16(1.0)]);
+            }
+        }
+        let small_tiles: BTreeSet<(u32, u32)> = [(0, 0)].into_iter().collect();
+        let mut staging = Staging::default();
+        staging.stage_mask(&pixels, effect, &MaskGray::Value(1.0), &src(&small_alpha, &small_tiles, 1.0, false));
+        commit_mask(&mut pixels, effect, (128, 128), &MaskGray::Value(1.0), src(&small_alpha, &small_tiles, 1.0, false), &mut staging);
+
+        let mask = &pixels.masks[&effect];
+        assert_eq!((mask.width(), mask.height()), (256, 256));
+        assert!(Arc::ptr_eq(mask.tile_handle(3, 3).unwrap(), &untouched_before), "untouched tile stays shared");
+        assert!((from_u16(mask.get(220, 220)[0]) - 0.75).abs() < 1e-3);
+        assert!((from_u16(mask.get(24, 24)[0]) - 1.0).abs() < 1e-3, "new 128×128 stroke mapped into 256×256");
+
+        // Erasing at 128×128 removes only the mapped stroke and preserves far pixels
+        commit_mask(&mut pixels, effect, (128, 128), &MaskGray::Value(0.0), src(&small_alpha, &small_tiles, 1.0, true), &mut Staging::default());
+        let mask = &pixels.masks[&effect];
+        assert_eq!((mask.width(), mask.height()), (256, 256));
+        assert!(from_u16(mask.get(24, 24)[1]) < 1e-3);
+        assert!((from_u16(mask.get(220, 220)[0]) - 0.75).abs() < 1e-3);
+
+        // Reverse direction: a 256×256 stroke into an existing 128×128 mask preserves its size and existing paint
+        let small_effect = LayerId(11);
+        commit_mask(&mut pixels, small_effect, (128, 128), &MaskGray::Value(0.5), src(&small_alpha, &small_tiles, 1.0, false), &mut Staging::default());
+        let mut big_alpha = TileImage::new(256, 256, 1);
+        for y in 200..220 {
+            for x in 200..220 {
+                big_alpha.set(x, y, &[to_u16(1.0)]);
+            }
+        }
+        let big_tiles: BTreeSet<(u32, u32)> = [(3, 3)].into_iter().collect();
+        commit_mask(&mut pixels, small_effect, (256, 256), &MaskGray::Value(1.0), src(&big_alpha, &big_tiles, 1.0, false), &mut Staging::default());
+
+        let small_mask = &pixels.masks[&small_effect];
+        assert_eq!((small_mask.width(), small_mask.height()), (128, 128));
+        assert!((from_u16(small_mask.get(12, 12)[0]) - 0.5).abs() < 1e-3);
+        assert!((from_u16(small_mask.get(105, 105)[0]) - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn cross_resolution_layer_commit_preserves_existing_pixels_with_carried_and_stencil() {
+        let mut pixels = PixelStore::default();
+        let layer = LayerId(20);
+        let red: BTreeMap<Channel, [f32; 3]> = [(Channel::BaseColor, [1.0, 0.0, 0.0])].into_iter().collect();
+        let mut existing_alpha = TileImage::new(256, 256, 1);
+        existing_alpha.set(220, 220, &[to_u16(1.0)]);
+        let existing_tiles: BTreeSet<(u32, u32)> = [(3, 3)].into_iter().collect();
+        commit_layer(&mut pixels, layer, (256, 256), &red, src(&existing_alpha, &existing_tiles, 1.0, false), &mut Staging::default());
+
+        // Carried straight green on a 128×128 stroke blends without dark fringes and keeps existing red
+        let mut small_alpha = TileImage::new(128, 128, 1);
+        let mut carried_green = TileImage::new(128, 128, 3);
+        for y in 8..16 {
+            for x in 8..16 {
+                small_alpha.set(x, y, &[to_u16(1.0)]);
+                carried_green.set(x, y, &[0, to_u16(1.0), 0]);
+            }
+        }
+        let small_tiles: BTreeSet<(u32, u32)> = [(0, 0)].into_iter().collect();
+        let carried: BTreeMap<Channel, TileImage> = [(Channel::BaseColor, carried_green)].into_iter().collect();
+        commit_layer(
+            &mut pixels,
+            layer,
+            (256, 256),
+            &red,
+            CommitSource { carried: Some(&carried), ..src(&small_alpha, &small_tiles, 1.0, false) },
+            &mut Staging::default(),
+        );
+
+        let img = pixels.layer(layer, Channel::BaseColor).unwrap();
+        assert_eq!((img.width(), img.height()), (256, 256));
+        assert!(from_u16(img.get(220, 220)[0]) > 0.95, "existing red pixel preserved");
+        assert!(from_u16(img.get(24, 24)[1]) > 0.95, "carried green mapped into 256×256");
+
+        // Edge of carried stroke must keep pure green ratio (no dark fringe from unpainted neighbors)
+        let edge = img.get(16, 24);
+        let edge_cov = from_u16(edge[3]);
+        assert!(edge_cov > 0.1, "edge has coverage: {edge_cov}");
+        assert!((from_u16(edge[1]) / edge_cov - 1.0).abs() < 0.02, "straight carried green stays 1.0 at stroke edge");
+
+        // Stencil coordinates passed to per_texel stay within the 128×128 stroke canvas
+        let mut stencil_alpha = TileImage::new(128, 128, 1);
+        for y in 80..96 {
+            for x in 80..96 {
+                stencil_alpha.set(x, y, &[to_u16(1.0)]);
+            }
+        }
+        let stencil_tiles: BTreeSet<(u32, u32)> = [(1, 1)].into_iter().collect();
+        let stencil_fn = |x: u32, y: u32| -> Option<(Option<[f32; 3]>, f32)> {
+            assert!(x < 128 && y < 128, "per_texel coordinate out of stroke bounds: ({x}, {y})");
+            Some((Some([0.0, 0.0, 1.0]), 1.0))
+        };
+        let per_texel: Option<TexelFn> = Some(&stencil_fn);
+        commit_layer(
+            &mut pixels,
+            layer,
+            (256, 256),
+            &red,
+            CommitSource { per_texel, ..src(&stencil_alpha, &stencil_tiles, 1.0, false) },
+            &mut Staging::default(),
+        );
+
+        let img = pixels.layer(layer, Channel::BaseColor).unwrap();
+        assert!(from_u16(img.get(176, 176)[2]) > 0.95, "stencil blue mapped into 256×256");
+        assert!(from_u16(img.get(220, 220)[0]) > 0.95, "existing red still preserved");
     }
 }
