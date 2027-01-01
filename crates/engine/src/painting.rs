@@ -8,8 +8,8 @@ use texturecraft_compose::{MaskGray, PaintTarget};
 use texturecraft_core::{BlendMode, Channel, Effect, EffectKind, LayerId, LayerKind, Mask, MaskBackground, Source};
 use texturecraft_geom::glam::Vec2;
 use texturecraft_paint::{
-    CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask, pick,
-    pick_filtered,
+    CommitBatch, CommitSource, PickCtx, Pickup, PickupMode, RasterCtx, Shape, Staging, Stamp, Stroke, StrokeCanvas, SurfaceHit, commit_layer, commit_mask,
+    pick, pick_filtered,
 };
 use texturecraft_texel::{TILE, TILE_AREA};
 
@@ -797,25 +797,54 @@ impl Session {
         hit
     }
 
+    /// Pixel dimensions owned by `target` (its owning layer's texture set, or `fallback` if unlocated).
+    fn paint_target_size(&self, target: PaintTarget, fallback: (u32, u32)) -> (u32, u32) {
+        let owner = self.paint_owner(target);
+        let Some((ts, _, _)) = self.doc.project.locate(owner) else { return fallback };
+        self.caches.get(ts).map(|cache| cache.size).or_else(|| self.doc.project.texture_set(ts).ok().map(|set| set.size())).unwrap_or(fallback)
+    }
+
+    /// Whether `target`'s owning texture set and any existing stored pixels match `size`.
+    pub(crate) fn paint_target_matches_size(&self, target: PaintTarget, size: (u32, u32)) -> bool {
+        if self.paint_target_size(target, size) != size {
+            return false;
+        }
+
+        match target {
+            PaintTarget::Mask(id) => self.doc.pixels.masks.get(&id).is_none_or(|image| (image.width(), image.height()) == size),
+            PaintTarget::Layer(id) => self.doc.pixels.layers.iter().all(|((layer, _), image)| *layer != id || (image.width(), image.height()) == size),
+        }
+    }
+
     /// After stamps were rasterized: prepare the tiles the commit will write (so it only swaps
     /// them in) and mark the touched tiles for the live preview.
     fn stroke_painted(&mut self) {
-        let Some(stroke) = self.stroke.as_mut() else { return };
-        let recent = std::mem::take(&mut stroke.canvas.recent);
-        let (ts, target) = (stroke.ts, stroke.target);
+        let Some((ts, target, stroke_size)) =
+            self.stroke.as_ref().map(|stroke| (stroke.ts, stroke.target, (stroke.canvas.alpha.width(), stroke.canvas.alpha.height())))
+        else {
+            return;
+        };
         let Some(paint_target) = target else {
+            if let Some(stroke) = self.stroke.as_mut() {
+                stroke.canvas.recent.clear();
+            }
             self.quick_mask.revision = self.quick_mask.revision.wrapping_add(1);
             return;
         };
 
-        let gbuf = self.caches.get(ts).map(|c| c.gbuf.clone());
-        let pixels = &self.doc.pixels;
-        let mut staging = std::mem::take(&mut stroke.staging);
-        with_commit_source(stroke, gbuf.as_deref(), &self.mesh, &recent, None, |src| match paint_target {
-            PaintTarget::Layer(id) => staging.stage_layer(pixels, id, &stroke.values, &src),
-            PaintTarget::Mask(effect) => staging.stage_mask(pixels, effect, &stroke.mask_gray, &src),
-        });
-        stroke.staging = staging;
+        let same_size = self.paint_target_matches_size(paint_target, stroke_size);
+        let Some(stroke) = self.stroke.as_mut() else { return };
+        let recent = std::mem::take(&mut stroke.canvas.recent);
+        if same_size {
+            let gbuf = self.caches.get(ts).map(|c| c.gbuf.clone());
+            let pixels = &self.doc.pixels;
+            let mut staging = std::mem::take(&mut stroke.staging);
+            with_commit_source(stroke, gbuf.as_deref(), &self.mesh, &recent, None, |src| match paint_target {
+                PaintTarget::Layer(id) => staging.stage_layer(pixels, id, &stroke.values, &src),
+                PaintTarget::Mask(effect) => staging.stage_mask(pixels, effect, &stroke.mask_gray, &src),
+            });
+            stroke.staging = staging;
+        }
         stroke.display_tiles.extend(recent.iter().copied());
         self.mark_painted(ts, target, recent, false);
     }
@@ -977,11 +1006,12 @@ impl Session {
             &stroke.canvas.dirty
         };
         let size = (stroke.canvas.alpha.width(), stroke.canvas.alpha.height());
+        let target_size = stroke.target.map_or(size, |target| self.paint_target_size(target, size));
         let mut pixels = self.doc.pixels.clone();
         let mut staging = stroke.staging.snapshot(touched);
         with_commit_source(stroke, None, &self.mesh, touched, None, |source| match stroke.target {
-            Some(PaintTarget::Layer(id)) => commit_layer(&mut pixels, id, size, &stroke.values, source, &mut staging),
-            Some(PaintTarget::Mask(id)) => commit_mask(&mut pixels, id, size, &stroke.mask_gray, source, &mut staging),
+            Some(PaintTarget::Layer(id)) => commit_layer(&mut pixels, id, target_size, &stroke.values, source, &mut staging),
+            Some(PaintTarget::Mask(id)) => commit_mask(&mut pixels, id, target_size, &stroke.mask_gray, source, &mut staging),
             None => {}
         });
         Some(pixels)
@@ -1073,14 +1103,10 @@ impl Session {
         // Later stencil readbacks can fail after earlier batches wrote to an independently edited layer
         let batched_projection = device.is_some() && stroke.stencil.is_some() && stroke.canvas.dirty.len() > PROJECTION_READBACK_BATCH;
         let rollback = (batched_projection && self.revision != stroke.start_revision).then(|| self.doc.pixels.clone());
+        let target_size = self.paint_target_size(target, size);
         let pixels = &mut self.doc.pixels;
-        let mut commit = |tiles: &BrushTiles, projection: Option<&ProjectedTiles>| {
-            with_commit_source(&stroke, gbuf.as_deref(), &mesh, tiles, projection, |src| match target {
-                PaintTarget::Layer(id) => commit_layer(pixels, id, size, &stroke.values, src, &mut staging),
-                PaintTarget::Mask(eid) => commit_mask(pixels, eid, size, &stroke.mask_gray, src, &mut staging),
-            });
-        };
         if let Some(device) = device.as_deref().filter(|_| stroke.stencil.is_some()) {
+            let mut batch_commit = batched_projection.then(|| CommitBatch::new(&stroke.canvas.dirty));
             let tiles: Vec<_> = stroke.canvas.dirty.iter().copied().collect();
             for batch in tiles.chunks(PROJECTION_READBACK_BATCH) {
                 let tiles: BrushTiles = batch.iter().copied().collect();
@@ -1091,9 +1117,21 @@ impl Session {
                 }
                 .map_err(|error| format!("GPU stencil readback failed: {error}"));
                 match projection {
-                    Ok(projection) => commit(&tiles, Some(&projection)),
+                    Ok(projection) => with_commit_source(&stroke, gbuf.as_deref(), &mesh, &tiles, Some(&projection), |src| {
+                        if let Some(batch_commit) = batch_commit.as_mut() {
+                            match target {
+                                PaintTarget::Layer(id) => batch_commit.commit_layer(pixels, id, target_size, &stroke.values, src, &mut staging),
+                                PaintTarget::Mask(eid) => batch_commit.commit_mask(pixels, eid, target_size, &stroke.mask_gray, src, &mut staging),
+                            }
+                        } else {
+                            match target {
+                                PaintTarget::Layer(id) => commit_layer(pixels, id, target_size, &stroke.values, src, &mut staging),
+                                PaintTarget::Mask(eid) => commit_mask(pixels, eid, target_size, &stroke.mask_gray, src, &mut staging),
+                            }
+                        }
+                    }),
                     Err(error) => {
-                        drop(commit);
+                        drop(batch_commit);
                         if let Some(pixels) = rollback {
                             self.doc.pixels = pixels;
                         }
@@ -1105,7 +1143,10 @@ impl Session {
                 }
             }
         } else {
-            commit(&stroke.canvas.dirty, None);
+            with_commit_source(&stroke, gbuf.as_deref(), &mesh, &stroke.canvas.dirty, None, |src| match target {
+                PaintTarget::Layer(id) => commit_layer(pixels, id, target_size, &stroke.values, src, &mut staging),
+                PaintTarget::Mask(eid) => commit_mask(pixels, eid, target_size, &stroke.mask_gray, src, &mut staging),
+            });
         }
         drop(rollback);
 
@@ -1130,6 +1171,7 @@ impl Session {
         self.redo.clear();
         self.mark_modified();
 
+        let same_size_target = self.paint_target_matches_size(target, size);
         let previous_revision = self.caches.get(stroke.ts).map_or(0, |cache| cache.material_revision);
 
         // Recompute committed tiles at low priority because the live preview already shows them
@@ -1137,7 +1179,7 @@ impl Session {
         let revision_of = |set: usize| self.caches.get(set).map_or(0, |cache| cache.material_revision);
         let fed = fed_before.into_iter().map(|(set, before)| (set, before, revision_of(set))).collect();
         if let Some(cache) = self.caches.get_mut(stroke.ts) {
-            self.display_stroke_end = Some(DisplayStrokeEnd {
+            self.display_stroke_end = same_size_target.then_some(DisplayStrokeEnd {
                 id: stroke.display_id,
                 ts: stroke.ts,
                 previous_revision,
@@ -1352,9 +1394,10 @@ impl Session {
 
         let target = self.paint_target()?;
         let values = self.stroke_values(target);
+        let target_size = self.paint_target_size(target, size);
         match target {
-            PaintTarget::Layer(id) => commit_layer(&mut self.doc.pixels, id, size, &values, source, &mut Staging::default()),
-            PaintTarget::Mask(effect) => commit_mask(&mut self.doc.pixels, effect, size, gray, source, &mut Staging::default()),
+            PaintTarget::Layer(id) => commit_layer(&mut self.doc.pixels, id, target_size, &values, source, &mut Staging::default()),
+            PaintTarget::Mask(effect) => commit_mask(&mut self.doc.pixels, effect, target_size, gray, source, &mut Staging::default()),
         }
 
         Ok(())
@@ -1530,6 +1573,10 @@ mod tests {
     use counting_stroke::CountingStroke;
     mod counting_brush;
     use counting_brush::CountingBrush;
+    mod batched_projection_stroke;
+    use batched_projection_stroke::BatchedProjectionStroke;
+    mod batched_projection_brush;
+    use batched_projection_brush::BatchedProjectionBrush;
 
     use serde_json::{Value, json};
     use texturecraft_core::{Channel, LayerId};
@@ -1774,5 +1821,41 @@ mod tests {
         assert!(recomposited.value(Channel::BaseColor, 64, 96)[0] > 0.5, "the blur reaches the neighbouring tile");
         assert_eq!(incremental.value(Channel::BaseColor, 64, 96), recomposited.value(Channel::BaseColor, 64, 96));
         assert!(incremental == recomposited, "the complete cache matches a full recomposite");
+    }
+
+    #[test]
+    fn cross_resolution_batched_gpu_stencil_commit_has_no_batch_seam() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut session = Session::new_project("Batched stencil", texturecraft_geom::primitives::plane(1.0, 1), "builtin:plane", None, 1024).unwrap();
+        let layer = session.selected_layer().unwrap();
+        session.doc.pixels.layer_mut(layer, Channel::BaseColor, (2048, 2048));
+        session.update();
+
+        let solid = image::RgbaImage::from_pixel(16, 16, image::Rgba([0, 0, 255, 255]));
+        let mut png = Vec::new();
+        solid.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let name = session.import_resource_bytes("solid_blue.png", png).unwrap();
+        execute(&mut session, "tool.select", &json!({"tool": "projection"})).unwrap();
+        execute(&mut session, "tool.stencil", &json!({"image": name, "scale": 1.0, "tile": true})).unwrap();
+        execute(&mut session, "tool.brush", &json!({"opacity": 100})).unwrap();
+
+        let batches = Arc::new(AtomicUsize::new(0));
+        let device = Arc::new(BatchedProjectionBrush { size: (1024, 1024), color: [0.0, 0.0, 1.0, 1.0], projection_batches: Arc::clone(&batches) });
+        session.brush_device = Some(crate::brush_device::BrushBackend { device, surface: Arc::downgrade(&session.caches[0].gbuf) });
+
+        session.begin_stroke_uv(Vec2::splat(0.5), 1.0).unwrap();
+        session.end_stroke().unwrap();
+
+        assert_eq!(batches.load(Ordering::Relaxed), 2, "256 dirty tiles split across two 128-tile projection batches");
+        let committed = session.doc.pixels.layer(layer, Channel::BaseColor).unwrap();
+        assert_eq!((committed.width(), committed.height()), (2048, 2048));
+        assert_eq!(
+            committed.get(1023, 32),
+            [0, 0, u16::MAX, u16::MAX],
+            "destination texel straddling batch columns 511 and 512 must blend once to full coverage"
+        );
+        assert_eq!(committed.get(1024, 32), [0, 0, u16::MAX, u16::MAX]);
     }
 }
