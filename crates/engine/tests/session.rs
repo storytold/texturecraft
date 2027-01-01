@@ -872,6 +872,24 @@ fn the_paint_tool_paints_its_own_color_through_the_stencils_gray() {
 }
 
 #[test]
+fn the_stencil_refuses_a_malformed_centre_instead_of_reading_it_as_a_colour() {
+    let mut session = session();
+    let name = half_black_stencil(&mut session);
+    // A valid [x, y] pair is still accepted.
+    execute(&mut session, "tool.stencil", &json!({"image": name, "center": [0.1, -0.2]})).unwrap();
+    // A string, a list with a non-number, and a colour are malformed — refused, not silently read as a point (#523).
+    for bad in [
+        json!({"image": name, "center": "left"}),
+        json!({"image": name, "center": [0.5, "x"]}),
+        json!({"image": name, "center": "#ffffff"}),
+    ] {
+        let err = execute(&mut session, "tool.stencil", &bad).expect_err("a malformed centre must be refused");
+        let msg = err.to_string();
+        assert!(msg.contains("tool.stencil") && msg.contains("center"), "error should name the param: {msg}");
+    }
+}
+
+#[test]
 fn a_stroke_blocked_by_a_stencil_keeps_pixels_and_history() {
     for (tool, alpha) in [("paint", 255), ("projection", 0)] {
         let mut session = session_at(TEXTURE_SIZE);
@@ -1953,4 +1971,21 @@ fn a_full_history_still_counts_each_new_step() {
 
     assert_eq!(session.history_labels(), labels);
     assert_eq!(session.steps_added(), added);
+}
+
+/// `layer.list` with an unknown `ts` index must error, not silently return null (issue #511)
+#[test]
+fn layer_list_rejects_unknown_texture_set_index() {
+    let mut session = session();
+    execute(&mut session, "layer.add.fill", &json!({"color": "#336699"})).unwrap();
+
+    // Valid: no ts → current set (returns an array of layers)
+    let ok = execute(&mut session, "layer.list", &Value::Null).unwrap();
+    assert!(ok.is_array(), "expected a layers array: {ok}");
+
+    // Invalid: ts=99 → must be an error naming the missing set
+    let err = execute(&mut session, "layer.list", &json!({"ts": 99}));
+    assert!(err.is_err(), "expected an error for unknown ts=99, got: {err:?}");
+    let msg = err.unwrap_err().to_string();
+    assert!(msg.contains("99"), "error should name the missing index: {msg}");
 }
