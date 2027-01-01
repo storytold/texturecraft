@@ -250,10 +250,17 @@ pub(crate) fn dispatch(app: &mut TextureCraftApp, ctx: &egui::Context, req: &Con
 }
 
 /// Why a confined `--control` channel may not run this `command.run`: its desktop file actions
-/// belong to the window. `None` when the command names no host path.
+/// belong to the window, and so do changes to the person's libraries, which lie outside the roots.
+/// `None` when the command names no host path and leaves the libraries alone.
 #[cfg(not(target_arch = "wasm32"))]
 fn confined_refusal(params: &Value) -> Option<String> {
     let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+    if WRITES_LIBRARY.contains(&id) {
+        return Some(format!(
+            "`{id}` changes files in the person's libraries, outside --read-root/--write-root, so it is disabled on this control channel; use the application window"
+        ));
+    }
+
     texturecraft_automation::workspace::authorize_command(id, params.get("params").unwrap_or(&Value::Null)).err().map(|_| {
         format!(
             "`{id}` with host paths is disabled on this control channel while --read-root/--write-root is set; use the file actions in the application window"
@@ -1085,5 +1092,42 @@ mod tests {
         let forwarded = run(&mut app, &open, false);
         let error = forwarded["error"].as_str().unwrap_or_default();
         assert!(!error.contains("application window"), "the unconfined channel refused it: {forwarded}");
+    }
+
+    /// With roots set, the `--control` channel can't change the person's libraries, which lie outside
+    /// them: a saved brush preset survives a confined delete and rename, and a confined store writes
+    /// no file. The person's own channel still deletes it.
+    #[test]
+    fn roots_keep_the_control_channel_out_of_the_libraries() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let library = tempfile::tempdir().unwrap();
+        // The app loaded the person's own presets: replace them with the empty temporary library
+        assert!(app.session.load_brush_presets(library.path().to_path_buf()).is_empty());
+        let run = |app: &mut TextureCraftApp, id: &str, params: Value, confined: bool| {
+            let (request, _reply) = ControlRequest::new("command.run", json!({"id": id, "params": params}));
+            immediate(dispatch(app, &ctx, &request, &Scope::Control { confined }))
+        };
+
+        let stored = run(&mut app, "brush.preset.store", json!({"name": "Mine"}), false);
+        assert_eq!(stored["ok"], true, "{stored}");
+        let file = app.session.brush_presets.file_for("Mine").unwrap();
+        assert!(file.exists(), "the person's store wrote no file");
+
+        for (id, params) in [("brush.preset.delete", json!({"name": "Mine"})), ("brush.preset.rename", json!({"name": "Mine", "to": "Theirs"}))] {
+            let refused = run(&mut app, id, params, true);
+            assert_eq!(refused["ok"], false, "{refused}");
+            assert!(refused["error"].as_str().unwrap_or_default().contains("application window"), "{refused}");
+            assert!(file.exists(), "a confined `{id}` removed the saved preset");
+        }
+
+        let refused = run(&mut app, "brush.preset.store", json!({"name": "Other"}), true);
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert!(app.session.brush_presets.file_for("Other").is_none(), "a confined store added a preset");
+        assert_eq!(std::fs::read_dir(library.path()).unwrap().count(), 1, "a confined store wrote a file");
+
+        let deleted = run(&mut app, "brush.preset.delete", json!({"name": "Mine"}), false);
+        assert_eq!(deleted["ok"], true, "{deleted}");
+        assert!(!file.exists(), "the person's own delete kept the file");
     }
 }
