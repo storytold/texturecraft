@@ -389,9 +389,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_named_pipe_is_refused_without_blocking() {
-        let (inside, _, ws) = roots("fifo");
-        let status = std::process::Command::new("mkfifo").args(["-m", "600"]).arg(inside.join("pipe.png")).status().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let ws = AuthorizedWorkspace::new(Some(root.path()), Some(root.path())).unwrap();
+        let status = std::process::Command::new("mkfifo").args(["-m", "600"]).arg(root.path().join("pipe.png")).status().unwrap();
         assert!(status.success(), "could not create the test FIFO");
+
         let started = std::time::Instant::now();
         assert!(ws.read("pipe.png").unwrap_err().to_string().contains("not a regular file"));
         assert!(matches!(ws.read_reference(".", "pipe.png"), MeshReference::Missing));
