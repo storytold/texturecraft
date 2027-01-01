@@ -83,7 +83,7 @@ fn paste_instance(s: &mut Session, _: &Value) -> Result<Value> {
 }
 
 /// Replace instance `inst` with an independent copy of its source taken from `src` (its name,
-/// visibility, color tag and own mask are kept). Returns the copy.
+/// visibility, color tag, own mask and geometry mask are kept). Returns the copy.
 pub(crate) fn detach(s: &mut Session, src: &Document, inst: LayerId) -> Result<LayerId> {
     let layer = s.doc.project.layer(inst)?.clone();
     let source = layer.instance_source().ok_or_else(|| EngineError::Other(format!("\"{}\" is not an instance", layer.name)))?;
@@ -96,6 +96,9 @@ pub(crate) fn detach(s: &mut Session, src: &Document, inst: LayerId) -> Result<L
     if layer.mask.is_some() {
         l.mask = layer.mask;
     }
+
+    // The source's parts may not exist in the instance's texture set
+    l.geometry_mask = layer.geometry_mask;
     s.doc.project.remove_layer(inst)?;
     if s.selected.get(&ts) == Some(&inst) {
         s.select_one(ts, copy);

@@ -138,6 +138,36 @@ fn cycles_are_refused_and_removed_sources_detach() {
 }
 
 #[test]
+fn removing_a_source_keeps_the_parts_each_instance_shows_on() {
+    let mut s = session();
+    let parts = |s: &mut Session, ts: usize| execute(s, "textureSet.parts", &json!({"ts": ts})).unwrap();
+    let (source_parts, instance_parts) = (parts(&mut s, 0), parts(&mut s, 1));
+    assert!(source_parts.as_array().unwrap().iter().all(|part| !instance_parts.as_array().unwrap().contains(part)), "the sets share no part");
+
+    let src = id(execute(&mut s, "layer.add.fill", &json!({"roughness": 0.9})).unwrap(), "layer");
+    let empty = rough(&mut s, 1);
+    execute(&mut s, "layer.set", &json!({"layer": src.0, "geometryMask": source_parts})).unwrap();
+    execute(&mut s, "layer.instance", &json!({"layer": src.0, "ts": 1})).unwrap();
+    let shown = rough(&mut s, 1);
+    assert!((shown - empty).abs() > 0.1, "the instance shows on its whole set");
+
+    execute(&mut s, "layer.remove", &json!({"layer": src.0})).unwrap();
+
+    assert!((rough(&mut s, 1) - shown).abs() < 1e-4, "the source's parts do not hide the copy");
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+
+    // An instance hidden on every part stays hidden
+    let inst = s.doc.project.texture_sets[1].stack.last().copied().unwrap();
+    execute(&mut s, "layer.set", &json!({"layer": src.0, "geometryMask": null})).unwrap();
+    execute(&mut s, "layer.set", &json!({"layer": inst.0, "geometryMask": []})).unwrap();
+    assert!((rough(&mut s, 1) - empty).abs() < 1e-4);
+
+    execute(&mut s, "layer.remove", &json!({"layer": src.0})).unwrap();
+
+    assert!((rough(&mut s, 1) - empty).abs() < 1e-4, "the copy keeps the instance's own geometry mask");
+}
+
+#[test]
 fn paste_as_instance_and_instantiate_or_copy_across_sets() {
     let mut s = session();
     let src = id(execute(&mut s, "layer.add.fill", &json!({"roughness": 0.7})).unwrap(), "layer");
