@@ -8,7 +8,7 @@ use texturecraft_geom::glam::Vec2;
 use texturecraft_paint::{Alignment, BrushAlpha, MAX_RADIAL_COPIES, StampBlending, alphas};
 
 use crate::brush_ranges::{MAX_BRUSH_SIZE, PERCENT};
-use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_of, color_param, f32p, strp, vec3};
+use crate::commands::{CommandSpec, always, bad, boolp, channel_param, color_param, f32p, strp, vec3};
 use crate::fill_hit_test::FillHitTest;
 use crate::fill_mode::FillMode;
 use crate::session::{CloneFrom, CloneSource, StackTarget, Tool};
@@ -503,7 +503,8 @@ fn stencil(session: &mut Session, params: &Value) -> Result<Value> {
 
     use crate::session::StencilLook;
     let stencil_state = session.tool.stencil.as_mut().ok_or_else(|| bad("tool.stencil", "no stencil: give `image`"))?;
-    if let Some(center) = pair(params, "center").or_else(|| params.get("center").and_then(color_of).map(|color| [color[0], color[1]])) {
+    if params.get("center").is_some() {
+        let center = pair(params, "center").ok_or_else(|| bad("tool.stencil", "`center` must be a pair of numbers [x, y]"))?;
         stencil_state.center = center.map(|value| value.clamp(-StencilLook::MAX_CENTER_OFFSET, StencilLook::MAX_CENTER_OFFSET));
     }
     if let Some(scale) = f32p(params, "scale") {
