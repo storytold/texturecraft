@@ -80,6 +80,8 @@ fn a_renamed_user_channels_pill_shows_its_custom_name() {
     let mut harness = material_section("paint");
     let session = &mut harness.state_mut().session;
     let ts = session.ts();
+    // Room for its pill: a sixth one doesn't fit the panel in builds with the interface font.
+    execute(session, "textureSet.channel.remove", &json!({"ts": ts, "channel": "height"})).unwrap();
     execute(session, "textureSet.channel.add", &json!({"ts": ts, "channel": "user0"})).unwrap();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_role_and_label(Role::Button, "User0").is_some(), "without a custom name the pill has the built-in one");
