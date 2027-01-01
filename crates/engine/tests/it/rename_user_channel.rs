@@ -14,7 +14,7 @@ fn channel_name_in_inspect(session: &mut Session, ts: usize, channel_id: &str) -
 
 #[test]
 fn renaming_a_user_channel_updates_inspect_and_undoes() {
-    let mut session = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+    let mut session = Session::new_project("t", primitives::material_ball().unwrap(), "builtin:material_ball", None, 128).unwrap();
     for ts in [0, 1] {
         execute(&mut session, "textureSet.channel.add", &json!({"ts": ts, "channel": "user0"})).unwrap();
         assert_eq!(channel_name_in_inspect(&mut session, ts, "user0"), "User0");
@@ -47,7 +47,7 @@ fn renaming_a_user_channel_updates_inspect_and_undoes() {
 
 #[test]
 fn renamed_user_channel_survives_save_and_reopen_and_old_projects_load() {
-    let mut session = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+    let mut session = Session::new_project("t", primitives::material_ball().unwrap(), "builtin:material_ball", None, 128).unwrap();
 
     // Unchanged projects omit `channel_names` in project.json
     let clean_bytes = session.to_project_bytes().unwrap();
@@ -92,7 +92,7 @@ fn renamed_user_channel_survives_save_and_reopen_and_old_projects_load() {
 
 #[test]
 fn invalid_renames_fail_and_removing_a_channel_drops_its_name() {
-    let mut session = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+    let mut session = Session::new_project("t", primitives::material_ball().unwrap(), "builtin:material_ball", None, 128).unwrap();
     execute(&mut session, "textureSet.channels", &json!({"ts": 0, "add": ["user0", "user1"]})).unwrap();
     let before = session.doc.project.texture_sets[0].clone();
     let steps = session.history_labels().len();
@@ -129,7 +129,7 @@ fn invalid_renames_fail_and_removing_a_channel_drops_its_name() {
 
 #[test]
 fn resetting_an_already_default_name_keeps_the_redo_history() {
-    let mut session = Session::new_project("t", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+    let mut session = Session::new_project("t", primitives::material_ball().unwrap(), "builtin:material_ball", None, 128).unwrap();
     execute(&mut session, "textureSet.channel.add", &json!({"ts": 1, "channel": "user0"})).unwrap();
     execute(&mut session, "textureSet.renameChannel", &json!({"ts": 1, "channel": "user0", "name": "Wear Mask"})).unwrap();
     execute(&mut session, "edit.undo", &Value::Null).unwrap();
