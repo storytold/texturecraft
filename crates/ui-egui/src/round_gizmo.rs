@@ -380,7 +380,7 @@ impl Gizmo for RoundGizmo {
 /// A size handle that stretches one way: a double arrow through `at` along `along` in the handle fill (lit: the accent), over the overlay halo like the axis arrows
 fn size_arrow(draw: &Draw<'_>, style: &StyleCx<'_>, at: Pos2, along: egui::Vec2, state: &StateSet) {
     let colors = &style.tokens.color;
-    let fill = style.color(if is_lit(state) { colors.accent.hover } else { colors.overlay.handle_fill });
+    let fill = style.color(if is_lit(state) { colors.accent.indicator_hover } else { colors.overlay.handle_fill });
     let side = along.rot90() * SIZE_ARROW_HEAD_HALF_WIDTH;
     let shaft = PaintShape::Path(vec![at - along * (SIZE_ARROW - SIZE_ARROW_HEAD), at + along * (SIZE_ARROW - SIZE_ARROW_HEAD)]);
     draw.stroke(&shaft, DataWidth::points(SHAFT_WIDTH + SHAFT_HALO_EXTRA_WIDTH), style.color(colors.overlay.halo));
@@ -696,12 +696,17 @@ pub(crate) mod tests {
         let slid = projection(&harness, layer);
         let camera = harness.state().session.camera;
 
-        harness.event_modifiers(egui::Event::PointerMoved(to + vec2(20.0, 0.0)), Modifiers::ALT);
-        harness.run_steps(1);
+        // Alt stays down: the camera takes the press over one pass after the gizmo lets it go
+        harness.event(egui::Event::ModifiersChanged(Modifiers::ALT));
+        for step in 1..=3 {
+            harness.event(egui::Event::PointerMoved(to + vec2(20.0, 0.0) * step as f32));
+            harness.run_steps(1);
+        }
 
         assert_ne!(harness.state().session.camera, camera, "Alt turns the camera");
         assert!(!round_dragging(&harness), "and ends the projector drag");
 
+        harness.event(egui::Event::ModifiersChanged(Modifiers::NONE));
         for step in 2..=4 {
             harness.event(egui::Event::PointerMoved(to + vec2(20.0, 5.0) * step as f32));
             harness.run_steps(1);

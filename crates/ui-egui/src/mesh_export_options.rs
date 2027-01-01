@@ -39,6 +39,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 option(
                     ui,
                     tr("Apply triangulation"),
+                    false,
                     |ui| {
                         Checkbox::new(Bind::given(true))
                             .enabled(false)
@@ -53,6 +54,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
                 option(
                     ui,
                     tr("Recompute vertex normals"),
+                    true,
                     |ui| {
                         Checkbox::new(Bind::bound(&mut app.ui.mesh_recompute_normals)).show(ui);
                     },
@@ -80,11 +82,13 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
 /// An option row under the "Without displacement" choice, named `name`: the check box `check` shows, its name after
 /// it, the row a child of the radio, and an info icon at the line's end whose tooltip holds the paragraphs `info`,
-/// separated by a blank line. The icon is named for its option, so each one is told apart.
-fn option(ui: &mut Ui, name: &str, mut check: impl FnMut(&mut Ui), info: &[&str]) {
+/// separated by a blank line. The icon is named for its option, so each one is told apart. A row that is not
+/// `enabled` shows its name greyed with its greyed check box, as it always did.
+fn option(ui: &mut Ui, name: &str, enabled: bool, mut check: impl FnMut(&mut Ui), info: &[&str]) {
     let about = trf("About {option}", &[("option", &name)]);
     let note = info.join("\n\n");
     Field::new(name.to_owned())
+        .enabled(enabled)
         .level(1)
         .layout(FieldLayout::After)
         .trailing(move |ui, _| {

@@ -77,6 +77,7 @@ mod composite_key;
 mod composite_work;
 #[cfg(not(target_arch = "wasm32"))]
 mod device_stroke;
+mod dropped_syncs;
 mod lit_environment;
 mod mask_preview;
 #[cfg(not(target_arch = "wasm32"))]
@@ -93,6 +94,7 @@ use composite_key::CompositeKey;
 use composite_work::CompositeWork;
 #[cfg(not(target_arch = "wasm32"))]
 use device_stroke::DeviceStroke;
+pub(crate) use dropped_syncs::DroppedSyncs;
 use lit_environment::LitEnvironment;
 use mask_preview::MaskPreview;
 #[cfg(not(target_arch = "wasm32"))]
@@ -200,10 +202,12 @@ impl SceneSync {
 
     #[cfg(test)]
     fn apply_display(&self, renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue) -> (Vec<usize>, Vec<(usize, String)>, bool) {
-        self.apply_display_diagnosed(renderer, device, queue, None, None)
+        let own: Vec<_> = self.composites.iter().map(|job| (job.ts, job.program.clone())).collect();
+        self.apply_display_diagnosed(renderer, device, queue, None, None, &own)
     }
 
-    /// The sets recreated, the errors, and whether a composite waits for its pipelines.
+    /// The sets recreated, the errors, and whether a composite waits for its pipelines. `batch`: the composites of
+    /// every scene sync this paint applies, this one's among them; queued work for any other program is released.
     fn apply_display_diagnosed(
         &self,
         renderer: &mut Renderer,
@@ -211,6 +215,7 @@ impl SceneSync {
         queue: &wgpu::Queue,
         mut layer_counts: Option<&mut [usize; 5]>,
         ctx: Option<&egui::Context>,
+        batch: &[(usize, Arc<CompositeProgram>)],
     ) -> (Vec<usize>, Vec<(usize, String)>, bool) {
         let mut reset = Vec::new();
         renderer.set_memory_budget(self.memory_budget);
@@ -248,7 +253,8 @@ impl SceneSync {
 
         let mut errors = Vec::new();
         let mut waiting = false;
-        renderer.retain_pending_composites(self.composites.iter().map(|job| (job.ts, job.program.as_ref())));
+        // A later pass's sync made before an earlier one was applied does not repeat its submission: keep the batch's
+        renderer.retain_pending_composites(batch.iter().map(|(ts, program)| (*ts, program.as_ref())));
         for submission in &self.composites {
             let CompositeSubmission { ts, program, redraw, failed, missed, underlay_drawn, written, .. } = submission;
             let mut job = redraw.as_ref().map(|job| job.lock().unwrap_or_else(PoisonError::into_inner));
@@ -417,14 +423,19 @@ fn view_project(session: &Session, mask_view: bool) -> Cow<'_, texturecraft_engi
 
 /// UI-side bookkeeping of what the GPU already has.
 pub struct GpuLink {
+    /// Lets frame-order tests control the compositor's elapsed time independently of worker speed.
+    #[cfg(test)]
+    pub(crate) composite_clock: fn() -> f64,
     pub reset: Arc<AtomicBool>,
     /// [`GpuState::recreated`].
     recreated: Arc<Mutex<BTreeMap<usize, BTreeSet<DisplayKind>>>>,
     pub reports: Arc<Mutex<GpuReports>>,
     viewport_cache_bytes: Arc<AtomicU64>,
-    /// Raised when a view callback was dropped before the GPU applied its scene sync (the
-    /// frame was never painted, e.g. a WebGPU surface not ready yet): send everything again.
+    /// Raised when view callbacks kept dropping before the GPU applied their scene syncs (no
+    /// frame was painted, e.g. a WebGPU surface not ready yet): send everything again.
     pub lost: Arc<AtomicBool>,
+    /// Scene syncs of dropped, unpainted view callbacks, which the next drawn view applies first.
+    pub(crate) dropped: Arc<DroppedSyncs>,
     mesh_id: u64,
     sets: Vec<SetLayout>,
     /// The display shift the GPU has (`Prefs::viewport_texture`).
@@ -665,11 +676,14 @@ pub(crate) fn init(
     }
 
     Ok(GpuLink {
+        #[cfg(test)]
+        composite_clock: crate::now_ms,
         reset,
         recreated,
         reports,
         viewport_cache_bytes,
         lost: Arc::new(AtomicBool::new(false)),
+        dropped: Arc::new(DroppedSyncs::waking(ctx.clone())),
         mesh_id: 0,
         sets: Vec::new(),
         shift: 0,
@@ -1512,7 +1526,11 @@ impl GpuLink {
             previous.filter(|_| preparing).map_or(budget_ms, |previous| budget_ms.max((start_ms - previous - COMPOSITE_BUDGET_MS).min(MAX_OVERVIEW_SLICE_MS)))
         };
         if pending > 0 && (out.overview.is_none() || demand.has_brush()) {
-            session.update_for_view_where(budget_ms, crate::now_ms, demand, |ts| uses_cpu(ts) && !padding_pending.contains(&ts));
+            #[cfg(test)]
+            let clock = self.composite_clock;
+            #[cfg(not(test))]
+            let clock = crate::now_ms;
+            session.update_for_view_where(budget_ms, clock, demand, |ts| uses_cpu(ts) && !padding_pending.contains(&ts));
         }
         let first = self.upload_cursor.take().filter(|&set| set < count && out.mesh.is_none()).unwrap_or(active);
         let rotation = (first..count).chain(0..first.min(count));
@@ -1878,12 +1896,17 @@ pub struct ViewCallback {
     pub rect: egui::Rect,
     /// [`GpuLink::lost`].
     pub lost: Arc<AtomicBool>,
+    /// [`GpuLink::dropped`]: where this callback's scene changes go when it is dropped unpainted.
+    /// Paint records retained by egui must not keep the window context and its pending updates alive.
+    pub(crate) dropped: Weak<DroppedSyncs>,
 }
 
 impl Drop for ViewCallback {
     fn drop(&mut self) {
-        if self.sync.get_mut().unwrap_or_else(PoisonError::into_inner).is_some() {
-            self.lost.store(true, Ordering::Release);
+        if let Some(sync) = self.sync.get_mut().unwrap_or_else(PoisonError::into_inner).take()
+            && let Some(dropped) = self.dropped.upgrade()
+        {
+            dropped.keep(sync, &self.lost);
         }
     }
 }
@@ -1930,8 +1953,12 @@ impl CallbackTrait for ViewCallback {
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(gpu) = resources.get_mut::<GpuState>() else { return Vec::new() };
-        let mut sync = self.sync.lock().unwrap_or_else(PoisonError::into_inner).take();
-        let environment = sync.as_mut().and_then(|sync| sync.env.take());
+        let Some(dropped) = self.dropped.upgrade() else { return Vec::new() };
+
+        // Scene changes of callbacks dropped unpainted (a discarded pass) come first, in the order they were made
+        let mut syncs = dropped.take();
+        syncs.extend(self.sync.lock().unwrap_or_else(PoisonError::into_inner).take());
+        let environment = syncs.iter_mut().filter_map(|sync| sync.env.take()).last();
         #[cfg(not(target_arch = "wasm32"))]
         gpu.environment_job.get_mut().unwrap_or_else(PoisonError::into_inner).update(&mut gpu.renderer, device, queue, &gpu.ctx, environment);
         #[cfg(target_arch = "wasm32")]
@@ -1939,7 +1966,8 @@ impl CallbackTrait for ViewCallback {
             gpu.renderer.set_environment(device, queue, &name, image.as_deref());
         }
         let mut composite_waiting = false;
-        if let Some(mut sync) = sync {
+        let batch: Vec<_> = syncs.iter().flat_map(|sync| sync.composites.iter().map(|job| (job.ts, job.program.clone()))).collect();
+        for mut sync in syncs {
             if let Some((mesh, id)) = &sync.mesh {
                 gpu.renderer.set_mesh_with_uv_view(device, queue, mesh, *id, sync.uv_vertices.as_deref());
             }
@@ -1951,8 +1979,8 @@ impl CallbackTrait for ViewCallback {
             let counts = apply_started.map(|_| &mut layer_counts);
             #[cfg(target_arch = "wasm32")]
             let counts = None;
-            let (reset, errors, waiting) = sync.apply_display_diagnosed(&mut gpu.renderer, device, queue, counts, Some(&gpu.ctx));
-            composite_waiting = waiting;
+            let (reset, errors, waiting) = sync.apply_display_diagnosed(&mut gpu.renderer, device, queue, counts, Some(&gpu.ctx), &batch);
+            composite_waiting |= waiting;
             #[cfg(not(target_arch = "wasm32"))]
             if sync.reclaim_warm_storage {
                 gpu.renderer.reclaim_material_cache_capacity(device, queue);
@@ -2096,6 +2124,8 @@ impl CallbackTrait for ViewCallback {
 
     fn paint(&self, info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, resources: &CallbackResources) {
         let Some(gpu) = resources.get::<GpuState>() else { return };
+        let Some(_dropped) = self.dropped.upgrade() else { return };
+
         let [sw, sh] = info.screen_size_px;
         let clip = info.clip_rect_in_pixels();
         if clip.width_px <= 0 || clip.height_px <= 0 || sw == 0 || sh == 0 {
@@ -2189,7 +2219,7 @@ pub(crate) mod tests {
             for point in &mut mesh.positions {
                 *point = Vec3::new(point.x - 0.5, 0.15, point.z * 2.0);
             }
-            mesh.append(&floor);
+            mesh.append(&floor).unwrap();
 
             let mut session = Session::new_project("Overlap", mesh, "two planes", None, 128).unwrap();
             session.viewport = Vec2::splat(400.0);
@@ -2266,7 +2296,7 @@ pub(crate) mod tests {
         let layer = Layer::new(project.alloc_id(), "Fill", LayerKind::Fill(fill), &[Channel::BaseColor]);
         project.insert_layer(0, layer, None, false).unwrap();
         let mut program = CompositeProgram::try_compile_region(&project, &Default::default(), 0, None).unwrap();
-        program.set_coverage(Arc::new(texturecraft_engine::geom::UvGBuffer::new(&mesh, 0, SIDE, SIDE)), 0);
+        program.set_coverage(Arc::new(texturecraft_engine::geom::UvGBuffer::new(&mesh, 0, SIDE, SIDE).unwrap()), 0);
         gpu.renderer.set_texture_sets(&gpu.device, &gpu.queue, &[((SIDE, SIDE), 0); SET_COUNT], 1);
         for set in 0..SET_COUNT {
             gpu.renderer.composite_on_gpu(&gpu.device, &gpu.queue, set, &program).unwrap();
@@ -2347,11 +2377,13 @@ pub(crate) mod tests {
 
     pub(crate) fn link() -> GpuLink {
         GpuLink {
+            composite_clock: crate::now_ms,
             reset: Arc::default(),
             recreated: Arc::default(),
             reports: Arc::default(),
             viewport_cache_bytes: Arc::new(AtomicU64::new(CACHE_NOT_SAMPLED)),
             lost: Arc::default(),
+            dropped: Arc::default(),
             mesh_id: 0,
             sets: Vec::new(),
             shift: 0,
@@ -2665,7 +2697,7 @@ pub(crate) mod tests {
     #[test]
     fn an_over_budget_frame_services_one_set_and_the_next_frame_services_the_other() {
         let mut gpu = link();
-        let mut s = Session::new_project("uploads", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+        let mut s = Session::new_project("uploads", primitives::material_ball().unwrap(), "builtin:material_ball", None, 128).unwrap();
         s.update();
         assert_eq!(s.caches.len(), 2);
         s.active_set = 1;
@@ -2691,13 +2723,15 @@ pub(crate) mod tests {
         let all = texturecraft_engine::compose::all_tiles(1024, 1024);
         let mut gpu = link();
 
-        // The zoomed square spans four by four tiles at the lower right of the atlas: 64-texel tiles 12..16 are texels 768..1024, a 512 pt pane at 2 pt per texel centred on texel 896
-        // Fit zoom 1 puts the atlas's 1024 texels across 0.92 of the pane, so 2 pt per texel is 4 / 0.92 fit units
+        // At two points per texel the pane covers tiles 12..16 on both axes
+        // Divide by the fit fraction because the atlas normally fills 92% of the pane
         let saved = crate::uv_view::SavedUvView { center: [896.0, 896.0], zoom: 4.0 / 0.92, rotation: 0.0, frame_request: false };
         let view = saved.into_view(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512.0, 512.0)), (1024, 1024));
         let bounds = crate::uv_view::uv_visible_bounds(&view, (1024, 1024));
+
         let out = gpu.sync_view(&mut s, None, None, 0, FRAME_BUDGET_MS, Some(bounds));
         let coords: BTreeSet<_> = out.tiles.iter().map(|t| (t.2, t.3)).collect();
+
         for x in 12..16 {
             for y in 12..16 {
                 assert!(coords.contains(&(x, y)), "missing visible tile ({x}, {y})");
@@ -2705,6 +2739,7 @@ pub(crate) mod tests {
         }
         assert_eq!(coords.len(), UPLOAD_CHUNK);
         assert_eq!(coords.len() + s.caches[0].upload.len(), all.len());
+
         s.caches[0].upload.extend(all);
         let brush = Vec2::new(0.96875, 0.34375);
         s.begin_stroke_uv(brush, 1.0).unwrap();
@@ -2712,12 +2747,14 @@ pub(crate) mod tests {
         assert_eq!(out.tiles.first().map(|t| (t.2, t.3)), Some((15, 5)));
         s.end_stroke().unwrap();
         s.update();
+
         s.caches[0].upload.extend(texturecraft_engine::compose::all_tiles(1024, 1024));
         let tap = Vec2::splat(0.96875);
         s.begin_stroke_uv(tap, 1.0).unwrap();
         s.end_stroke().unwrap();
         let out = gpu.sync(&mut s, None, None, 0, FRAME_BUDGET_MS);
         assert_eq!(out.tiles.first().map(|t| (t.2, t.3)), Some((15, 15)), "a tap released in one frame must still reach the first upload");
+
         let frame = Frame {
             view_id: 0,
             size: [64, 64],
@@ -2727,14 +2764,85 @@ pub(crate) mod tests {
             visible: vec![true],
             overlay: Vec::new(),
         };
-        drop(ViewCallback { frame, set_heights: Vec::new(), sync: Mutex::new(Some(out)), rect: egui::Rect::ZERO, lost: gpu.lost.clone() });
-        let replay = gpu.sync(&mut s, None, None, 0, FRAME_BUDGET_MS);
+
+        // The next view must apply the discarded pass's update because the link counts it as sent
+        let callback = ViewCallback {
+            frame,
+            set_heights: Vec::new(),
+            sync: Mutex::new(Some(out)),
+            rect: egui::Rect::ZERO,
+            lost: gpu.lost.clone(),
+            dropped: Arc::downgrade(&gpu.dropped),
+        };
+        drop(callback);
+        let next = gpu.sync(&mut s, None, None, 0, FRAME_BUDGET_MS);
+
+        assert!(next.mesh.is_none(), "a dropped callback does not make the next pass send the whole scene again");
+        let mut kept = gpu.dropped.take();
+        assert_eq!(kept.len(), 1, "the dropped callback's update waits for the next drawn view");
+        let replay = kept.remove(0);
         assert_eq!(replay.tiles.first().map(|t| (t.2, t.3)), Some((15, 15)), "a dropped callback must preserve the dab's priority");
         #[cfg(not(target_arch = "wasm32"))]
         if let Ok(mut gpu) = texturecraft_render::headless::Headless::for_tests() {
             let (_, errors, _) = replay.apply_display(&mut gpu.renderer, &gpu.device, &gpu.queue);
             assert!(errors.is_empty());
             assert!(!s.tile_demand(None).focused(), "a consumed callback clears the released dab's priority");
+        }
+    }
+
+    #[test]
+    fn retained_paint_callbacks_release_the_window_and_its_scene_updates() {
+        for window in 0..3 {
+            let ctx = egui::Context::default();
+            let marker = Arc::new(());
+            let window_lifetime = Arc::downgrade(&marker);
+            ctx.data_mut(|data| data.insert_temp(egui::Id::unique("window lifetime"), marker));
+            let mut gpu = link();
+            gpu.dropped = Arc::new(DroppedSyncs::waking(ctx.clone()));
+            let mesh = Arc::new(primitives::plane(1.0, 1));
+            let queued_mesh = Arc::downgrade(&mesh);
+            gpu.dropped.keep(SceneSync { mesh: Some((mesh, window)), ..SceneSync::default() }, &gpu.lost);
+
+            let pending_mesh = Arc::new(primitives::plane(2.0, 1));
+            let callback_mesh = Arc::downgrade(&pending_mesh);
+
+            let session = session(false);
+            let callback = egui_wgpu::Callback::new_paint_callback(
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(64.0)),
+                ViewCallback {
+                    frame: Frame {
+                        view_id: 0,
+                        size: [64, 64],
+                        kind: texturecraft_render::ViewKind::Scene,
+                        camera: session.camera,
+                        shade: Default::default(),
+                        visible: vec![true],
+                        overlay: Vec::new(),
+                    },
+                    set_heights: Vec::new(),
+                    sync: Mutex::new(Some(SceneSync { mesh: Some((pending_mesh, window)), ..SceneSync::default() })),
+                    rect: egui::Rect::ZERO,
+                    lost: gpu.lost.clone(),
+                    dropped: Arc::downgrade(&gpu.dropped),
+                },
+            );
+
+            // The dock memo retains its egui paint records even for a view that cannot be replayed
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mark = ctx.pass_mark();
+                ui.painter().add(callback.clone());
+                let record = ctx.pass_records_since(&mark);
+                assert!(record.paints_callback());
+                ctx.data_mut(|data| data.insert_temp(egui::Id::unique("dock record"), record));
+            })
+            .textures_delta
+            .clear();
+
+            drop((callback, gpu, ctx));
+
+            assert!(window_lifetime.upgrade().is_none(), "window {window} is still retained");
+            assert!(queued_mesh.upgrade().is_none(), "window {window}'s queued mesh is still retained");
+            assert!(callback_mesh.upgrade().is_none(), "window {window}'s unpainted callback mesh is still retained");
         }
     }
 
@@ -3087,7 +3195,7 @@ pub(crate) mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn seam_padding_composites_on_the_gpu_once_its_map_is_ready() {
-        let mut session = Session::new_project("seams", primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+        let mut session = Session::new_project("seams", primitives::material_ball().unwrap(), "builtin:material_ball", None, 256).unwrap();
         let mut state = SetCompositor::default();
         execute(&mut session, "layer.add.fill", &json!({"ts":1,"color":[1.0,0.0,0.0]})).unwrap();
         execute(&mut session, "textureSet.settings", &json!({"ts":1,"uvPadding":"3d"})).unwrap();
@@ -3124,7 +3232,7 @@ pub(crate) mod tests {
     /// not built, and a single worker thread that runs nothing until the closure it installs returns
     #[cfg(not(target_arch = "wasm32"))]
     fn seam_padded_sets_and_one_worker(paddings: [&str; 2]) -> (Session, GpuLink, rayon::ThreadPool) {
-        let mut session = Session::new_project("seams", primitives::crate_scene(), "builtin:crate", None, 256).unwrap();
+        let mut session = Session::new_project("seams", primitives::crate_scene().unwrap(), "builtin:crate", None, 256).unwrap();
         for (ts, padding) in paddings.into_iter().enumerate() {
             execute(&mut session, "layer.add.fill", &json!({"ts":ts,"color":[1.0,0.0,0.0]})).unwrap();
             execute(&mut session, "textureSet.settings", &json!({"ts":ts,"uvPadding":padding})).unwrap();
@@ -3286,7 +3394,7 @@ pub(crate) mod tests {
         use texturecraft_render::{headless::Headless, readback::Readback};
 
         let Ok(mut headless) = Headless::for_tests() else { return };
-        let mut original = Session::new_project("multi-material", primitives::material_ball(), "builtin:material_ball", None, 2048).unwrap();
+        let mut original = Session::new_project("multi-material", primitives::material_ball().unwrap(), "builtin:material_ball", None, 2048).unwrap();
         assert_eq!(original.caches.len(), 2);
         for (ts, color) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into_iter().enumerate() {
             execute(&mut original, "textureSet.settings", &json!({"ts":ts,"uvPadding":"2d"})).unwrap();
@@ -4151,7 +4259,7 @@ pub(crate) mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn deferred_overviews_protect_uploaded_tiles_for_each_active_set() {
-        let mut session = Session::new_project("Two deferred materials", primitives::material_ball(), "builtin:material_ball", None, 512).unwrap();
+        let mut session = Session::new_project("Two deferred materials", primitives::material_ball().unwrap(), "builtin:material_ball", None, 512).unwrap();
         let mut link = link();
         link.activity.set_active(true);
         for set in [0, 1] {
@@ -4274,7 +4382,7 @@ pub(crate) mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn the_selected_sets_planned_composite_is_first_even_when_it_is_the_last_set() {
-        let mut session = Session::new_project("priority", primitives::material_ball(), "builtin:material_ball", None, 128).unwrap();
+        let mut session = Session::new_project("priority", primitives::material_ball().unwrap(), "builtin:material_ball", None, 128).unwrap();
         for ts in 0..2 {
             // Seam padding chooses CPU compositing for the base of this mesh
             execute(&mut session, "textureSet.settings", &json!({"ts": ts, "uvPadding": "2d"})).unwrap();
@@ -5429,7 +5537,7 @@ pub(crate) mod tests {
         const SIZE: u32 = 128;
         let Ok(gpu) = Headless::for_tests() else { return };
         let brush = Arc::new(HeadlessBrush(Mutex::new(gpu)));
-        let mut s = Session::new_project("GPU instance stroke", primitives::material_ball(), "builtin:material_ball", None, SIZE).unwrap();
+        let mut s = Session::new_project("GPU instance stroke", primitives::material_ball().unwrap(), "builtin:material_ball", None, SIZE).unwrap();
         for ts in 0..s.caches.len() {
             execute(&mut s, "textureSet.settings", &json!({"ts":ts,"uvPadding":"2d"})).unwrap();
         }

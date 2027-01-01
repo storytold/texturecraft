@@ -524,7 +524,7 @@ pub(crate) fn is_lit(state: &StateSet) -> bool {
 
 /// The colour of a shaft or ring in `color`: the accent's hover colour while its handle is lit
 fn lit_color(style: &StyleCx<'_>, color: StyleColor, state: &StateSet) -> StyleColor {
-    if is_lit(state) { style.color(style.tokens.color.accent.hover) } else { color }
+    if is_lit(state) { style.color(style.tokens.color.accent.indicator_hover) } else { color }
 }
 
 /// A turn ring through `ring` in `color` (lit: the accent) over the overlay halo, so it reads on any model
@@ -561,12 +561,18 @@ pub(crate) fn move_handles(
     draw.handle(&style.handle(), HandleShape::Square, center, square);
 }
 
-/// A gizmo's dashed outline through `points`: the overlay stroke over its halo, so it reads on any model
+/// A gizmo's dashed outline through `points`: light dashes (the pointer's colour, `overlay.cursor`, which the theme pins
+/// apart from the accent) over the overlay halo, so it reads on any model, as the outline was before the move to
+/// craft-libs
 pub(crate) fn dashed_outline(draw: &Draw<'_>, style: &StyleCx<'_>, points: &[Pos2]) {
+    const DASH_LENGTH_POINTS: f32 = 6.0;
+    const GAP_LENGTH_POINTS: f32 = 4.0;
+
     let overlay = &style.tokens.color.overlay;
-    let pattern = Dashes::new(6.0, 4.0);
+    let pattern = Dashes::new(DASH_LENGTH_POINTS, GAP_LENGTH_POINTS);
+
     draw.dashed(points, pattern, StrokeWidth::Thick, style.color(overlay.halo));
-    draw.dashed(points, pattern, StrokeWidth::Thin, style.color(overlay.stroke));
+    draw.dashed(points, pattern, StrokeWidth::Thin, style.color(overlay.cursor));
 }
 
 /// An arrow head's half width, as a share of its length
@@ -1080,14 +1086,16 @@ pub(crate) mod tests {
 
         assert_ne!(slid, before, "the drag moved the frame before Alt");
 
-        harness.event_modifiers(egui::Event::PointerMoved(to + vec2(20.0, 0.0)), Modifiers::ALT);
+        // Alt stays down: the camera takes the press over one pass after the gizmo lets it go
+        harness.event(egui::Event::ModifiersChanged(Modifiers::ALT));
+        harness.event(egui::Event::PointerMoved(to + vec2(20.0, 0.0)));
         harness.run_steps(1);
 
         assert_eq!(projection(&harness, layer), slid, "the Alt pass moves no projection");
 
         let camera = harness.state().session.camera;
         for step in 2..=5 {
-            harness.event_modifiers(egui::Event::PointerMoved(to + vec2(20.0, 5.0) * step as f32), Modifiers::ALT);
+            harness.event(egui::Event::PointerMoved(to + vec2(20.0, 5.0) * step as f32));
             harness.run_steps(1);
         }
 
@@ -1095,10 +1103,8 @@ pub(crate) mod tests {
         assert_eq!(projection(&harness, layer), slid, "and leaves the frame where the drag left it");
 
         let end = to + vec2(20.0, 5.0) * 5.0;
-        harness.event_modifiers(
-            egui::Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::ALT },
-            Modifiers::ALT,
-        );
+        harness.event(egui::Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::ALT });
+        harness.event(egui::Event::ModifiersChanged(Modifiers::NONE));
         harness.run_steps(2);
 
         assert_eq!(harness.state().session.history_labels().len(), steps + 1, "the drag's edits stay as one undo step");
@@ -1294,7 +1300,8 @@ pub(crate) mod tests {
     /// A selected mask decal on the ball, with another texture set available for selection tests
     fn decal_frame_app() -> egui_kittest::Harness<'static, TextureCraftApp> {
         let session =
-            Session::new_project("Decal selection", texturecraft_engine::geom::primitives::material_ball(), "builtin:material_ball", None, 256).unwrap();
+            Session::new_project("Decal selection", texturecraft_engine::geom::primitives::material_ball().unwrap(), "builtin:material_ball", None, 256)
+                .unwrap();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(TEST_WINDOW)
             .with_context_setup(crate::framework::install_headless)
