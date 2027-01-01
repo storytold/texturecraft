@@ -3,11 +3,12 @@
 use craft::behavior::IconId;
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
-use craft::ui::display::{Picture, Shade, Text};
+use craft::ui::display::{Picture, PictureSize, Shade, Text};
 use craft::ui::form::Field;
+use craft::ui::list::ThumbSize;
 
 use craft::ui::patterns::presets::PickerField;
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::tile_grid::TileZoom;
 use egui::{Ui, pos2};
 use serde_json::json;
@@ -16,6 +17,7 @@ use texturecraft_engine::core::{
 };
 
 use crate::TextureCraftApp;
+use crate::app_icons::HISTORY;
 use crate::fill_material_panel::{band_size, texture_set_size};
 use crate::generator_input_card::input_card;
 use crate::generator_input_slot::GeneratorInputSlot;
@@ -23,6 +25,7 @@ use crate::generator_params::{defaults_of, differs_from_defaults};
 use crate::generator_section_rows::{global_rows, ramp_rows, section_rows, texture_card};
 use crate::generator_wear_rows::{light_rows, micro_switch_card, wear_rows};
 use crate::i18n::tr;
+use crate::reset_tip;
 use crate::resource_picker;
 use crate::shelf_preview::ShelfPreview;
 use crate::state::GeneratorPreview;
@@ -43,7 +46,7 @@ const GENERATOR_PICKER_ZOOM: TileZoom = TileZoom::bounded(1.5, 5.0, 0.25, 1.5);
 
 /// The settings of generator effect `id` on `layer`
 pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: LayerId, id: u64, generator: &Generator) {
-    Section::fixed(tr("Generator")).show(ui, |ui, _| {
+    Section::fixed(tr("Generator")).strength(HeaderStrength::Capitals).show(ui, |ui, _| {
         slot_card(app, ui, id, generator);
         bake_note::bake_notes(app, ui, generator);
     });
@@ -51,8 +54,9 @@ pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
     let changed = differs_from_defaults(generator);
     let mut reset = false;
     Section::new(tr("Parameters"))
+        .strength(HeaderStrength::Sheet)
         .controls(|ui, _| {
-            if IconButton::new(IconId::new("undo")).label(tr("Restore defaults")).enabled(changed).show(ui).clicks > 0 {
+            if IconButton::new(IconId::new(HISTORY)).label(tr("Restore defaults")).tooltip(reset_tip::on_band(changed)).enabled(changed).show(ui).clicks > 0 {
                 reset = true;
             }
         })
@@ -70,6 +74,7 @@ pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
     if !slots.is_empty() {
         let count = slots.len().to_string();
         Section::new(tr("Image inputs"))
+            .strength(HeaderStrength::Sheet)
             .initially_open(false)
             .controls(move |ui, _| {
                 Text::new(count.clone()).shade(Shade::Muted).show(ui);
@@ -90,7 +95,7 @@ pub(crate) fn generator_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer
         app.run("effect.set", crate::generator_params::merged(json!({"effect": id}), size));
     }
 
-    Section::new(tr("Attributes")).initially_open(false).show(ui, |ui, _| attributes(ui, generator.kind));
+    Section::new(tr("Attributes")).strength(HeaderStrength::Sheet).initially_open(false).show(ui, |ui, _| attributes(ui, generator.kind));
 }
 
 /// The card naming the generator: its orb and name; a click opens the generator picker
@@ -132,9 +137,9 @@ fn preview_of(app: &TextureCraftApp, generator: &Generator, solo: Option<usize>)
 pub(crate) fn preview_button(app: &mut TextureCraftApp, ui: &mut Ui, effect: u64, generator: &Generator, solo: Option<usize>) {
     let open = app.ui.windows.generator_preview.as_ref().is_some_and(|preview| preview.effect == effect);
     let clicked = {
-        let picture = preview_picture(app, effect, generator, solo);
-        // PLAN: assumed `Button::picture_face(picture)`, the variant whose face is the picture at the size its row gives (L-146 decision 65, controls-w4)
-        let shown = Button::new(tr("Enlarge preview")).picture_face(picture).selected(open).show(ui);
+        // As large as v0.7.4's preview ball beside the sliders, not an icon
+        let picture = preview_picture(app, effect, generator, solo).checker(false).extent(PictureSize::Sample(ThumbSize::Large));
+        let shown = Button::new(tr("Enlarge preview")).picture_face(picture).variant(craft::theme::Variant::GHOST).selected(open).show(ui);
         shown.clicked().then_some(shown.response.rect)
     };
     if let Some(rect) = clicked {

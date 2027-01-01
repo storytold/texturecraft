@@ -11,10 +11,12 @@
 //! window's panels where the Show or Hide Panels command keeps its Tab binding. The window's Escape is taken with
 //! [`take_window_cancel`].
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use craft::host::target::ShellInfo;
 use craft::host::{AppIconSource, AppInfo, Host};
+use craft::theme::{AppSizes, TextSizeSteps};
+use craft::ui::contract::{TipExit, TipLook};
 use craft::ui::runtime::commands::CommandInput;
 use craft::ui::runtime::env::{RootEnv, Scale};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
@@ -131,8 +133,7 @@ impl TextureCraftApp {
         embed::before_input(ctx, |output| self.frame_input(ctx, output, scale));
     }
 
-    /// The root values and commands of this frame. The commands `output` fired join `fired`, which `menus::run_fired`
-    /// runs this frame; the shortcut overrides follow the stored shortcuts.
+    /// Prepares the root values and shortcuts for this frame and queues fired commands for `menus::run_fired`.
     pub(crate) fn frame_input(&mut self, ctx: &egui::Context, output: FrameOutput, scale: f32) -> FrameInput {
         self.fired.extend(output.fired);
 
@@ -141,13 +142,7 @@ impl TextureCraftApp {
         crate::menus::sync(self, ctx);
 
         let (theme, mode) = self.ui.prefs.brightness.theme();
-        let mut root = RootEnv::new().theme(theme).mode(mode).scale(Scale::new(scale)).accents(Some(self.ui.prefs.accent.seeds()));
-
-        // Enter commits a typed number and returns subsequent keys to the shortcuts
-        root.values.set(NumberKeys::Bar);
-
-        // As the shortcuts always did, a held key runs its command again on each repeat
-        root.shortcuts_repeat = true;
+        let mut root = app_root().theme(theme).mode(mode).scale(Scale::new(scale)).accents(Some(self.ui.prefs.accent.seeds()));
 
         // Show or Hide Panels on another key leaves Tab to focus traversal and the shortcuts
         let tab = craft::keymap::Chord::parse("Tab").ok();
@@ -214,6 +209,35 @@ pub(crate) fn take_window_cancel(ctx: &egui::Context) -> bool {
     taken
 }
 
+/// The shared defaults for each frame. The runtime caches theme tokens by the identity of the size overrides.
+fn app_root() -> RootEnv {
+    static ROOT: LazyLock<RootEnv> = LazyLock::new(|| {
+        let mut root = RootEnv::new();
+        crate::menu_look::set_root(&mut root);
+
+        // Keep the menu sizes when adding the panel typography and control corners
+        let json = br#"{"all": {"typography.caption.size": 11, "typography.label.size": 12, "radius.button": 5, "radius.control": 5}}"#;
+        let sizes = Arc::make_mut(&mut root.sizes);
+        sizes.all.extend(AppSizes::parse_or_default(json).all);
+
+        // At a 12 pt base, Small is the panels' text and Medium is a point larger for settings popups
+        sizes.text_steps = TextSizeSteps { factors: [10.0 / 12.0, 1.0, 13.0 / 12.0, 16.0 / 12.0] };
+
+        // Enter commits a typed number and returns subsequent keys to the shortcuts
+        root.values.set(NumberKeys::Bar);
+        root.shortcuts_repeat = true;
+
+        // A fading tooltip could linger while layer compositing holds up the next frame
+        root.values.set(TipExit::AtOnce);
+        root.values.set(TipLook::Card);
+        root.values.set(craft::ui::style::TrackFill::Accent);
+        root.values.set(craft::ui::value_drag::KnobLook::Ring);
+        root.values.set(craft::ui::notices::PassingToast::Compact);
+        root
+    });
+    ROOT.clone()
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
@@ -222,6 +246,18 @@ mod tests {
 
     fn fired(command: EditCommands) -> Fired {
         Fired::new(command.into(), FireSource::Key, FirePhase::Press, 0.0)
+    }
+
+    /// One unknown entry makes the parser drop every size and only log it
+    #[test]
+    fn the_apps_sizes_are_accepted() {
+        let mut menus = RootEnv::new();
+        crate::menu_look::set_root(&mut menus);
+        let root = app_root();
+
+        assert!(!menus.sizes.all.is_empty(), "the menu sizes are read");
+        assert!(root.sizes.all.len() > menus.sizes.all.len(), "the panel sizes are read");
+        assert!(menus.sizes.all.iter().all(|(path, value)| root.sizes.all.get(path) == Some(value)), "the panel sizes preserve the menu sizes");
     }
 
     /// The runtime fires Copy and Paste from a floating panel as `edit.copy` and `edit.paste`; `frame_input` hands each

@@ -82,12 +82,12 @@ fn glyph(name: &'static str) -> IconSpec<'static> {
 fn header(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings, several_sets: bool, range: Option<&RangeInclusive<usize>>) {
     let shares = settings.sync.shares(BakeSyncGroup::Common);
     Row::new().show(ui, |ui, _| {
-        if Button::new(tr("Common Settings")).icon(IconId::new("gear")).show(ui).clicks > 0 {
+        if Button::new(tr("Common Settings")).icon(IconId::new("settings")).show(ui).clicks > 0 {
             app.ui.dock.focus(Panel::CommonSettings);
         }
         if several_sets {
             let sync = ToggleButton::new(tr("Synchronize Common Settings"), Bind::given(shares))
-                .icon(IconId::new("link_break"))
+                .icon(IconId::new("unlink"))
                 .on_icon(IconId::new("link"))
                 .icon_only()
                 .show(ui);
@@ -95,7 +95,7 @@ fn header(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings, sever
                 set_picker::open(app, &ui.ctx().clone(), SetPickerPurpose::Sync(BakeSyncGroup::Common));
             }
         }
-        let opener = IconButton::new(IconId::new("sliders_horizontal")).label(tr("Presets")).show(ui);
+        let opener = IconButton::new(IconId::new("adjustments")).label(tr("Presets")).show(ui);
         if opener.clicks > 0 {
             app.ui.bake_presets_open = !app.ui.bake_presets_open;
         }
@@ -287,9 +287,10 @@ fn map_list(
         let shown = &*checks;
         // The include column flips from what the source says is on; a mixed check turns on
         let source = keyed(&maps[..], |map| *map).with_toggled(move |map, _| shown.state(*map) == Some(true));
-        // One row per map, a short fixed list: it scrolls with the header and Check All above it
+        // One row per map, scrolling with Check All above it
         List::<BakedMap>::new(tr("Mesh Map Bakers"))
             .columns(columns)
+            .header(false)
             .select(SelectMode::Single)
             .selection(Bind::given(Selection::single(selected)))
             .natural_height(true)
@@ -316,18 +317,18 @@ fn map_list(
                 let shown = viewed == ViewMode::MeshMap(map);
                 row = row
                     .trailing_part_revealed(SHOW, TrailingFace::toggle(glyph("eye"), shown), trf("Show {map} in the Viewport", &[("map", &name)]))
-                    .trailing_part_revealed(BAKE, TrailingFace::Icon(glyph("lightning")), trf("Bake {map} Only", &[("map", &name)]))
+                    .trailing_part_revealed(BAKE, TrailingFace::Icon(glyph(crate::app_icons::BAKE)), trf("Bake {map} Only", &[("map", &name)]))
                     .part_enabled(BAKE, !baking)
                     .trailing_part_revealed(
                         AUTO,
-                        TrailingFace::toggle(glyph("arrows_clockwise"), auto_rebake == Some(map)),
+                        TrailingFace::toggle(glyph("refresh"), auto_rebake == Some(map)),
                         trf("Auto-rebake {map}", &[("map", &name)]),
                     );
                 if several_sets {
                     let shared = settings.sync.shares(BakeSyncGroup::Map(map));
                     row = row.trailing_part_revealed(
                         SYNC,
-                        TrailingFace::toggle_icons(glyph("link_break"), glyph("link"), shared),
+                        TrailingFace::toggle_icons(glyph("unlink"), glyph("link"), shared),
                         trf("Synchronize {map} Settings", &[("map", &name)]),
                     );
                 }

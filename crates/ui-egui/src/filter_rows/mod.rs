@@ -10,6 +10,7 @@ mod stylize;
 
 use std::ops::RangeInclusive;
 
+use craft::behavior::EditEvent;
 use craft::color_ui::ui::ColorPopoverKind;
 use craft::ui::choice::{Segmented, Switch};
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
@@ -216,18 +217,63 @@ pub(crate) fn angle_row(ui: &mut Ui, label: &str, degrees: f32) -> Option<(f32, 
 /// An angle row named `label`, `level` child levels under the row it belongs to (0: a row of its own): a slider over
 /// `range` in degrees and, at its end, a dial on the same angle; `label` is shown as given, so pass it through `tr`
 pub(crate) fn angle_in(ui: &mut Ui, label: &str, level: u8, degrees: f32, range: RangeInclusive<f32>) -> Option<(f32, bool)> {
+    angle_with(ui, label, level, degrees, range, AngleRow::Standard)
+}
+
+/// The placed fill stores a full turn as zero and steps its slider in whole degrees.
+pub(crate) fn placed_rotation_row(ui: &mut Ui, label: &str, degrees: f32) -> Option<(f32, bool)> {
+    angle_with(ui, label, 0, degrees, DIAL_DEGREES, AngleRow::PlacedRotation)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum AngleRow {
+    Standard,
+    PlacedRotation,
+}
+
+fn angle_with(ui: &mut Ui, label: &str, level: u8, degrees: f32, range: RangeInclusive<f32>, row: AngleRow) -> Option<(f32, bool)> {
     let turn = span(&range, degrees);
     let dial_name = trf("{name} dial", &[("name", &label)]);
     let mut turned = None;
     let field = Field::new(label.to_owned()).level(level).trailing(|ui, _| {
-        let shown = AngleDial::new(Bind::given(f64::from(degrees))).range(turn.clone()).label(dial_name.clone()).show(ui);
+        let mut value = f64::from(degrees);
+        let ctx = ui.ctx();
+        let key = ui.scope_id().with("placed rotation full turn");
+        let pass = ctx.cumulative_pass_nr();
+        let placed = row == AngleRow::PlacedRotation && !craft::ui::runtime::measure::active(ctx);
+        // During a drag the dial compares its proposal with the binding, including the choice of endpoint
+        let full_turn = f64::from(FULL_TURN_DEGREES);
+        if placed && degrees == 0.0 && ctx.data(|data| data.get_temp::<u64>(key).is_some_and(|last| last + 1 == pass)) {
+            value = full_turn;
+        }
+        let shown = AngleDial::new(Bind::given(value)).range(turn.clone()).label(dial_name.clone()).show(ui);
+        if placed {
+            // A stationary pointer sends no new Update, but the gesture still owns the endpoint
+            let holding_turn = match shown.events.last() {
+                Some(EditEvent::Update { value, .. }) => *value == full_turn,
+                None => value == full_turn && shown.response.dragged(),
+                _ => false,
+            };
+            ui.data_mut(|data| {
+                if holding_turn {
+                    data.insert_temp(key, pass);
+                } else {
+                    data.remove::<u64>(key);
+                }
+            });
+        }
         if let Some(found) = last_edit(ui.ctx(), &shown.events) {
             turned = Some(found);
         }
     });
     // Whole degrees with the degree sign, as the old rows read ("45°")
-    let slid =
-        slider(ui, field, degrees, &range, None, SliderFill::Start, |slider| slider.unit_kind(UnitKind::Degrees).field_decimals(FieldDecimals::Fixed(0)));
+    let slid = slider(ui, field, degrees, &range, None, SliderFill::Start, |slider| {
+        let slider = slider.unit_kind(UnitKind::Degrees).field_decimals(FieldDecimals::Fixed(0));
+        match row {
+            AngleRow::Standard => slider,
+            AngleRow::PlacedRotation => slider.step(1.0),
+        }
+    });
     slid.or_else(|| turned.map(|(value, merge)| (value as f32, merge)))
 }
 
@@ -235,7 +281,7 @@ pub(crate) fn angle_in(ui: &mut Ui, label: &str, level: u8, degrees: f32, range:
 pub(crate) fn toggle_row(ui: &mut Ui, label: &str, on: bool) -> Option<bool> {
     let mut flipped = None;
     Field::new(label.to_owned()).show(ui, |ui, _| {
-        let shown = Switch::new(Bind::given(on)).show(ui);
+        let shown = Switch::new(Bind::given(on)).size(craft::theme::ControlSize::Sm).sizing(craft::ui::contract::Sizing::Content).show(ui);
         if let Some(value) = shown.events.value().copied().filter(|value| *value != on) {
             flipped = Some(value);
         }

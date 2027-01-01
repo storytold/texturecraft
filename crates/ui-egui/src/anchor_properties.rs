@@ -7,7 +7,7 @@ use craft::ui::display::Text;
 use craft::ui::form::Field;
 use craft::ui::list::ListRow;
 use craft::ui::primitives::IconSpec;
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
@@ -41,7 +41,7 @@ pub(crate) fn anchor_properties(app: &mut TextureCraftApp, ui: &mut Ui, anchor: 
     let references = references(&app.session.doc.project, anchor);
 
     // The field's id is keyed by the anchor, so a draft never carries over to another anchor
-    Section::fixed(tr("Anchor point")).id_salt(("anchor_properties", anchor.0)).show(ui, |ui, _| {
+    Section::fixed(tr("Anchor point")).strength(HeaderStrength::Capitals).id_salt(("anchor_properties", anchor.0)).show(ui, |ui, _| {
         Field::new(tr("Anchor point name")).show(ui, |ui, _| {
             let out = TextField::with_codec(tr("Anchor point name"), Bind::given(name.to_owned()), AnchorName).id_salt(("anchor_name", anchor.0)).show(ui);
             // Enter or a blur ends the typing in one `Set`; a gesture that ran over passes ends in a `Commit`
@@ -56,6 +56,7 @@ pub(crate) fn anchor_properties(app: &mut TextureCraftApp, ui: &mut Ui, anchor: 
     // The count says when nothing reads it
     let count = references.len().to_string();
     Section::new(tr("References"))
+        .strength(HeaderStrength::Sheet)
         .id_salt(("anchor_references", anchor.0))
         .controls(move |ui, _| {
             Text::new(count.clone()).show(ui);
@@ -86,7 +87,7 @@ fn references(project: &Project, anchor: LayerId) -> Vec<Reference> {
             let layer = project.layers.get(&layer_id)?;
             let mut name = layer.name.clone();
             let (kind, icon) = match effect {
-                None if matches!(layer.kind, LayerKind::Fill(_)) => (n_("Fill"), IconId::new("paint_bucket")),
+                None if matches!(layer.kind, LayerKind::Fill(_)) => (n_("Fill"), IconId::new(crate::app_icons::FILL)),
                 None => return None,
                 Some(effect_id) => {
                     let in_mask = layer.mask.iter().flat_map(|mask| &mask.effects).find(|effect| effect.id == effect_id);
@@ -102,8 +103,8 @@ fn references(project: &Project, anchor: LayerId) -> Vec<Reference> {
                     }
 
                     match &found.kind {
-                        EffectKind::Fill { .. } | EffectKind::Material(_) if in_content => (n_("Fill"), IconId::new("paint_bucket")),
-                        EffectKind::Fill { .. } => (n_("Mask fill"), IconId::new("paint_bucket")),
+                        EffectKind::Fill { .. } | EffectKind::Material(_) if in_content => (n_("Fill"), IconId::new(crate::app_icons::FILL)),
+                        EffectKind::Fill { .. } => (n_("Mask fill"), IconId::new(crate::app_icons::FILL)),
                         other => (other.name(), effect_icon(other)),
                     }
                 }

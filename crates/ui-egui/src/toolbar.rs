@@ -2,20 +2,27 @@
 
 use std::ops::RangeInclusive;
 
-use craft::behavior::IconId;
+use craft::behavior::{ColumnWidth, IconId};
+use craft::theme::{ControlSize, Variant};
 use craft::ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
-use craft::ui::buttons::{IconButton, PopupMark, ToggleButton};
+use craft::ui::buttons::{ActiveLook, IconButton, PopupMark, ToggleButton};
 use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, BodyCx, Entry, MemoProps, PlainData, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Tracked, Trigger};
+use craft::ui::contract::{
+    Bind, BodyCx, Entry, Gap, LeastHeight, LeastWidth, MemoProps, PlainData, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Tracked,
+    Trigger,
+};
 use craft::ui::display::{Divider, Icon, Shade, Text};
-use craft::ui::form::{SliderField, SliderFieldLayout};
-use craft::ui::layout_components::Row;
+use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
-use craft::ui::rails::{LastUsed, RailFooter, RailTool as RailEntry, SlotId, ToolRail, ToolSlot};
+use craft::ui::rails::{LastUsed, RailFooter, RailTool as RailEntry, SlotId, ToolRail, ToolSlot, ToolTips};
 use craft::ui::runtime::commands::CommandRef;
+use craft::ui::runtime::env::Env;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::runtime::focus::FocusRequest;
+use craft::ui::runtime::frame;
+use craft::ui::style::TypeRole;
+use craft::ui::value_drag::Slider;
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::{FillMode, Tool};
@@ -47,24 +54,40 @@ pub(crate) fn tool_icon(tool: Tool) -> IconId {
 /// buttons stay at the end, outside the scroll, in every mode
 pub(crate) fn paint_bar(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mode = app.ui.mode;
-    Bar::new(tr("Tools"), BarKind::Options).trailing(move |ui: &mut Ui, _: &mut BodyCx<'_>| mode_buttons(ui, mode)).show(ui, |ui, _| {
+    let mode_names = [tr("Bake Mesh Maps"), tr("Painting"), tr("Rendering (path traced)")];
+    let mode_tips =
+        [app.bindings.tip(mode_names[0], "ui.mode.bake"), app.bindings.tip(mode_names[1], "ui.mode.paint"), app.bindings.tip(mode_names[2], "ui.mode.render")];
+    let mut bar = Bar::new(tr("Tools"), BarKind::Options).trailing(move |ui, _| mode_buttons(ui, &mode_tips, &mode_names, mode));
+    if mode == Mode::Painting {
+        bar = bar.wrap();
+    }
+
+    bar.show(ui, |ui, _| {
         if mode != Mode::Painting {
             other_mode_bar(app, ui, mode);
             return;
         }
 
-        let warp_target = WarpTarget::of(app);
-        let tool_usable = warp_target.is_none() && app.session.tool_usable(app.session.tool.tool);
-        if let Some(target) = warp_target {
-            warp_toolbar::controls(app, ui, target);
-        } else if tool_usable {
-            tool_controls(app, ui);
-        }
+        let _ = crate::toolbar_overflow::show(ui, "painting_options", |scroll| {
+            scroll.horizontal_centered(|ui| {
+                let warp_target = WarpTarget::of(app);
+                let tool_usable = warp_target.is_none() && app.session.tool_usable(app.session.tool.tool);
+                if let Some(target) = warp_target {
+                    warp_toolbar::controls(app, ui, target);
+                } else if tool_usable {
+                    tool_controls(app, ui);
+                }
 
-        if warp_target.is_some() || tool_usable {
-            Divider::vertical().show(ui);
-        }
-        view_buttons(app, ui);
+                if warp_target.is_some() || tool_usable {
+                    Divider::vertical().show(ui);
+                }
+
+                // Keep the viewport steady when the selected tool or layer has no brush settings
+                let tokens = &Env::of(ui).tokens;
+                let height = tokens.typography.get(TypeRole::Caption).line_height + tokens.size.control.sm;
+                Row::new().least_height(LeastHeight::Points(height)).show(ui, |ui, _| view_buttons(app, ui));
+            });
+        });
     });
 }
 
@@ -82,11 +105,39 @@ fn other_mode_bar(app: &mut TextureCraftApp, ui: &mut Ui, mode: Mode) {
 }
 
 /// Bake, Painting and Rendering, in reading order; each runs its mode command, which also greys it without a project
-fn mode_buttons(ui: &mut Ui, current: Mode) {
-    for (mode, icon, command) in
-        [(Mode::Baking, "atom", "ui.mode.bake"), (Mode::Painting, "palette", "ui.mode.paint"), (Mode::Rendering, "aperture", "ui.mode.render")]
+fn mode_buttons(ui: &mut Ui, tips: &[String; 3], names: &[&str; 3], mode: Mode) {
+    for ((((icon, command), tip), selected), name) in [("atom", "ui.mode.bake"), ("palette", "ui.mode.paint"), ("aperture", "ui.mode.render")]
+        .into_iter()
+        .zip(tips)
+        .zip(mode_button_selection(mode))
+        .zip(names.iter().copied())
     {
-        IconButton::command(IconId::new(icon), command).selected(current == mode).id_salt(command).show(ui);
+        ToggleButton::new(tip.clone(), Bind::given(selected))
+            .command(command)
+            .icon(IconId::new(icon))
+            .icon_only()
+            .label(tip.clone())
+            .tooltip(TooltipSpec::new(name.to_owned()))
+            .variant(Variant::GHOST)
+            .active_look(ActiveLook::Accent)
+            .id_salt(command)
+            .show(ui);
+    }
+}
+
+fn mode_button_selection(mode: Mode) -> [bool; 3] {
+    [mode == Mode::Baking, mode == Mode::Painting, mode == Mode::Rendering]
+}
+
+#[cfg(test)]
+mod mode_button_tests {
+    use super::{Mode, mode_button_selection};
+
+    #[test]
+    fn mode_buttons_follow_the_mode_rendered_this_pass() {
+        assert_eq!(mode_button_selection(Mode::Baking), [true, false, false]);
+        assert_eq!(mode_button_selection(Mode::Painting), [false, true, false]);
+        assert_eq!(mode_button_selection(Mode::Rendering), [false, false, true]);
     }
 }
 
@@ -189,17 +240,31 @@ fn rotation_menu(app: &mut TextureCraftApp, ui: &mut Ui, enabled: bool) {
     });
 }
 
-/// A percent slider of the top bar over `range`: the value a drag, a step or typing proposed this pass
-fn percent_field(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive<f32>) -> Option<f32> {
-    bar_field(ui, label, value, range, "%")
-}
+/// The caption line of a top bar setting: its name at the start, its value at the end.
+const CAPTION_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(1.0), ColumnWidth::Content];
 
-/// A slider and number on one line, as the top bar shows its settings, in `unit`
-fn bar_field(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive<f32>, unit: &'static str) -> Option<f32> {
+/// A setting of the top bar over `range`, as the bar showed it before the move to craft-libs: its name at the start and
+/// its value as plain text at the end of one caption line, a short slider under them, all within the bar's height. The
+/// value a drag or a step proposed this pass
+fn bar_field(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive<f32>) -> Option<f32> {
     let range = f64::from(*range.start())..=f64::from(*range.end());
-    let edit = SliderField::new(label, Bind::given(f64::from(value)), range).layout(SliderFieldLayout::Inline).short(true).unit(unit).show(ui);
+    let shown = Stack::new().width(LeastWidth::Strip).gap(Gap::None).show(ui, |ui, _| {
+        Grid::new(&CAPTION_COLUMNS).fill_width().show(ui, |ui, _| {
+            Text::new(label).role(TypeRole::Caption).show(ui);
+            // Keep the compact integer captions, but never label a nonzero brush setting as zero.
+            let caption = if value > 0.0 && value < 0.01 {
+                String::from("<0.01")
+            } else if value > 0.0 && value < 1.0 {
+                format!("{value:.2}")
+            } else {
+                format!("{value:.0}")
+            };
+            Text::new(caption).role(TypeRole::Caption).show(ui);
+        });
+        Slider::new(Bind::given(f64::from(value)), range.clone()).label(label).size(ControlSize::Sm).short(true).show(ui)
+    });
     // The engine keeps brush settings in f32
-    edit.value().map(|value| *value as f32)
+    shown.inner.as_ref().and_then(|edit| edit.value()).map(|value| *value as f32)
 }
 
 /// The lazy mouse distance a toggle sets: off when on, else the default distance
@@ -219,16 +284,16 @@ pub(crate) fn tool_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     match tool {
         Tool::Paint | Tool::Eraser | Tool::Projection | Tool::Smudge | Tool::Clone | Tool::Path => {
             let brush = app.session.tool.brush.clone();
-            if let Some(size) = percent_field(ui, tr("Size"), brush.size / MAX_BRUSH_SIZE * PERCENT, SIZE_PERCENT) {
+            if let Some(size) = bar_field(ui, tr("Size"), brush.size / MAX_BRUSH_SIZE * PERCENT, SIZE_PERCENT) {
                 app.run("tool.brush", json!({"size": size}));
             }
-            if let Some(flow) = percent_field(ui, tr("Flow"), brush.flow * PERCENT, FRACTION_PERCENT) {
+            if let Some(flow) = bar_field(ui, tr("Flow"), brush.flow * PERCENT, FRACTION_PERCENT) {
                 app.run("tool.brush", json!({"flow": flow}));
             }
-            if let Some(opacity) = percent_field(ui, tr("Stroke opacity"), brush.opacity * PERCENT, FRACTION_PERCENT) {
+            if let Some(opacity) = bar_field(ui, tr("Stroke opacity"), brush.opacity * PERCENT, FRACTION_PERCENT) {
                 app.run("tool.brush", json!({"opacity": opacity}));
             }
-            if let Some(spacing) = percent_field(ui, tr("Spacing"), brush.spacing * PERCENT, SPACING_PERCENT) {
+            if let Some(spacing) = bar_field(ui, tr("Spacing"), brush.spacing * PERCENT, SPACING_PERCENT) {
                 app.run("tool.brush", json!({"spacing": spacing}));
             }
 
@@ -238,7 +303,7 @@ pub(crate) fn tool_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
             if lazy.edit.value().is_some() {
                 app.run("tool.brush", json!({"lazy": toggled_lazy_distance(brush.lazy)}));
             }
-            if lazy_on && let Some(distance) = bar_field(ui, tr("Distance"), brush.lazy, LAZY_DISTANCE_PX, "px") {
+            if lazy_on && let Some(distance) = bar_field(ui, tr("Distance"), brush.lazy, LAZY_DISTANCE_PX) {
                 app.run("tool.brush", json!({"lazy": distance}));
             }
 
@@ -250,7 +315,7 @@ pub(crate) fn tool_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
             if tool == Tool::Smudge {
                 Divider::vertical().show(ui);
                 let strength = app.session.tool.smudge_strength * PERCENT;
-                if let Some(strength) = percent_field(ui, tr("Strength"), strength, FRACTION_PERCENT) {
+                if let Some(strength) = bar_field(ui, tr("Strength"), strength, FRACTION_PERCENT) {
                     app.run("tool.brush", json!({"smudgeStrength": strength}));
                 }
             }
@@ -348,6 +413,21 @@ pub(crate) fn shelf_cells() -> usize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PlainData)]
 pub(crate) struct RailTool(#[plain_data(assume = "a fieldless engine enum owns no data")] pub Tool);
 
+/// The original shelf called Clone by the tool name regardless of which source mode its command currently uses.
+struct ShelfTips(String);
+
+impl ToolTips<RailTool> for ShelfTips {
+    fn has(&self, tool: &RailTool) -> bool {
+        tool.0 == Tool::Clone
+    }
+
+    fn show(&self, tool: &RailTool, ui: &mut Ui) {
+        if tool.0 == Tool::Clone {
+            Text::new(self.0.clone()).show(ui);
+        }
+    }
+}
+
 // The engine's `Tool` has no `Hash`; its stable id names it
 impl std::hash::Hash for RailTool {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
@@ -432,6 +512,8 @@ pub(crate) fn tool_shelf(app: &mut TextureCraftApp, ui: &mut Ui) {
     app.shelf_rail.follow(app.ui.mode, app.ui.toolbar_tools, app.session.tool.clone_aligned);
 
     let current = RailTool(shelf_current(app));
+    let clone_command = if app.session.tool.clone_aligned { "tool.clone.relative" } else { "tool.clone.absolute" };
+    let shelf_tips = ShelfTips(app.bindings.tip(tr("Clone"), clone_command));
     let project_open = app.session.project_open;
     let updater_open = app.ui.windows.resources_updater.is_some();
     let mut updater_clicked = false;
@@ -453,7 +535,7 @@ pub(crate) fn tool_shelf(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     };
     // Named apart from the top bar, which is the tools' options
-    let shown = ToolRail::new(tr("Tool shelf"), &app.shelf_rail.slots, &current, &app.shelf_rail.last_used).show_rail(ui, footer);
+    let shown = ToolRail::new(tr("Tool shelf"), &app.shelf_rail.slots, &current, &app.shelf_rail.last_used).tips(&shelf_tips).show_rail(ui, footer);
 
     if let Some(last_used) = shown.last_used {
         app.shelf_rail.last_used.edit(|kept| *kept = last_used);
@@ -487,6 +569,27 @@ fn resources_updater_button(ui: &mut Ui, _: bool, _: bool) -> bool {
     false
 }
 
+/// Keep the last message through the short composites after dabs and fills, without delaying actual work.
+fn show_gpu_progress(ctx: &egui::Context, pending: bool) -> bool {
+    // Ordinary fills can take about a fifth of a second on the reference sample
+    const PROGRESS_DELAY_SECONDS: f64 = 0.3;
+    let id = egui::Id::unique("gpu_composite_started");
+    if !pending {
+        ctx.data_mut(|data| data.remove::<f64>(id));
+        return false;
+    }
+
+    let now = frame::clock(ctx);
+    let started = ctx.data_mut(|data| *data.get_temp_mut_or(id, now));
+    let remaining = PROGRESS_DELAY_SECONDS - (now - started);
+    if remaining > 0.0 {
+        frame::request_repaint_after(ctx, remaining);
+        return false;
+    }
+
+    true
+}
+
 /// The status bar, the shell's status slot: the compositor mode with its reason, the running task's progress or the
 /// last log line, and the cache readout with the version and the GPU at the end
 pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraftApp) {
@@ -496,6 +599,8 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
     let readout_app: &TextureCraftApp = app;
 
     Bar::new(tr("Status"), BarKind::Status).trailing(|ui: &mut Ui, _: &mut BodyCx<'_>| cache_status::show(readout_app, ui)).show(ui, |ui, _| {
+        let gpu_progress = show_gpu_progress(ui.ctx(), app.gpu.as_ref().is_some_and(|gpu| gpu.gpu_composite_pending()));
+
         // A project opening or being created on a worker: only its progress and Cancel, which takes focus once
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(job) = &app.load_job {
@@ -529,7 +634,7 @@ pub(crate) fn status_bar(ui: &mut Ui, _: &mut BodyCx<'_>, app: &mut TextureCraft
             StatusProgress::new(tr("CPU compositing"), Some(progress)).show(ui);
             // The CPU compositor reports progress without waking the window
             ui.ctx().request_repaint();
-        } else if app.gpu.as_ref().is_some_and(|gpu| gpu.gpu_composite_pending()) {
+        } else if gpu_progress {
             StatusProgress::new(tr("GPU compositing"), None).show(ui);
         } else if let Some(entry) = app.session.log.last() {
             StatusMessage::new(entry.message.clone()).show(ui);

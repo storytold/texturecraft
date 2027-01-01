@@ -4,7 +4,7 @@ use craft::ui::contract::{Show as _, ShowContainer as _};
 use craft::ui::display::Text;
 use craft::ui::form::Field;
 use craft::ui::runtime::env::Label;
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::text::SelectableText;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ pub(crate) fn filter_properties(app: &mut TextureCraftApp, ui: &mut Ui, effect: 
     let defaults = def.and_then(defaults_of);
     let changed = defaults.as_ref().is_some_and(|defaults| defaults != filter);
     let empty = *filter == Filter::Empty;
-    Section::new(tr("Filter")).show(ui, |ui, _| {
+    Section::fixed(tr("Filter")).strength(HeaderStrength::Capitals).show(ui, |ui, _| {
         if !on_mask {
             pills(app, ui, effect);
         }

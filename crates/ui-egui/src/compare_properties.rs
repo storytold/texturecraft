@@ -6,7 +6,7 @@ use craft::ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
 use craft::ui::form::{Field, FieldGroup};
 use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::style::DataChannel;
 use craft::ui::value_drag::SliderFill;
 use egui::Ui;
@@ -42,7 +42,7 @@ pub(crate) fn compare_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: 
 
     // Every edit of the pass, run once the sheet is drawn
     let mut edits: Vec<Value> = Vec::new();
-    Section::fixed(tr("Compare mask").to_string()).show(ui, |ui, _| {
+    Section::fixed(tr("Compare mask").to_string()).strength(HeaderStrength::Capitals).show(ui, |ui, _| {
         FieldGroup::new(tr("Comparison").to_string()).show(ui, |ui, _| {
             if let Some(picked) = choice_row(ui, tr("Channel"), ChoiceLook::Select, &channels, channel, Channel::label) {
                 edits.push(json!({"effect": id, "compareChannel": picked.id()}));
@@ -81,7 +81,7 @@ pub(crate) fn compare_properties(app: &mut TextureCraftApp, ui: &mut Ui, layer: 
         });
     });
 
-    Section::new(tr("Source histograms").to_string()).show(ui, |ui, _| {
+    Section::new(tr("Source histograms").to_string()).strength(HeaderStrength::Sheet).show(ui, |ui, _| {
         // A constant has no spread: no count is asked for when both sides read one
         let constants = sides.map(|side| side == CompareSource::Constant);
         let counts = if constants.contains(&false)

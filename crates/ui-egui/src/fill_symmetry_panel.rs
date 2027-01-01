@@ -11,8 +11,8 @@ use craft::ui::list::ThumbAspect;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::Revision;
 use craft::ui::runtime::env::UnitKind;
-use craft::ui::sections::{GateLook, JumpTabs, Section};
-use craft::ui::style::DataChannel;
+use craft::ui::sections::{GateLook, HeaderStrength, JumpTabs, Section};
+use craft::ui::style::{DataChannel, TypeRole};
 use craft::ui::value_drag::SliderFill;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -39,6 +39,9 @@ pub(crate) const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
 /// The axes' data colours: X red, Y green, Z blue, as the viewport's gizmos draw them
 pub(crate) const AXIS_HUES: [DataChannel; 3] = [DataChannel::Red, DataChannel::Green, DataChannel::Blue];
 
+/// How strong the section's title and its reason show where the projection takes no symmetry; still 4.5:1 on the panel
+const UNAVAILABLE_OPACITY: f32 = 0.66;
+
 /// The Symmetry section under the Fill section: its switch on the caption, then Type, Axis, the radial copies beside their picture, Flip copy and Axis position
 pub(crate) fn symmetry_section(
     app: &mut TextureCraftApp,
@@ -59,11 +62,16 @@ pub(crate) fn symmetry_section(
         };
 
         JumpTabs::section(ui, &key, jumped.as_ref(), None, |ui| {
-            Section::fixed(key)
-                .controls(move |ui, _| {
-                    Text::new(reason).show(ui);
-                })
-                .show(ui, |_, _| ());
+            ui.scope(|ui| {
+                ui.multiply_opacity(UNAVAILABLE_OPACITY);
+                Section::fixed(key)
+                    .strength(HeaderStrength::Capitals)
+                    .ruled_header()
+                    .controls(move |ui, _| {
+                        Text::new(reason).role(TypeRole::Caption).show(ui);
+                    })
+                    .show(ui, |_, _| ());
+            });
         });
         return;
     }
@@ -73,7 +81,7 @@ pub(crate) fn symmetry_section(
 
     // The rows ask for their edits; they run once the section has shown, from the body's last run of the pass
     let shown = JumpTabs::section(ui, &key, jumped.as_ref(), None, |ui| {
-        Section::new(key).gate(Bind::given(symmetry.on)).gate_look(GateLook::Switch).show(ui, |ui, _| {
+        Section::new(key).strength(HeaderStrength::Capitals).ruled_header().gate(Bind::given(symmetry.on)).gate_look(GateLook::Switch).show(ui, |ui, _| {
             let mut edits: Vec<Value> = Vec::new();
             if !symmetry.on {
                 return edits;

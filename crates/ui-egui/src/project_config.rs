@@ -12,16 +12,19 @@ use craft::host::PickRequest;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::{Bind, Entry, LabelScheme, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::dialog::DialogTitleAlign;
 use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, HeldAnswer, HeldOk, StackDialog, dialog_id};
 use craft::ui::display::{Elide, Shade, Text};
 use craft::ui::form::{Field, Help};
+use craft::ui::layout::RowAlign;
 use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::form_dialogs::{FormCx, FormDialog};
 use craft::ui::pickers::Select;
+use craft::ui::runtime::env::with_env;
 use craft::ui::runtime::requests::{PathKind, PathRequest};
-use craft::ui::sections::{HeaderStrength, Section, TitleRow};
+use craft::ui::sections::{DialogFooterLook, HeaderStrength, Section, TitleRow};
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -34,7 +37,8 @@ use crate::TextureCraftApp;
 use crate::file_dialogs::Bound;
 use crate::i18n::{tr, trf};
 use crate::project_form::{
-    ColorManagement, NOT_AVAILABLE, auto_unwrap_field, color_management_section, physical_size_section, tangent_space_field, uv_layout_radios,
+    ColorManagement, NOT_AVAILABLE, auto_unwrap_field, color_management_section, info_field, option_with_info, physical_size_section, project_label_column,
+    show_info_icon, tangent_space_field, uv_layout_radios,
 };
 use crate::state::ProjectConfig;
 
@@ -296,9 +300,22 @@ impl StackDialog for ProjectConfigDialog {
 
     fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<()>> {
         let facts = &self.facts;
-        let mut shown = FormDialog::new(tr("Project Configuration"), Bind::bound(&mut self.value))
-            .held(&mut self.held)
-            .show(ui, |ui, form, config| body(ui, form, config, facts));
+        let label_column = project_label_column(ui);
+        let mut shown = with_env(
+            ui,
+            |overrides| {
+                overrides.values.set(LabelScheme::Inspector);
+                overrides.values.set(label_column);
+                overrides.values.set(DialogTitleAlign::Centre);
+                overrides.values.set(DialogFooterLook::End);
+            },
+            |ui| {
+                FormDialog::new(tr("Project Configuration"), Bind::bound(&mut self.value))
+                    .held(&mut self.held)
+                    .button_places(1, 0)
+                    .show(ui, |ui, form, config| body(ui, form, config, facts))
+            },
+        );
         if let Some(request) = shown.requests.take_path() {
             self.path_request = Some(request);
         }
@@ -390,7 +407,7 @@ impl StackDialog for ProjectConfigDialog {
 fn body(ui: &mut Ui, form: &mut FormCx<'_, '_>, config: &mut ProjectConfig, facts: &ProjectFacts) -> bool {
     Section::fixed(tr("3D MESH")).show(ui, |ui, _| mesh_rows(ui, form, config, facts));
     Section::fixed(tr("PROJECT SETTINGS")).show(ui, |ui, _| settings_rows(ui, config, facts));
-    physical_size_section(ui, "project_config_physical_size", false);
+    physical_size_section(ui, "project_config_physical_size", true);
     color_management_section(ui, "project_config_color_management", &mut config.color_management);
     Notice::new(Tone::Warn, tr("Changing the mesh or normal format can recalculate texture channels.")).layout(NoticeLayout::Inline).show(ui);
     true
@@ -401,15 +418,15 @@ fn mesh_rows(ui: &mut Ui, form: &mut FormCx<'_, '_>, config: &mut ProjectConfig,
     let chosen = facts.chosen(config).map(str::to_owned);
     let shown = chosen.as_deref().unwrap_or(facts.mesh_label()).to_owned();
     let missing = chosen.is_none() && !facts.mesh_path.is_empty() && !facts.source_available;
-    let help = if missing {
-        Help::Status(Tone::Bad, tr("File not found").into())
+    let field = if missing {
+        Field::new(tr("3D mesh")).help(Help::Status(Tone::Bad, tr("File not found").into()))
     } else {
-        Help::Text(tr("The mesh file the project is built on. Select... chooses another one, read when you press OK.").into())
+        info_field(tr("3D mesh").to_owned(), tr("The mesh file the project is built on. Select... chooses another one, read when you press OK.").to_owned())
     };
 
-    Field::new(tr("3D mesh")).help(help).show(ui, |ui, _| {
-        Row::new().show(ui, |ui, _| {
-            let path = if shown.is_empty() { Text::new(tr("Built-in mesh")).shade(Shade::Muted) } else { Text::new(shown.clone()).elide(Elide::Path) };
+    field.show(ui, |ui, _| {
+        Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
+            let path = if shown.is_empty() { Text::new(tr("Built-in mesh")).italic().shade(Shade::Muted) } else { Text::new(shown.clone()).elide(Elide::Path) };
             path.show(ui);
             if Button::new(tr("Select...")).show(ui).clicked() {
                 form.requests().request_path(PathRequest::new(MESH_REQUEST, PathKind::open_file(&MESH_EXTENSIONS)));
@@ -419,10 +436,13 @@ fn mesh_rows(ui: &mut Ui, form: &mut FormCx<'_, '_>, config: &mut ProjectConfig,
 
     // A chosen file is always read, so its tick is the file's and not the user's
     let can_reimport = facts.can_reimport(config);
-    let tooltip = TooltipSpec::new(tr("Read the mesh file again, keeping the layers and painted strokes"));
+    let help = tr("Read the mesh file again, keeping the layers and painted strokes");
+    let tooltip = TooltipSpec::new(help);
     let tooltip = if chosen.is_none() { tooltip.disabled_text(tr("There is no mesh file to read again. Select one.")) } else { tooltip };
-    let reimport = Checkbox::new(Bind::given(config.reimport || chosen.is_some())).label(tr("Reimport mesh")).enabled(can_reimport).tooltip(tooltip).show(ui);
-    if let Some(on) = reimport.value().copied()
+    let reimport = option_with_info(ui, tr("Reimport mesh"), help, can_reimport, |ui| {
+        Checkbox::new(Bind::given(config.reimport || chosen.is_some())).enabled(can_reimport).tooltip(tooltip.clone()).show(ui).value().copied()
+    });
+    if let Some(on) = reimport.flatten()
         && can_reimport
     {
         config.reimport = on;
@@ -432,8 +452,8 @@ fn mesh_rows(ui: &mut Ui, form: &mut FormCx<'_, '_>, config: &mut ProjectConfig,
 /// PROJECT SETTINGS: the name, the normal map format, tangent space, the UV tiles and the import settings.
 fn settings_rows(ui: &mut Ui, config: &mut ProjectConfig, facts: &ProjectFacts) {
     let name = config.draft_name.clone().unwrap_or_else(|| facts.name.clone());
-    let name_help = tr("The name $project stands for in export file names. The project file keeps its own name.");
-    Field::new(tr("Project name")).help(Help::Text(name_help.into())).show(ui, |ui, _| {
+    let name_help = tr("The name $project stands for in export file names. The project file keeps its own name.").to_owned();
+    info_field(tr("Project name").to_owned(), name_help).show(ui, |ui, _| {
         if let Some(typed) = TextField::new(tr("Project name"), Bind::given(name.clone())).show(ui).value() {
             config.draft_name = Some(typed.clone());
         }
@@ -441,8 +461,8 @@ fn settings_rows(ui: &mut Ui, config: &mut ProjectConfig, facts: &ProjectFacts) 
 
     let shown_format = config.normal_format.unwrap_or(facts.normal_format);
     let formats = FORMAT_KEYS.map(|(format, _)| Entry::new(format, format_name(format)));
-    let format_help = tr("Green channel convention of normal maps: OpenGL (Y+) or DirectX (Y-). Imported and exported normal maps follow it.");
-    Field::new(tr("Normal map format")).help(Help::Text(format_help.into())).show(ui, |ui, _| {
+    let format_help = tr("Green channel convention of normal maps: OpenGL (Y+) or DirectX (Y-). Imported and exported normal maps follow it.").to_owned();
+    info_field(tr("Normal map format").to_owned(), format_help).show(ui, |ui, _| {
         let picked = Select::new(tr("Normal map format"), Bind::given(shown_format), &formats).tooltip(tr(FORMAT_TOOLTIP)).show(ui);
         if let Some(format) = picked.value().copied() {
             config.normal_format = (format != facts.normal_format).then_some(format);
@@ -451,7 +471,12 @@ fn settings_rows(ui: &mut Ui, config: &mut ProjectConfig, facts: &ProjectFacts) 
     tangent_space_field(ui);
 
     // Texture Set Settings owns UV tile changes
-    TitleRow::new(tr("UV Tile settings (UDIMs)")).strength(HeaderStrength::Subheading).tooltip(tr("View the UV tiles assigned to each texture set")).show(ui);
+    let tile_heading = tr("UV Tile settings (UDIMs)");
+    let tile_help = tr("View the UV tiles assigned to each texture set");
+    Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
+        TitleRow::new(tile_heading).strength(HeaderStrength::Subheading).tooltip(tile_help).show(ui);
+        show_info_icon(ui, tile_heading.to_owned(), tile_help.to_owned());
+    });
     let tiles_hint = tr("Change the UV tiles of a texture set in Texture Set Settings");
     Text::new(tiles_hint).shade(Shade::Muted).show(ui);
     let tiles = facts.tiles_text();
@@ -465,17 +490,15 @@ fn settings_rows(ui: &mut Ui, config: &mut ProjectConfig, facts: &ProjectFacts) 
 
     // Import settings matter only when a mesh will be read
     TitleRow::new(tr("Import settings")).strength(HeaderStrength::Subheading).show(ui);
-    Checkbox::new(Bind::given(false))
-        .label(tr("Import cameras"))
-        .enabled(false)
-        .tooltip(TooltipSpec::new(tr("Keep the cameras stored in the mesh file")).disabled_text(tr(NOT_AVAILABLE)))
-        .show(ui);
+    let camera_help = tr("Keep the cameras stored in the mesh file");
+    option_with_info(ui, tr("Import cameras"), camera_help, false, |ui| {
+        Checkbox::new(Bind::given(false)).enabled(false).tooltip(TooltipSpec::new(camera_help).disabled_text(tr(NOT_AVAILABLE))).show(ui);
+    });
     let importing = facts.importing(config);
-    Checkbox::new(Bind::bound(&mut config.preserve))
-        .label(tr("Preserve stroke positions on mesh"))
-        .enabled(importing)
-        .tooltip(tr("Painted strokes follow the surface when the new mesh's UVs differ"))
-        .show(ui);
+    let stroke_help = tr("Painted strokes follow the surface when the new mesh's UVs differ");
+    option_with_info(ui, tr("Preserve stroke positions on mesh"), stroke_help, importing, |ui| {
+        Checkbox::new(Bind::bound(&mut config.preserve)).enabled(importing).tooltip(stroke_help).show(ui);
+    });
     auto_unwrap_field(ui);
 }
 

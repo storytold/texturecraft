@@ -118,6 +118,7 @@ fn checked_follows_state() {
 fn escape_peels_one_layer_at_a_time() {
     let mut h = sample();
     texturecraft_engine::execute(&mut h.state_mut().session, "layer.add.paint", &serde_json::Value::Null).unwrap();
+    texturecraft_engine::execute(&mut h.state_mut().session, "tool.brush", &serde_json::json!({"symmetryX": true})).unwrap();
     h.state_mut().ui.layout = ViewLayout::Only3D;
     h.run_steps(SETTLE_FRAMES);
     let center = h.state().viewport_rect.center();

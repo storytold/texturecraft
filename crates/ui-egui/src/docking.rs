@@ -7,8 +7,9 @@
 //!
 //! The viewport is the central canvas: it stays docked, never takes tabs and is the only panel
 //! that cannot close or float. The tool shelf sits in a dock column at the start edge, and the
-//! panels of the icon rail (Export, Log, Display, Shader, History) in an iconic column at the end
-//! edge, each opening in its flyout. The layout persists with `UiState` as a craft-behavior
+//! Export opens from an iconic column at the end edge. Display Settings, Shader Settings, History,
+//! and Log open in their own floating windows instead of covering the viewport in flyouts. The
+//! layout persists with `UiState` as a craft-behavior
 //! `Workspace`; a layout that does not load or validate becomes the default.
 
 use std::collections::BTreeSet;
@@ -22,6 +23,7 @@ use craft::ui::docking::{DockConfig, DockGrid, DockHeights, DockPanels, GroupAt,
 use craft::ui::layout_components::Stack;
 use craft::ui::patterns::dock::DockArea;
 use craft::ui::primitives::IconSpec;
+use craft::ui::style::SurfaceKind;
 use egui::{Rect, Ui, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -81,9 +83,8 @@ pub fn view_panel(id: &str) -> Option<Panel> {
     VIEWS.iter().find(|(v, _)| *v == id).map(|(_, p)| *p)
 }
 
-/// The panels of the iconic end column, top to bottom: the icon rail's order. Texture Set Settings, also on the
-/// rail's icon list, stays tabbed beside Layers.
-const RAIL_PANELS: [Panel; 5] = [Panel::Export, Panel::Log, Panel::Display, Panel::Shader, Panel::History];
+/// Panels shown in the iconic end column. Display, Shader, History and Log open as floating windows.
+const RAIL_PANELS: [Panel; 1] = [Panel::Export];
 
 impl Panel {
     /// Whether Window ▸ Views offers the panel in `mode`, as measured on the reference app: Baking
@@ -419,6 +420,16 @@ impl<'de> Deserialize<'de> for Dock {
 }
 
 impl Dock {
+    /// A resized column or flyout keeps its width. The default only fits Display on its own in the icon rail.
+    fn display_flyout_uses_default(&self) -> bool {
+        let layout = self.workspace.layout();
+        let Some(PanelPlace::Dock { path, column, group, .. }) = layout.place(&Panel::Display) else { return false };
+        let Some(Node::Dock { columns, .. }) = layout.root.as_ref().and_then(|root| node_at(root, &path)) else { return false };
+        let column = &columns[column];
+        let group = &column.groups[group];
+        column.iconic && column.width.is_none() && group.flyout_width.is_none() && group.panels == [Panel::Display]
+    }
+
     /// The dock for a saved layout; the default, marked as a replacement, when it is not a valid workspace
     pub fn from_value(value: Value) -> Dock {
         let unreadable = Dock { replaced_unreadable: true, ..Dock::default() };
@@ -441,7 +452,7 @@ impl Dock {
     }
 
     /// The tool shelf, texture sets over the bakers, the two settings tabs, the Baking Log under both, then the
-    /// viewport. Baking shows no icon rail, so the rail panels open floating there.
+    /// viewport. Baking shows no icon rail, so Export opens floating there.
     pub(crate) fn for_baking() -> Self {
         let painting = default_workspace();
         let mut hidden = painting.hidden().to_vec();
@@ -565,10 +576,17 @@ pub(crate) fn dock_inspect(app: &TextureCraftApp) -> Value {
 #[derive(Default)]
 pub(crate) struct LiveDock {
     shown: Option<Arc<Workspace>>,
+    display_flyout: Option<DisplayFlyoutLayout>,
     specs: Tracked<DockSpecs>,
     /// The panels that stay while Window ▸ Toolbars ▸ Docks or Tools is off (`HidePanels::Except`); written only when
     /// it differs, since the dock keys its pruned layout by the revision
     kept: Tracked<BTreeSet<PanelKey>>,
+}
+
+struct DisplayFlyoutLayout {
+    source: Arc<Workspace>,
+    width: f32,
+    shown: Arc<Workspace>,
 }
 
 impl LiveDock {
@@ -580,6 +598,24 @@ impl LiveDock {
 
         let shown = Arc::new(workspace.clone());
         self.shown = Some(Arc::clone(&shown));
+        shown
+    }
+
+    /// Present the default width without storing it as a user resize.
+    fn shown_with_display_width(&mut self, source: &Arc<Workspace>, width: f32) -> Arc<Workspace> {
+        if let Some(layout) = &self.display_flyout
+            && Arc::ptr_eq(source, &layout.source)
+            && width == layout.width
+        {
+            return Arc::clone(&layout.shown);
+        }
+
+        let mut workspace = (**source).clone();
+        if workspace.apply(Action::resize_flyout_width(Panel::Display, Some(width)), false, permissions).is_err() {
+            return Arc::clone(source);
+        }
+        let shown = Arc::new(workspace);
+        self.display_flyout = Some(DisplayFlyoutLayout { source: Arc::clone(source), width, shown: Arc::clone(&shown) });
         shown
     }
 }
@@ -664,7 +700,12 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
 
     let context = ui.ctx().clone();
     refresh_specs(app);
-    let shown = app.docks.shown(&app.ui.dock.workspace);
+    let source = app.docks.shown(&app.ui.dock.workspace);
+    let shown = if app.ui.flyout == Some(Panel::Display) && app.ui.dock.display_flyout_uses_default() {
+        app.docks.shown_with_display_width(&source, crate::display_settings::preferred_flyout_width(ui))
+    } else {
+        Arc::clone(&source)
+    };
 
     // The set reads only the layout, the two switches and the chrome state, so a second pass of the frame computes the
     // same set
@@ -714,7 +755,7 @@ pub fn show(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
     }
 
     // A layout changed by a panel takes priority over gestures from the old layout
-    if app.ui.dock.workspace != *shown {
+    if app.ui.dock.workspace != *source {
         craft::ui::runtime::drag::cancel(&context, craft::behavior::CancelReason::HostChanged);
         return;
     }
@@ -784,9 +825,7 @@ pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, panel: Panel, j
         panel,
         Panel::Assets | Panel::AssetsSecond | Panel::Log | Panel::Layers | Panel::TextureSetList | Panel::Properties | Panel::Export | Panel::Tools
     );
-    if !app.session.project_open && !works_empty {
-        return;
-    }
+    let empty = !app.session.project_open && !works_empty;
 
     // Let panels with full-width content set their own side margins; the shelf's grid measures its own padding
     let Some(edges) = body_inset(panel) else {
@@ -795,9 +834,21 @@ pub(crate) fn panel_body(app: &mut TextureCraftApp, ui: &mut Ui, panel: Panel, j
     };
 
     // The dock group scrolls Display and Shader Settings, so their body takes the width and the height of its content
-    let stack = Stack::new().gap(Gap::None).pad(Pad::Regular).pad_edges(edges);
+    let stack = Stack::new().gap(Gap::None).pad(Pad::Regular).pad_edges(edges).surface(SurfaceKind::Panel);
     let stack = if matches!(panel, Panel::Display | Panel::Shader) { stack.fill_width() } else { stack.fill() };
-    stack.show(ui, |ui, _| panel_content(app, ui, panel, jumped));
+    stack.show(ui, |ui, _| {
+        if !empty {
+            panel_content(app, ui, panel, jumped);
+        }
+    });
+}
+
+/// How much further in than a panel's other rows the rows of Display and Shader Settings stand, in points
+const SETTINGS_INSET: f32 = 7.0;
+
+/// The `rows` of Display or Shader Settings in their look, set in from the panel's padding
+fn settings_body(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
+    crate::control_look::plain_panel(ui, |ui| crate::control_look::set_in(ui, SETTINGS_INSET, SETTINGS_INSET, rows));
 }
 
 /// The content of `panel`'s body, inside its inset
@@ -822,8 +873,8 @@ fn panel_content(app: &mut TextureCraftApp, ui: &mut Ui, panel: Panel, jumped: &
         Panel::Tools => crate::toolbar::tool_shelf(app, ui),
 
         // The dock group scrolls these two, under their pinned strip
-        Panel::Display => crate::display_settings::body(app, ui, jumped.display.as_ref()),
-        Panel::Shader => crate::shader_settings::body(app, ui, jumped.shader.as_ref()),
+        Panel::Display => settings_body(ui, |ui| crate::display_settings::body(app, ui, jumped.display.as_ref())),
+        Panel::Shader => settings_body(ui, |ui| crate::shader_settings::body(app, ui, jumped.shader.as_ref())),
         // Each of these panels owns its scroll area
         Panel::History => crate::history_panel::body(app, ui),
         Panel::Log => crate::log_panel::body(app, ui),
@@ -842,13 +893,17 @@ impl DockPanels<Panel> for Panels<'_> {
         }
     }
 
-    /// The pinned strip of Display and Shader Settings, inset as their bodies are
+    /// The pinned strip of Display and Shader Settings, across the whole panel on its own ground
     fn strip(&mut self, panel: &Panel, ui: &mut Ui, cx: &mut BodyCx<'_>) {
         // No project open: the body stays empty, and so does its strip
         if !self.app.session.project_open {
             return;
         }
+
         let Self { app, jumped } = self;
+        // The band's ground is as wide as its content: take the whole panel
+        ui.expand_to_include_x(ui.max_rect().left());
+        ui.expand_to_include_x(ui.max_rect().right());
         Stack::new().gap(Gap::None).pad(Pad::Regular).fill_width().show(ui, |ui, _| match panel {
             Panel::Display => jumped.display = crate::display_settings::strip(app, ui, cx),
             Panel::Shader => jumped.shader = crate::shader_settings::strip(app, ui, cx),
@@ -889,8 +944,8 @@ mod tests {
         }
     }
 
-    /// `workspace` as a build before the tool and icon columns saved it: no docks, no tool shelf, and the rail panels
-    /// closed at their floating places
+    /// `workspace` as a build before the tool and icon columns saved it: no docks or tool shelf, with closed panels
+    /// at their saved locations.
     fn saved_before_the_columns(workspace: &Workspace) -> Workspace {
         let mut layout = workspace.layout().clone();
         layout.root = layout.root.take().and_then(without_docks);
@@ -917,8 +972,28 @@ mod tests {
             assert_eq!(dock_edge(layout, &panel), Some(DockEdge::End), "{panel:?} sits in the end column");
             assert!(layout.opens_in_flyout(&panel), "{panel:?} opens in its flyout");
         }
+        for panel in [Panel::Display, Panel::Shader, Panel::History, Panel::Log] {
+            assert!(!layout.opens_in_flyout(&panel), "{panel:?} does not cover the viewport in a flyout");
+            assert!(!layout.contains(&panel), "{panel:?} starts as a closed floating window");
+        }
         assert_eq!(dock_edge(layout, &Panel::Tools), Some(DockEdge::Start), "the shelf sits in the start column");
         assert!(!layout.opens_in_flyout(&Panel::Tools), "the shelf's column is not iconic");
+    }
+
+    #[test]
+    fn display_caption_fit_is_transient_and_keeps_a_user_resize() {
+        let mut dock = Dock::default();
+        let mut live = LiveDock::default();
+        assert!(dock.display_flyout_uses_default());
+        let source = live.shown(dock.workspace());
+        let fitted = live.shown_with_display_width(&source, 380.0);
+        assert_ne!(fitted, source);
+        assert_eq!(dock.workspace(), &*source);
+
+        dock.apply(Action::resize_flyout_width(Panel::Display, Some(330.0)));
+        let restored = Dock::from_value(serde_json::to_value(dock.workspace()).unwrap());
+        assert!(!restored.display_flyout_uses_default());
+        assert_eq!(restored.workspace(), dock.workspace());
     }
 
     #[test]
@@ -997,9 +1072,10 @@ mod tests {
         let dock = Dock::from_value(saved);
         let layout = dock.workspace().layout();
         assert!(!dock.replaced_unreadable(), "the saved layout is kept");
-        for panel in [Panel::Export, Panel::Display, Panel::Shader, Panel::History] {
-            assert_eq!(dock_edge(layout, &panel), Some(DockEdge::End), "the closed {panel:?} moves to the end column");
-            assert!(layout.opens_in_flyout(&panel), "{panel:?} opens in its flyout");
+        assert_eq!(dock_edge(layout, &Panel::Export), Some(DockEdge::End), "the closed Export panel moves to the end column");
+        assert!(layout.opens_in_flyout(&Panel::Export), "Export opens in its flyout");
+        for panel in [Panel::Display, Panel::Shader, Panel::History] {
+            assert!(!layout.opens_in_flyout(&panel), "{panel:?} keeps its saved floating location");
         }
         assert!(layout.floating.iter().any(|window| window.contains(&Panel::Log)), "the floated log stays where it was");
         assert_eq!(dock_edge(layout, &Panel::Tools), Some(DockEdge::Start), "the shelf gets the start column");
@@ -1052,5 +1128,18 @@ mod tests {
         assert!(!dock.is_open(Panel::Renderer));
         dock.toggle(Panel::TextureSetSettings);
         assert!(dock.is_visible(Panel::TextureSetSettings) && !dock.is_visible(Panel::Layers));
+    }
+
+    #[test]
+    fn display_shader_history_and_log_open_as_floating_windows() {
+        for panel in [Panel::Display, Panel::Shader, Panel::History, Panel::Log] {
+            let mut dock = Dock::default();
+            dock.toggle(panel);
+
+            let layout = dock.workspace().layout();
+            assert!(dock.is_visible(panel), "{panel:?} opens");
+            assert!(!layout.opens_in_flyout(&panel), "{panel:?} does not open over the viewport");
+            assert!(layout.floating.iter().any(|window| window.contains(&panel)), "{panel:?} has its own floating window");
+        }
     }
 }

@@ -8,7 +8,7 @@ use craft::ui::buttons::IconButton;
 use craft::ui::choice::Checkbox;
 #[cfg(target_arch = "wasm32")]
 use craft::ui::contract::TooltipSpec;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, LabelScheme, Props as _, Show as _, ShowContainer as _};
 use craft::ui::form::{Field, FieldGroup};
 use craft::ui::pickers::Select;
 use craft::ui::sections::Section;
@@ -74,7 +74,7 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             IconButton::command(IconId::new("reset"), "ui.export.resetParameters").label(reset).tooltip(reset).show(ui);
         })
         .show(ui, |ui, _| {
-            FieldGroup::new(tr("Export parameters")).show(ui, |ui, _| {
+            FieldGroup::new(tr("Export parameters")).labels(LabelScheme::Inspector).show(ui, |ui, _| {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     browse = output_directory(app, ui);
@@ -112,7 +112,7 @@ fn output_directory(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
             let out = craft::ui::patterns::form_dialogs::PathRow::new(tr("Output directory"), Bind::given(app.ui.export.dir.clone()))
                 .entry(craft::ui::patterns::form_dialogs::PathEntry::Picked)
                 .browse_look(craft::ui::patterns::form_dialogs::BrowseLook::Icon)
-                .button(tr("Choose the output folder"))
+                .button(tr("Browse output directory"))
                 .show(ui);
             browse = out.browse;
         });

@@ -1,24 +1,18 @@
-//! The shelf's type row: one icon per type, none picked shows every type; a type without matches is greyed and the row folds into one menu button when narrow
+//! The shelf's type filters fold into a picker when the icon row does not fit.
 
+use craft::behavior::ColumnWidth;
 use craft::behavior::cursor::IconId;
 use craft::ui::choice::{Segmented, SegmentedLayout};
-use craft::ui::contract::{Bind, Entry, Show as _};
+use craft::ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
+use craft::ui::layout::CellAlign;
+use craft::ui::layout_components::{Grid, Stack};
 use egui::Ui;
 
-use crate::i18n::{n_, tr};
-use crate::project_form::NOT_AVAILABLE;
+use crate::i18n::tr;
 use crate::shelf::{TABS, Tab};
 
-// PLAN: assumed `IconId::new(glyph)` names the phosphor glyphs `TABS` carries (the app's icon set registers them by glyph), and the module paths `craft::ui::choice` / `craft::ui::contract` as `automation/src/ui/agents/mod.rs` imports them.
-
-/// The icon of the button the row folds into
-const FILTER_ICON: &str = egui_phosphor::regular::FUNNEL_SIMPLE;
-/// The icon of the Fonts entry
-const FONTS_ICON: &str = egui_phosphor::regular::TEXT_AA;
-/// The entry after the types, greyed until fonts are assets
-const FONTS: &str = n_("Fonts");
-/// The value of the Fonts entry: past every type and past [`NO_TYPE`], so no pick can write it
-const FONTS_VALUE: usize = TABS.len() + 1;
+/// Filters use the room left by the thumbnail-size control.
+const TOOLBAR_COLUMNS: &[ColumnWidth] = &[ColumnWidth::fill(1.0), ColumnWidth::Content];
 
 /// `app.ui.shelf_tab` while no type is picked: every type shows
 pub(crate) const NO_TYPE: usize = TABS.len();
@@ -33,10 +27,19 @@ pub(crate) fn index_of(picked: Option<usize>) -> usize {
     picked.unwrap_or(NO_TYPE)
 }
 
-/// The row; `counts[i]` is how many assets of `TABS[i]` match the search. A type without matches is disabled unless it is the picked one, so it can still be cleared
+/// The filters and their trailing view control.
+pub(crate) fn toolbar(ui: &mut Ui, tab: &mut usize, counts: &[usize], mut view_menu: impl FnMut(&mut Ui)) {
+    // The filter strip measures the space left after the thumbnail-size control.
+    Grid::new(TOOLBAR_COLUMNS).fill_width().cells(CellAlign::Top).show(ui, |ui, _| {
+        Stack::new().fill_width().show(ui, |ui, _| row(ui, tab, counts));
+        view_menu(ui);
+    });
+}
+
+/// Types without matches are disabled unless picked, so they can still be cleared.
 pub(crate) fn row(ui: &mut Ui, tab: &mut usize, counts: &[usize]) {
     let mut picked = tab_at(*tab);
-    let mut entries: Vec<Entry<Option<usize>>> = TABS
+    let entries: Vec<Entry<Option<usize>>> = TABS
         .iter()
         .enumerate()
         .map(|(index, (_, icon, label))| {
@@ -44,9 +47,8 @@ pub(crate) fn row(ui: &mut Ui, tab: &mut usize, counts: &[usize]) {
             Entry::new(Some(index), tr(label)).icon(IconId::new(icon)).enabled(enabled)
         })
         .collect();
-    entries.push(Entry::new(Some(FONTS_VALUE), tr(FONTS)).icon(IconId::new(FONTS_ICON)).disabled_reason(tr(NOT_AVAILABLE)).menu_only(true));
 
-    Segmented::optional(tr("Filter by type"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::fold(IconId::new(FILTER_ICON))).show(ui);
+    Segmented::optional(tr("Filter by type"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::fold(IconId::new("funnel"))).show(ui);
     *tab = index_of(picked);
 }
 

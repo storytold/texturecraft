@@ -275,7 +275,7 @@ fn layer_info(session: &Session, layer: &Layer, hidden: bool, effects: &[EffectR
     info.soloed = session.solo.is_some_and(|solo| solo.layer == layer.id);
     match mask_of(project, layer.id) {
         Some(mask) => {
-            let mut shown = MaskInfo::new(LayerPart::LayerMask, mask.enabled, false);
+            let mut shown = MaskInfo::new(LayerPart::LayerMask, mask.enabled, false).without_link();
             shown.in_view = session.view == ViewMode::Mask(layer.id);
             info.masks = vec![shown];
         }

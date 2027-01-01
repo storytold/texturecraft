@@ -26,6 +26,10 @@ fn app_with_mask_fill(projection: &str) -> (Harness<'static, TextureCraftApp>, L
     let added = texturecraft_engine::execute(&mut session, "effect.add.fill", &json!({"layer": layer.0, "target": "mask", "projection": projection})).unwrap();
     let effect = LayerId(added["effect"].as_u64().unwrap());
     texturecraft_engine::execute(&mut session, "layer.select", &json!({"layer": layer.0, "target": effect.0})).unwrap();
+    (properties(session), layer, effect)
+}
+
+fn properties(session: texturecraft_engine::Session) -> Harness<'static, TextureCraftApp> {
     let mut harness = Harness::builder()
         .with_size(WINDOW_SIZE)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
@@ -34,7 +38,7 @@ fn app_with_mask_fill(projection: &str) -> (Harness<'static, TextureCraftApp>, L
     // The labels below are English; a first run would speak the system's language
     harness.state_mut().ui.prefs.language = "en".into();
     harness.run_steps(STARTUP_FRAMES);
-    (harness, layer, effect)
+    harness
 }
 
 fn mask_fill(harness: &Harness<'_, TextureCraftApp>, effect: LayerId) -> (Source, Projection) {
@@ -42,6 +46,63 @@ fn mask_fill(harness: &Harness<'_, TextureCraftApp>, effect: LayerId) -> (Source
         EffectKind::Fill { source, projection, .. } => (source.clone(), projection.clone()),
         other => panic!("not a mask fill: {other:?}"),
     }
+}
+
+/// A decal in the mask uses the placed fill editor. Its UV rotation is separate from the decal frame's turn.
+fn placed_fill() -> (Harness<'static, TextureCraftApp>, LayerId) {
+    let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
+    let mut png = Vec::new();
+    image::RgbaImage::new(4, 4).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let image = session.import_resource_bytes("decal.png", png).unwrap();
+    let added =
+        texturecraft_engine::execute(&mut session, "layer.add.decal", &json!({"image": image, "channel": "mask", "position": [0, 0, 1], "normal": [0, 0, 1]}))
+            .unwrap();
+    let effect = LayerId(added["maskEffect"].as_u64().unwrap());
+    texturecraft_engine::execute(&mut session, "layer.select", &json!({"layer": added["layer"], "target": effect.0})).unwrap();
+    (properties(session), effect)
+}
+
+fn rotation(harness: &Harness<'_, TextureCraftApp>, effect: LayerId) -> f32 {
+    let Projection::Planar { uv, placed: Some(_), .. } = mask_fill(harness, effect).1 else { panic!("a placed fill") };
+    uv.rotation
+}
+
+#[test]
+fn a_rotation_slider_arrow_steps_the_placed_fill_one_degree() {
+    let (mut harness, effect) = placed_fill();
+    let before = rotation(&harness, effect);
+    harness.get_by_role_and_label(Role::Slider, "Rotation").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(rotation(&harness, effect), before + 1.0);
+}
+
+#[test]
+fn a_placed_fill_dial_keeps_turning_after_a_full_turn() {
+    let (mut harness, effect) = placed_fill();
+    texturecraft_engine::execute(&mut harness.state_mut().session, "effect.set", &json!({"effect": effect.0, "rotation": 350})).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    let rect = harness.get_by_role_and_label(Role::Slider, "Rotation dial").rect();
+    let center = rect.center();
+    let radius = rect.width() * 0.4;
+    let right = center + egui::vec2(radius, 0.0);
+    let up = center - egui::vec2(0.0, radius);
+
+    harness.hover_at(center);
+    harness.run_steps(1);
+    harness.drag_at(center);
+    harness.run_steps(1);
+    harness.hover_at(right);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(rotation(&harness, effect), 0.0, "the engine stores a full turn as zero");
+
+    harness.hover_at(up);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(rotation(&harness, effect), 90.0, "the same drag continued past zero");
+    harness.drop_at(up);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(rotation(&harness, effect), 90.0);
 }
 
 fn click(harness: &mut Harness<'_, TextureCraftApp>, role: Role, label: &str) {

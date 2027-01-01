@@ -2,14 +2,19 @@
 
 use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use texturecraft_engine::ViewMode;
 use texturecraft_ui_egui::TextureCraftApp;
+use texturecraft_ui_egui::state::{Mode, ViewLayout};
 
 fn harness() -> Harness<'static, TextureCraftApp> {
+    sized_harness(egui::vec2(1600.0, 960.0))
+}
+
+fn sized_harness(window: egui::Vec2) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1600.0, 960.0))
+        .with_size(window)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     h.state_mut().ui.prefs.language = "en".into();
@@ -70,4 +75,42 @@ fn removing_the_shown_image_brings_the_material_back() {
     h.run_steps(3);
     assert_eq!(h.state().session.view, ViewMode::Material);
     picker(&h, "Material");
+}
+
+/// The shown header selects named `name`, as (value, rect), from left to right
+fn header_selects(h: &Harness<'_, TextureCraftApp>, name: &str) -> Vec<(String, egui::Rect)> {
+    let mut found: Vec<_> = h
+        .query_all_by(|node| node.role() == Role::ComboBox)
+        .filter(|node| node.accesskit_node().label().as_deref() == Some(name) && node.rect().is_positive())
+        .map(|node| (node.value().unwrap_or_default(), node.rect()))
+        .collect();
+    found.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    found
+}
+
+#[test]
+fn both_views_keep_the_camera_and_view_mode_pickers_in_a_1280_by_720_window() {
+    for mode in [Mode::Painting, Mode::Baking] {
+        let mut h = sized_harness(egui::vec2(1280.0, 720.0));
+        h.state_mut().ui.layout = ViewLayout::Split;
+        h.state_mut().ui.mode = mode;
+        h.run_steps(4);
+
+        let (cameras, modes) = (header_selects(&h, "View camera"), header_selects(&h, "View mode"));
+        assert_eq!((cameras.len(), modes.len()), (2, 2), "{mode:?}: one of each above each view: {cameras:?} {modes:?}");
+        for ((_, camera), (_, view_mode)) in cameras.iter().zip(&modes) {
+            assert!(camera.right() < view_mode.left(), "{mode:?}: {camera:?} and {view_mode:?} sit side by side");
+        }
+    }
+
+    // A channel is chosen in the narrowed picker, whose longest names do not push it out again
+    let mut h = sized_harness(egui::vec2(1280.0, 720.0));
+    h.state_mut().ui.layout = ViewLayout::Split;
+    h.run_steps(4);
+    open(&mut h, "Material");
+    h.get_by_label("Specular roughness").click();
+    h.run_steps(4);
+    assert_eq!(h.state().session.view, ViewMode::Channel(texturecraft_engine::core::Channel::Roughness));
+    let shown: Vec<String> = header_selects(&h, "View mode").into_iter().map(|(value, _)| value).collect();
+    assert_eq!(shown, ["Specular roughness", "Specular roughness"]);
 }

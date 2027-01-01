@@ -36,3 +36,22 @@ fn every_brush_tool_has_a_stencil_tab_and_polygon_fill_none() {
     let harness = paint_harness("polygonFill");
     assert!(harness.query_by_role_and_label(Role::Tab, "Stencil").is_none(), "polygon fill paints no strokes");
 }
+
+/// The least empty room under the brush pictures, clearly more than the gap between two rows
+const LEAST_PREVIEW_GAP: f32 = 8.0;
+
+#[test]
+fn an_empty_strip_parts_the_brush_pictures_from_the_rows_under_them() {
+    let harness = paint_harness("paint");
+
+    let pictures = harness.get_by_role_and_label(Role::Image, "Brush preview").rect();
+    let first_row = harness
+        .query_all_by_label("Brush")
+        .map(|node| node.rect())
+        .filter(|rect| rect.top() >= pictures.bottom() && rect.x_range().intersects(pictures.x_range()))
+        .min_by(|one, other| one.top().total_cmp(&other.top()))
+        .expect("the Brush section heads the page");
+
+    let gap = first_row.top() - pictures.bottom();
+    assert!(gap >= LEAST_PREVIEW_GAP, "{gap} pt between the pictures and the Brush header");
+}
