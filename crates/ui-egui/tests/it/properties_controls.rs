@@ -46,7 +46,10 @@ fn on_off_brush_settings_are_switches() {
     assert!(rightmost(&harness, egui::Role::CheckBox, "Follow Path").is_none(), "Follow Path is no check box");
 
     show_band(&mut harness, "Projection");
-    assert!(rightmost(&harness, egui::Role::Switch, "Backface culling").is_some(), "Backface culling is a switch");
+    let caption = rightmost(&harness, egui::Role::Label, "Backface culling").expect("culling caption").rect();
+    let picture = rightmost(&harness, egui::Role::Image, "Backface culling").expect("culling illustration").rect();
+    let switch = rightmost(&harness, egui::Role::Switch, "Backface culling").expect("culling switch").rect();
+    assert!(caption.right() <= picture.left() && picture.right() <= switch.left(), "{caption:?} {picture:?} {switch:?}");
     assert!(rightmost(&harness, egui::Role::CheckBox, "Backface culling").is_none(), "Backface culling is no check box");
 }
 
@@ -73,6 +76,31 @@ fn each_angle_fade_row_has_a_dial_that_sets_it() {
     let after = harness.state().session.tool.brush.angle_fade;
     assert_ne!(after.0, before.0, "the dial changed Angle fade from");
     assert_eq!(after.1, before.1, "the dial left Angle fade to alone");
+}
+
+#[test]
+fn escape_restores_the_fade_after_a_drag_preview() {
+    for label in ["Angle fade from dial", "Angle fade to dial", "Angle fade from", "Angle fade to"] {
+        let mut harness = app();
+        show_band(&mut harness, "Projection");
+        rightmost(&harness, egui::Role::Slider, label).expect("fade control").scroll_to_me();
+        harness.run_steps(SETTLE_FRAMES);
+        let before = harness.state().session.tool.brush.angle_fade;
+        let rect = rightmost(&harness, egui::Role::Slider, label).expect("fade control").rect();
+        let start = rect.center();
+        let end = start + egui::vec2(rect.width() * 0.4, 0.0);
+        harness.hover_at(start);
+        harness.run_steps(1);
+        harness.drag_at(start);
+        harness.run_steps(1);
+        harness.hover_at(end);
+        harness.run_steps(SETTLE_FRAMES);
+        assert_ne!(harness.state().session.tool.brush.angle_fade, before, "{label} previewed a change");
+
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(harness.state().session.tool.brush.angle_fade, before, "{label} restored its starting value");
+    }
 }
 
 #[test]

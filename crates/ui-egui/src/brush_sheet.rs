@@ -3,13 +3,13 @@
 use std::cell::{Cell, LazyCell, RefCell};
 use std::ops::RangeInclusive;
 
-use craft::behavior::IconId;
 use craft::behavior::overlay::{Align, Side};
+use craft::behavior::{CancelReason, EditEvents, IconId};
 use craft::theme::ControlSize;
 use craft::ui::buttons::{Button, IconButton, PopupMark, ToggleButton};
 use craft::ui::choice::{Segmented, Switch};
 use craft::ui::contract::overlay::{Anchor, Place};
-use craft::ui::contract::{Bind, Entry, Gap, LeastWidth, MemoProps, Props, Remember, Show, ShowContainer, Sizing, Trigger};
+use craft::ui::contract::{Bind, Entry, Gap, LabelKind, LeastWidth, MemoProps, Props, Remember, Show, ShowContainer, SideLabel, Sizing, Trigger};
 use craft::ui::display::{Picture, PictureSize};
 use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::layout_components::{Row, Stack};
@@ -354,6 +354,14 @@ pub(crate) fn brush_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
+/// A cancelled preview restores its starting value unless the owner took over or removed the control.
+fn fade_value<T: Copy>(events: &EditEvents<T>) -> Option<T> {
+    if matches!(events.cancel_reason(), Some(CancelReason::Removed | CancelReason::HostChanged)) {
+        return None;
+    }
+    events.landed().copied()
+}
+
 /// Keep the dial between the track and the degree field. Zero points up and the fade increases clockwise.
 fn fade_row(ui: &mut Ui, label: &'static str, value: f32, enabled: bool) -> Option<f64> {
     let mut field = Field::new(t(label)).enabled(enabled);
@@ -386,7 +394,7 @@ fn fade_row(ui: &mut Ui, label: &'static str, value: f32, enabled: bool) -> Opti
                 .sizing(Sizing::Content)
                 .size(ControlSize::Sm)
                 .show(ui);
-            edit = track.value().copied().or_else(|| dial.value().copied()).or_else(|| number.edit.events.landed().copied().flatten());
+            edit = fade_value(&track.events).or_else(|| fade_value(&dial.events)).or_else(|| fade_value(&number.edit.events).flatten());
         });
     });
     edit.filter(|next| *next != value)
@@ -410,13 +418,14 @@ fn projection_rows(ui: &mut Ui, queue: &Queue, brush: &BrushSettings) {
     }
 
     let culled = brush.backface_culling;
-    // Keep the preview outside the field so only the switch inherits the field's label.
     let mut toggled = None;
-    Row::new().gap(Gap::Tight).show(ui, |ui, _| {
-        Field::new(t("Backface culling")).sizing(Sizing::Content).show(ui, |ui, _| {
-            toggled = Switch::new(Bind::given(culled)).size(ControlSize::Sm).show(ui).value().copied();
+    Field::new(t("Backface culling")).show(ui, |ui, _| {
+        Row::new().gap(Gap::Tight).show(ui, |ui, cx| {
+            Picture::painter(t("Backface culling"), ThumbAspect::SQUARE, move |cx, rect| backface_picture(cx, rect, culled)).show(ui);
+            // The outer caption names the group, so give the switch its own accessible name
+            let switch = Switch::new(Bind::given(culled)).size(ControlSize::Sm).sizing(Sizing::Content);
+            toggled = cx.labelled(ui, "culling", t("Backface culling").into(), SideLabel::new().kind(LabelKind::Hidden), switch).value().copied();
         });
-        Picture::painter(t("Backface culling"), ThumbAspect::SQUARE, move |cx, rect| backface_picture(cx, rect, culled)).show(ui);
     });
     if let Some(next) = toggled {
         queue.push(json!({"backfaceCulling": next}));
