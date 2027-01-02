@@ -134,26 +134,67 @@ pub(crate) fn copy_tree(src: &Document, id: LayerId, s: &mut Document, ts: usize
         remap_seed_records(&src.project, &mut s.project, id, new)?;
     }
 
+    // The whole tree is there now: links between its layers follow them to the copy
+    if depth == 0 {
+        relink_copy(&copied_ids(&src.project, &s.project, id, new)?, &mut s.project);
+    }
+
     Ok(new)
 }
 
-/// Retarget saved seed resets to the layers and effects of the new folder.
-fn remap_seed_records(source: &texturecraft_core::Project, destination: &mut texturecraft_core::Project, original: LayerId, copy: LayerId) -> Result<()> {
+/// The layers and effects of tree `original` of `source`, with their copies in tree `copy` of `destination`.
+fn copied_ids(source: &Project, destination: &Project, original: LayerId, copy: LayerId) -> Result<BTreeMap<LayerId, LayerId>> {
+    fn effect_ids(layer: &Layer) -> impl Iterator<Item = LayerId> {
+        layer.content_effects.iter().chain(layer.mask.iter().flat_map(|mask| &mask.effects)).map(|effect| effect.id)
+    }
+
     let mut pairs = vec![(original, copy)];
-    let mut ids = std::collections::HashMap::new();
+    let mut ids = BTreeMap::new();
     while let Some((original, copy)) = pairs.pop() {
         let old = source.layer(original)?;
         let new = destination.layer(copy)?;
         ids.insert(original, copy);
         pairs.extend(old.children().iter().copied().zip(new.children().iter().copied()));
-
-        fn effect_ids(layer: &texturecraft_core::Layer) -> impl Iterator<Item = LayerId> {
-            layer.content_effects.iter().chain(layer.mask.iter().flat_map(|mask| &mask.effects)).map(|effect| effect.id)
-        }
-
         ids.extend(effect_ids(old).zip(effect_ids(new)));
     }
 
+    Ok(ids)
+}
+
+/// Point the anchor sources and instances of the copies in `ids` at the copies of what they read. What they read outside the
+/// copied layers stays as it is.
+fn relink_copy(ids: &BTreeMap<LayerId, LayerId>, project: &mut Project) {
+    let relink = |source: &mut Source| {
+        if let Source::Anchor { anchor, .. } = source
+            && let Some(copy) = ids.get(anchor)
+        {
+            *anchor = *copy;
+        }
+    };
+
+    for copy in ids.values() {
+        let Some(layer) = project.layers.get_mut(copy) else { continue };
+        match &mut layer.kind {
+            LayerKind::Fill(fill) => fill.sources.values_mut().for_each(relink),
+            LayerKind::Instance { source } => *source = ids.get(source).copied().unwrap_or(*source),
+            _ => {}
+        }
+
+        for effect in layer.content_effects.iter_mut().chain(layer.mask.iter_mut().flat_map(|mask| &mut mask.effects)) {
+            effect.inputs.values_mut().for_each(relink);
+            match &mut effect.kind {
+                EffectKind::Fill { source, .. } => relink(source),
+                EffectKind::Material(fill) => fill.sources.values_mut().for_each(relink),
+                EffectKind::Generator(generator) => generator.sources_mut().for_each(relink),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Retarget saved seed resets to the layers and effects of the new folder.
+fn remap_seed_records(source: &texturecraft_core::Project, destination: &mut texturecraft_core::Project, original: LayerId, copy: LayerId) -> Result<()> {
+    let ids = copied_ids(source, destination, original, copy)?;
     if let LayerKind::Group { randomized, .. } = &mut destination.layer_mut(copy)?.kind {
         randomized.retain_mut(|record| {
             let Some(layer) = ids.get(&record.layer) else { return false };

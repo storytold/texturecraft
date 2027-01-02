@@ -17,6 +17,7 @@ mod closed_session;
 mod color_selection;
 mod compare_mask;
 mod content_effects;
+mod copied_links;
 mod effect_blending;
 mod export_colour_space;
 mod export_file_types;
