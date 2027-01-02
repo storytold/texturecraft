@@ -7,7 +7,9 @@
 // in place of a direct `craft-menu` dependency; the owner of the manifest (hub-lib) adds it.
 use craft::menu::{ItemState, Menu, MenuBar, MenuBarUi, Node, apply_keymap, apply_state};
 use craft::ui::contract::BodyCx;
+use craft::ui::list::CommandHighlight;
 use craft::ui::runtime::commands::{self, ChromeCommand, CommandRef, CommandSet, CommandState, CommandStates, FirePhase, FireSource, Fired};
+use craft::ui::runtime::env::with_env;
 use craft::ui::runtime::windows::{WindowAction, WindowHost};
 use serde_json::{Value, json};
 use texturecraft_engine::Tool;
@@ -102,8 +104,8 @@ pub const CATALOG: &[Item] = &[
     it("File", "Remove Unused Resources", "file.removeUnused", None),
     sep("File"),
     it("File", "Import Resources", "resource.import", None),
-    it("File", "Export Textures...", "ui.export", Some("Ctrl+Shift+E")),
-    it("File", "Export Mesh...", "file.exportMesh", None),
+    it("File", "Export Textures", "ui.export", Some("Ctrl+Shift+E")),
+    it("File", "Export Mesh", "file.exportMesh", None),
     sep("File"),
     it("File", "Quit", "ui.quit", Some(crate::keymap::quit_shortcut(cfg!(target_os = "macos")))),
     it("Edit", "Undo", "edit.undo", Some("Ctrl+Z")),
@@ -452,6 +454,9 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
 pub fn checked(app: &TextureCraftApp, id: &str) -> Option<bool> {
     match id {
         "viewport.quickMask" => Some(!app.session.project_open || app.session.quick_mask.enabled),
+        "ui.mode.bake" => Some(app.ui.mode == Mode::Baking),
+        "ui.mode.paint" => Some(app.ui.mode == Mode::Painting),
+        "ui.mode.render" => Some(app.ui.mode == Mode::Rendering),
         "ui.navButtons" => Some(app.ui.nav_buttons),
         "ui.toolbar.docks" => Some(app.ui.toolbar_docks),
         "ui.toolbar.tools" => Some(app.ui.toolbar_tools),
@@ -595,7 +600,13 @@ pub(crate) fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui, _cx: &mut B
     if app.native_menu.is_some() {
         return;
     }
-    let _ = MenuBarUi::new(&app.menu_bar).show(ui);
+    let _ = with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(CommandHighlight::Hover);
+        },
+        |ui| MenuBarUi::new(&app.menu_bar).icons(false).show(ui),
+    );
 }
 
 /// Runs the app's catalog commands the runtime fired this frame: menu rows, keys in any of the app's windows, the palette.
@@ -741,4 +752,17 @@ fn run_shortcut(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     }
 
     invoke(app, ctx, effect_command(app, id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CATALOG;
+
+    #[test]
+    fn classic_file_menu_labels_are_kept() {
+        let labels: Vec<&str> = CATALOG.iter().filter(|item| item.menu == "File").map(|item| item.label).collect();
+        assert!(labels.contains(&"Export Textures"));
+        assert!(labels.contains(&"Export Mesh"));
+        assert!(!labels.iter().any(|label| label.ends_with("...")));
+    }
 }

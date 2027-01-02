@@ -3,8 +3,9 @@
 use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
+use craft::theme::Variant;
 use craft::ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
-use craft::ui::buttons::{IconButton, PopupMark, ToggleButton};
+use craft::ui::buttons::{ActiveLook, IconButton, PopupMark, ToggleButton};
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, BodyCx, Entry, MemoProps, PlainData, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Tracked, Trigger};
 use craft::ui::display::{Divider, Icon, Shade, Text};
@@ -12,7 +13,7 @@ use craft::ui::form::{SliderField, SliderFieldLayout};
 use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
-use craft::ui::rails::{LastUsed, RailFooter, RailTool as RailEntry, SlotId, ToolRail, ToolSlot};
+use craft::ui::rails::{LastUsed, RailFooter, RailTool as RailEntry, SlotId, ToolRail, ToolSlot, ToolTips};
 use craft::ui::runtime::commands::CommandRef;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::runtime::focus::FocusRequest;
@@ -47,25 +48,32 @@ pub(crate) fn tool_icon(tool: Tool) -> IconId {
 /// buttons stay at the end, outside the scroll, in every mode
 pub(crate) fn paint_bar(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mode = app.ui.mode;
-    Bar::new(tr("Tools"), BarKind::Options).trailing(move |ui: &mut Ui, _: &mut BodyCx<'_>| mode_buttons(ui, mode)).show(ui, |ui, _| {
-        if mode != Mode::Painting {
-            other_mode_bar(app, ui, mode);
-            return;
-        }
+    let mode_names = [tr("Bake Mesh Maps"), tr("Painting"), tr("Rendering (path traced)")];
+    let mode_tips =
+        [app.bindings.tip(mode_names[0], "ui.mode.bake"), app.bindings.tip(mode_names[1], "ui.mode.paint"), app.bindings.tip(mode_names[2], "ui.mode.render")];
+    Bar::new(tr("Tools"), BarKind::Options).trailing(move |ui: &mut Ui, _: &mut BodyCx<'_>| mode_buttons(ui, &mode_tips, &mode_names, mode)).show(
+        ui,
+        |ui, _| {
+            let mode = app.ui.mode;
+            if mode != Mode::Painting {
+                other_mode_bar(app, ui, mode);
+                return;
+            }
 
-        let warp_target = WarpTarget::of(app);
-        let tool_usable = warp_target.is_none() && app.session.tool_usable(app.session.tool.tool);
-        if let Some(target) = warp_target {
-            warp_toolbar::controls(app, ui, target);
-        } else if tool_usable {
-            tool_controls(app, ui);
-        }
+            let warp_target = WarpTarget::of(app);
+            let tool_usable = warp_target.is_none() && app.session.tool_usable(app.session.tool.tool);
+            if let Some(target) = warp_target {
+                warp_toolbar::controls(app, ui, target);
+            } else if tool_usable {
+                tool_controls(app, ui);
+            }
 
-        if warp_target.is_some() || tool_usable {
-            Divider::vertical().show(ui);
-        }
-        view_buttons(app, ui);
-    });
+            if warp_target.is_some() || tool_usable {
+                Divider::vertical().show(ui);
+            }
+            view_buttons(app, ui);
+        },
+    );
 }
 
 /// Baking's and Rendering's bar: the layout, projection and rotation menus, the layout greyed in Rendering, which shows
@@ -82,11 +90,39 @@ fn other_mode_bar(app: &mut TextureCraftApp, ui: &mut Ui, mode: Mode) {
 }
 
 /// Bake, Painting and Rendering, in reading order; each runs its mode command, which also greys it without a project
-fn mode_buttons(ui: &mut Ui, current: Mode) {
-    for (mode, icon, command) in
-        [(Mode::Baking, "atom", "ui.mode.bake"), (Mode::Painting, "palette", "ui.mode.paint"), (Mode::Rendering, "aperture", "ui.mode.render")]
+fn mode_buttons(ui: &mut Ui, tips: &[String; 3], names: &[&str; 3], mode: Mode) {
+    for ((((icon, command), tip), selected), name) in [("atom", "ui.mode.bake"), ("palette", "ui.mode.paint"), ("aperture", "ui.mode.render")]
+        .into_iter()
+        .zip(tips)
+        .zip(mode_button_selection(mode))
+        .zip(names.iter().copied())
     {
-        IconButton::command(IconId::new(icon), command).selected(current == mode).id_salt(command).show(ui);
+        ToggleButton::new(tip.clone(), Bind::given(selected))
+            .command(command)
+            .icon(IconId::new(icon))
+            .icon_only()
+            .label(tip.clone())
+            .tooltip(TooltipSpec::new(name.to_owned()))
+            .variant(Variant::GHOST)
+            .active_look(ActiveLook::Accent)
+            .id_salt(command)
+            .show(ui);
+    }
+}
+
+fn mode_button_selection(mode: Mode) -> [bool; 3] {
+    [mode == Mode::Baking, mode == Mode::Painting, mode == Mode::Rendering]
+}
+
+#[cfg(test)]
+mod mode_button_tests {
+    use super::{Mode, mode_button_selection};
+
+    #[test]
+    fn mode_buttons_follow_the_mode_rendered_this_pass() {
+        assert_eq!(mode_button_selection(Mode::Baking), [true, false, false]);
+        assert_eq!(mode_button_selection(Mode::Painting), [false, true, false]);
+        assert_eq!(mode_button_selection(Mode::Rendering), [false, false, true]);
     }
 }
 
@@ -348,6 +384,21 @@ pub(crate) fn shelf_cells() -> usize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PlainData)]
 pub(crate) struct RailTool(#[plain_data(assume = "a fieldless engine enum owns no data")] pub Tool);
 
+/// The original shelf called Clone by the tool name regardless of which source mode its command currently uses.
+struct ShelfTips(String);
+
+impl ToolTips<RailTool> for ShelfTips {
+    fn has(&self, tool: &RailTool) -> bool {
+        tool.0 == Tool::Clone
+    }
+
+    fn show(&self, tool: &RailTool, ui: &mut Ui) {
+        if tool.0 == Tool::Clone {
+            Text::new(self.0.clone()).show(ui);
+        }
+    }
+}
+
 // The engine's `Tool` has no `Hash`; its stable id names it
 impl std::hash::Hash for RailTool {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
@@ -432,6 +483,8 @@ pub(crate) fn tool_shelf(app: &mut TextureCraftApp, ui: &mut Ui) {
     app.shelf_rail.follow(app.ui.mode, app.ui.toolbar_tools, app.session.tool.clone_aligned);
 
     let current = RailTool(shelf_current(app));
+    let clone_command = if app.session.tool.clone_aligned { "tool.clone.relative" } else { "tool.clone.absolute" };
+    let shelf_tips = ShelfTips(app.bindings.tip(tr("Clone"), clone_command));
     let project_open = app.session.project_open;
     let updater_open = app.ui.windows.resources_updater.is_some();
     let mut updater_clicked = false;
@@ -453,7 +506,7 @@ pub(crate) fn tool_shelf(app: &mut TextureCraftApp, ui: &mut Ui) {
         }
     };
     // Named apart from the top bar, which is the tools' options
-    let shown = ToolRail::new(tr("Tool shelf"), &app.shelf_rail.slots, &current, &app.shelf_rail.last_used).show_rail(ui, footer);
+    let shown = ToolRail::new(tr("Tool shelf"), &app.shelf_rail.slots, &current, &app.shelf_rail.last_used).tips(&shelf_tips).show_rail(ui, footer);
 
     if let Some(last_used) = shown.last_used {
         app.shelf_rail.last_used.edit(|kept| *kept = last_used);

@@ -1,10 +1,13 @@
 //! The app's dialogs and the file actions that need a picker
 
+use craft::ui::contract::{Show as _, ShowContainer as _};
 use craft::ui::dialog::{
-    CloseAnswer, CloseScope, DialogId, DialogResult, HeldOk, HoldsOk as _, HostedUnsavedChangesDialog, PromptChoice, StackDialog as _, StandardPrompt,
-    UnsavedChangesDialog,
+    CloseAnswer, CloseScope, Dialog, DialogId, DialogResult, DialogStack, DialogTitleAlign, HeldOk, HoldsOk as _, HostedUnsavedChangesDialog, PromptChoice,
+    StackDialog, StandardPrompt, UnsavedChangesDialog, dialog_id,
 };
-use craft::ui::patterns::form_dialogs::{AboutInfo, AboutLayout, AboutLink, Credits, HostedAbout};
+use craft::ui::display::{Shade, Text};
+use craft::ui::runtime::env::{Env, with_env};
+use craft::ui::style::{TypeRole, rgba_color};
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
 
@@ -29,7 +32,6 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     }
 
     crate::new_project_advanced::poll(app, &ctx);
-    about_links(app, &ctx);
     crate::settings_window::show(app, ui);
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -78,28 +80,64 @@ fn reset_ui(app: &mut TextureCraftApp) {
 /// Help ▸ About.
 pub(crate) fn open_about(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let name = crate::os_window::name();
-    let version = trf("Version {version}", &[("version", &crate::os_window::display_version())]);
-    let blurb = format!(
-        "{}\n{}",
-        tr("3D texture painting: layers, masks, smart materials, mesh map baking and export."),
-        tr("Free and open source (MIT OR Apache-2.0), written in Rust.")
-    );
-    // PLAN: HostedAbout titles the dialog from `app_name` with the framework's own words, so the app's translated
-    // "About TextureCraft" title (and a Nightly window's "About {app}") has no place to go; the framework's About title
-    // names the app the same way.
-    let info = AboutInfo::new(name.to_string(), blurb, version)
-        .community(AboutLink::new(tr("Join the ArtCraft community on Discord").to_owned(), "https://discord.gg/artcraft"))
-        .links([AboutLink::new("getartcraft.com/apps/texturecraft".to_owned(), "https://getartcraft.com/apps/texturecraft")])
-        .built_with(tr("Made by the ArtCraft team and community.").to_owned());
-    let _ = app.framework_dialogs.open_unless_open_in(ctx, HostedAbout::new(info, Credits::default()).layout(AboutLayout::Column));
+    let dialog = TextureCraftAbout::new(name, crate::os_window::display_version());
+    let _ = app.framework_dialogs.open_unless_open_in(ctx, dialog);
 }
 
-/// Opens the link the About dialog's user activated, and lets its answer go once it closed.
-fn about_links(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    if let Some(url) = app.framework_dialogs.get_mut::<HostedAbout>().and_then(HostedAbout::take_link) {
-        ctx.open_url(egui::OpenUrl::new_tab(url));
+/// The single-page About surface from before the framework added unconditional credit tabs.
+struct TextureCraftAbout {
+    id: DialogId,
+    name: String,
+    version: String,
+}
+
+impl TextureCraftAbout {
+    fn new(name: impl Into<String>, version: impl Into<String>) -> Self {
+        TextureCraftAbout { id: dialog_id("help.about"), name: name.into(), version: version.into() }
     }
-    let _ = app.framework_dialogs.take::<HostedAbout>();
+}
+
+impl StackDialog for TextureCraftAbout {
+    type Result = ();
+
+    fn id(&self) -> DialogId {
+        self.id
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, _: &DialogStack) -> Option<DialogResult<()>> {
+        let title = if self.name == "TextureCraft" { tr("About TextureCraft").to_owned() } else { trf("About {app}", &[("app", &self.name)]) };
+        let output = with_env(
+            ui,
+            |overrides| {
+                overrides.values.set(DialogTitleAlign::Centre);
+            },
+            |ui| {
+                Dialog::new(title).close_on_enter(true).show(ui, |ui, _| {
+                    ui.vertical_centered(|ui| {
+                        Text::new(self.name.clone()).role(TypeRole::Heading).show(ui);
+                        Text::new(trf("Version {version}", &[("version", &self.version)])).show(ui);
+                        Text::new(tr("3D texture painting: layers, masks, smart materials, mesh map baking and export.")).show(ui);
+                        Text::new(tr("Free and open source (MIT OR Apache-2.0), written in Rust.")).show(ui);
+                        about_link(ui, tr("Join the ArtCraft community on Discord"), "https://discord.gg/artcraft");
+                        about_link(ui, "getartcraft.com/apps/texturecraft", "https://getartcraft.com/apps/texturecraft");
+                        Text::new(tr("Made by the ArtCraft team and community.")).shade(Shade::Muted).show(ui);
+                    });
+                })
+            },
+        );
+        output.closed.map(|_| DialogResult::Cancel)
+    }
+}
+
+/// Sizes a link without registering a raw egui interaction in the dialog's measurement pass.
+fn about_link(ui: &mut egui::Ui, label: &'static str, url: &'static str) {
+    if ui.is_sizing_pass() {
+        Text::new(label).show(ui);
+    } else {
+        let accent = rgba_color(Env::of(ui).tokens.color.accent.text);
+        ui.visuals_mut().hyperlink_color = accent;
+        ui.add(egui::Hyperlink::from_label_and_url(label, url).open_in_new_tab(true));
+    }
 }
 
 fn discard_replaced_prompt(app: &mut TextureCraftApp) {
@@ -733,16 +771,116 @@ mod tests {
     const REPLIES: [&str; 3] = ["Save", "Don't Save", "Cancel"];
 
     fn harness() -> Harness<'static, TextureCraftApp> {
+        harness_at_size(vec2(1600.0, 960.0), |_| {})
+    }
+
+    fn harness_at_size(size: egui::Vec2, arrange: impl FnOnce(&mut TextureCraftApp)) -> Harness<'static, TextureCraftApp> {
         let session = texturecraft_engine::sample_session(256, 64).unwrap();
-        let mut h = Harness::builder()
-            .with_size(vec2(1600.0, 960.0))
-            .with_context_setup(crate::framework::install_headless)
-            .build_eframe(|cc| TextureCraftApp::new(cc, session));
+        let mut h = Harness::builder().with_size(size).with_context_setup(crate::framework::install_headless).build_eframe(|cc| {
+            let mut app = TextureCraftApp::new(cc, session);
+            arrange(&mut app);
+            app
+        });
 
         // Match English labels independently of the system locale
         h.state_mut().ui.prefs.language = "en".into();
         h.run_steps(2);
         h
+    }
+
+    #[test]
+    fn about_is_a_single_page_with_one_version_prefix() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let ctx = h.ctx.clone();
+        open_about(h.state_mut(), &ctx);
+        h.run_steps(2);
+
+        let version = trf("Version {version}", &[("version", &crate::os_window::display_version())]);
+        assert!(h.query_all_by_label("Contributors").count() == 0, "the single-page dialog has no contributor tab");
+        assert!(h.query_all_by_label("Models").count() == 0, "the single-page dialog has no models tab");
+        assert!(h.get_all_by_label(&version).count() > 0, "the version is prefixed exactly once");
+        assert!(h.query_all_by_label_contains("Version Version ").count() == 0, "the framework must not add a second prefix");
+
+        let version = h.get_by_label(&version).rect();
+        let discord = h.get_by_role_and_label(egui::Role::Link, "Join the ArtCraft community on Discord").rect();
+        assert!((version.center().x - discord.center().x).abs() < 2.0, "the version and links share the centered column");
+    }
+
+    #[test]
+    fn about_centers_its_title_and_keeps_the_credit_visible_in_a_narrow_window() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness_at_size(vec2(380.0, 600.0), |app| crate::docking::toggle_panel(app, crate::docking::Panel::Assets));
+        let ctx = h.ctx.clone();
+        open_about(h.state_mut(), &ctx);
+        h.run_steps(3);
+
+        let title = tr("About TextureCraft");
+        let credit = tr("Made by the ArtCraft team and community.");
+        let dialog = h.get_by_role_and_label(egui::Role::Dialog, title).rect();
+        h.get_by_role_and_label(egui::Role::Button, "Close");
+        assert!(h.query_by_label(credit).is_some(), "the complete credit has an accessible name");
+
+        let mut paint: Vec<_> = h.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+        let mut title_bounds = None;
+        let mut credit_visible = false;
+        while let Some((shape, clip, transform)) = paint.pop() {
+            match shape {
+                egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
+                egui::Shape::PaintChunk(children) => paint.extend(
+                    children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+                ),
+                egui::Shape::Text(text) if text.galley.text() == title || text.galley.text() == credit => {
+                    let bounds = transform * shape.visual_bounding_rect();
+                    if !bounds.is_positive() || !clip.expand(1.0).contains_rect(bounds) || !dialog.expand(1.0).contains_rect(bounds) {
+                        continue;
+                    }
+                    if text.galley.text() == title {
+                        title_bounds = Some(bounds);
+                    } else {
+                        // The source galley text can remain whole even when the final glyphs were elided
+                        credit_visible |= text.galley.rows.last().and_then(|row| row.glyphs.last()).is_some_and(|glyph| glyph.chr == '.');
+                    }
+                }
+                _ => {}
+            }
+        }
+        let title_bounds = title_bounds.expect("the title paints fully inside the dialog");
+        assert!((title_bounds.center().x - dialog.center().x).abs() < 2.0, "the title is centered over the full dialog");
+        assert!(credit_visible, "the credit paints through its last character without clipping");
+    }
+
+    #[test]
+    fn about_links_open_in_new_tabs() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let ctx = h.ctx.clone();
+        open_about(h.state_mut(), &ctx);
+        h.run_steps(2);
+
+        h.get_by_role_and_label(egui::Role::Link, "Join the ArtCraft community on Discord").click();
+        h.step();
+        let opened = h.output().platform_output.commands.clone();
+        assert!(
+            opened.contains(&egui::OutputCommand::OpenUrl(egui::OpenUrl::new_tab("https://discord.gg/artcraft"))),
+            "the Discord link opens in a new browser tab"
+        );
+    }
+
+    #[test]
+    fn mode_buttons_use_the_menu_names_and_shortcuts() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        h.run_steps(2);
+        h.ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
+
+        for label in ["Bake Mesh Maps (F8)", "Painting (F9)", "Rendering (path traced) (F10)"] {
+            let button = h.get_by_label(label);
+            let tooltip_count = h.query_all_by_label(label).count();
+            button.hover();
+            h.run_steps(6);
+            assert_eq!(h.query_all_by_label(label).count(), tooltip_count + 1, "hovering exposes the expected tooltip: {label}");
+        }
     }
 
     /// The file picker waiting now is answered as cancelled
