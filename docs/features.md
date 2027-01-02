@@ -277,6 +277,9 @@ Everything TextureCraft does today, by area. What's still missing is in [`ROADMA
   light, environment importance sampling, displaced geometry, a denoiser and one-click PNG save,
   traced on the GPU
   (compute shaders, about 25× the CPU tracer, desktop and WebGPU) or on the CPU.
+  The settled render uses the viewport’s physical pixels. If the requested size exceeds GPU limits,
+  the CPU renders at that size. A pending GPU save keeps the original frame and size even if the
+  view shrinks again. Leaving Rendering mode or switching projects cancels a pending save.
 - View any channel, any baked mesh map, or a UV checker; Alt+drag to orbit (Alt+Shift+drag in 90°
   steps on Windows and Linux), Ctrl+Alt+left drag to pan (Command+Option+left on Mac), wheel to zoom, F to show the entire mesh. Frame Selection frames the active
   texture set (a floor plane or other helper geometry stays out of the view and the orbit pivot),
