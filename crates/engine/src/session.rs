@@ -673,8 +673,8 @@ pub struct Session {
     pub(crate) path_tiles: std::collections::BTreeSet<(u32, u32)>,
     /// A new path's live preview: the path becomes an undo step only when it is applied
     pub(crate) path_draft: Option<crate::path_draft::PathDraft>,
-    /// Point changes of the path being edited: (earlier states for undo, undone states for redo)
-    pub(crate) path_steps: (VecDeque<crate::path_tool::PathState>, VecDeque<crate::path_tool::PathState>),
+    /// Checkpoints for the active path, paired with its positions in document history.
+    pub(crate) path_steps: crate::path_tool::PathHistory,
     pub path: Option<String>,
     /// False in the empty state (the app at start, or after File > Close): the document is a
     /// tiny placeholder that panels do not show. Project-independent commands remain available
@@ -1144,8 +1144,9 @@ impl Session {
         let over = crate::history_limit::excess_steps(self.undo.len());
         self.undo.drain(..over);
 
-        // A repaint of paths runs strokes on a temporary history, none of which is a step
+        // A committed stroke also lands here directly. Temporary path-painting steps do not end the active edit.
         if !self.painting_paths {
+            self.path_steps = Default::default();
             self.steps_added = self.steps_added.wrapping_add(1);
         }
     }

@@ -303,6 +303,7 @@ pub(crate) fn path_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     let (closed, fill) = (path.closed, path.fill);
     let selected = path.selected.is_some_and(|i| i < path.points.len());
     let has_points = !path.points.is_empty();
+    let reversible = !app.session.quick_mask.editing && !app.session.stroke_active() && path.can_reverse();
     let corner = path.selected.is_some_and(|i| path.is_corner(i));
 
     let closed_edit = ToggleButton::new(tr("Closed path"), Bind::given(closed)).icon(IconId::new("pentagon")).icon_only().show(ui);
@@ -321,6 +322,10 @@ pub(crate) fn path_controls(app: &mut TextureCraftApp, ui: &mut Ui) {
     if corner_edit.edit.value().is_some() {
         // The command repaints an edited path and is one undo step
         app.run("path.corner", json!({}));
+    }
+
+    if IconButton::new(IconId::new("swap_horizontal")).label(tr("Reverse path direction")).enabled(reversible).show(ui).clicked() {
+        app.run("path.reverse", json!({}));
     }
 
     if IconButton::new(IconId::new("backspace")).label(tr("Remove point")).enabled(selected).show(ui).clicked() {

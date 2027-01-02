@@ -175,6 +175,9 @@ settings still load as stored. Restore Defaults applies to the current catalog e
 `edit.undo {steps?}` and `edit.redo {steps?}` go back or forward several steps at once (as far
 as the history reaches); `edit.history` lists the steps done and the undone ones, next first. Step names are English; a stroke is named by tool and layer (`Paint on Rust`,
 `Clone on Rust`, `Erase mask of Rust`).
+Use `edit.undo {historySteps}` to go back by document rows as the History panel does. Pass a
+nonnegative integer and omit `steps`. A row older than the active stored path edit ends that
+edit without turning point previews into steps.
 Any command takes `merge: true` to fold its edit into the previous undo step when that step has
 the same label: a drag that applies a value on every frame stays one step.
 
@@ -212,6 +215,12 @@ still varies stamp size independently.
 `tool.brush {stampBlending}` controls coverage where stamps overlap within a stroke.
 `normal` (default) composites each stamp over the existing coverage, `lighten` keeps the strongest
 stamp at each texel, and `add` sums the coverage up to full coverage. Brush presets store this mode.
+
+`path.reverse {}` reverses the active curve from `tool.path` or `path.edit`. It repaints the
+path immediately and keeps corner flags and selection on their points. A closed path keeps
+its first point and runs around the loop the other way. The result gives the point count
+(`points`) and whether the direction changed (`reversed`). An unchanged curve adds no undo
+step. Finish any stroke or quick mask edit and select the Path tool before reversing.
 
 Bake mode applies an edit in Common Settings or Mesh Map Settings to the texture sets sharing that
 group's settings: Common Settings, and each map's settings, are shared by any set of texture sets

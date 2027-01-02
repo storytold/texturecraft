@@ -85,10 +85,24 @@ pub(crate) fn edit_specs() -> Vec<CommandSpec> {
             "Undo",
             ["Edit"],
             Some("Ctrl+Z"),
-            "{steps?: 1 (as many as there are)} → {undone: the last step undone, steps}",
+            "{steps?: 1 (as many as there are), historySteps?: document rows to go back, instead of steps} → {undone: the last step undone, steps}",
             can_undo,
             |s, p| {
-                let (last, n) = repeat(s, p, Session::undo)?;
+                let steps = if let Some(rows) = p.get("historySteps") {
+                    if p.get("steps").is_some() {
+                        return Err(bad("edit.undo", "use either steps or historySteps"));
+                    }
+
+                    let rows = rows.as_u64().ok_or_else(|| bad("edit.undo", "historySteps must be a nonnegative integer"))?;
+                    s.prepare_history_undo(usize::try_from(rows).unwrap_or(usize::MAX)) as u64
+                } else {
+                    u64p(p, "steps").unwrap_or(1).max(1)
+                };
+                if steps == 0 {
+                    return Ok(json!({ "undone": null, "steps": 0 }));
+                }
+
+                let (last, n) = repeat(s, steps, Session::undo)?;
                 Ok(json!({ "undone": last, "steps": n }))
             }
         ),
@@ -100,7 +114,7 @@ pub(crate) fn edit_specs() -> Vec<CommandSpec> {
             "{steps?: 1 (as many as there are)} → {redone: the last step redone, steps}",
             can_redo,
             |s, p| {
-                let (last, n) = repeat(s, p, Session::redo)?;
+                let (last, n) = repeat(s, u64p(p, "steps").unwrap_or(1).max(1), Session::redo)?;
                 Ok(json!({ "redone": last, "steps": n }))
             }
         ),
@@ -110,10 +124,8 @@ pub(crate) fn edit_specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// Run `step` (undo or redo) `steps` times (default 1) or until the history runs out: the last
-/// step's label and how many ran (the History panel jumps to a step this way).
-fn repeat(s: &mut Session, p: &Value, step: fn(&mut Session) -> Result<String>) -> Result<(String, u64)> {
-    let steps = u64p(p, "steps").unwrap_or(1).max(1);
+/// Run undo or redo up to `steps` times and report the last step and the number run.
+fn repeat(s: &mut Session, steps: u64, step: fn(&mut Session) -> Result<String>) -> Result<(String, u64)> {
     let mut last = step(s)?;
     let mut n = 1;
     while n < steps
