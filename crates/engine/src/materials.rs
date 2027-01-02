@@ -211,7 +211,7 @@ impl Builder<'_> {
         let id = self.p.alloc_id();
         let enabled: Vec<Channel> = sources.iter().map(|(c, _)| *c).filter(|c| self.channels.contains(c)).collect();
         let projection = Projection::triplanar();
-        Layer::new(id, name, LayerKind::Fill(Fill { sources: sources.into_iter().collect(), projection, ..Fill::default() }), &enabled)
+        crate::layer_cmds::new_layer(id, name, LayerKind::Fill(Fill { sources: sources.into_iter().collect(), projection, ..Fill::default() }), &enabled)
     }
 
     /// A fill masked by smart mask preset `mask` (inverted: present where the preset is not).

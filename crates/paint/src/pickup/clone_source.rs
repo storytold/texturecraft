@@ -1,4 +1,4 @@
-use super::{Arc, Channel, PickupSnapshot, TileImage};
+use super::{Arc, Channel, CloneOver, PickupSnapshot, TileImage};
 
 /// Where a clone stroke reads, for a GPU brush that weighs each dab by it and carries the source's
 /// values at the offset: the texel offset and, when the stroke clones one layer, that layer's
@@ -14,4 +14,7 @@ pub struct CloneSource {
     /// values or the brush material's fill): `channels` then only name the channels, their images
     /// hold no tiles
     pub composited: Option<Arc<PickupSnapshot>>,
+    /// The destination's blending over the `composited` document, which the GPU inverts once when
+    /// the stroke starts (None: the source is painted as it is)
+    pub over: Option<CloneOver>,
 }

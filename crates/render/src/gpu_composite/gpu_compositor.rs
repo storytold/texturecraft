@@ -2836,18 +2836,18 @@ impl GpuCompositor {
         self.pipelines().has_pickup_variant(ts)
     }
 
-    /// [`Self::compose`] whole, compiling new pipelines in place even when they otherwise compile
+    /// [`Self::compose`] whole or within a region at full resolution, compiling new pipelines in place even when they otherwise compile
     /// on worker threads: for work that cannot wait for them (a brush's pickup source)
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn compose_now(
         &mut self,
         gpu: (&wgpu::Device, &wgpu::Queue),
         program: &CompositeProgram,
-        target: (usize, (u32, u32)),
+        (ts, size, region): (usize, (u32, u32), Option<CompositeRegion>),
         textures: &[&wgpu::Texture],
     ) -> Result<(), String> {
         let asynchronous = std::mem::replace(&mut self.asynchronous, false);
-        let result = self.compose(gpu, program, (target.0, target.1, 0, None), textures, &mut MipsDirty::Clean);
+        let result = self.compose(gpu, program, (ts, size, 0, region), textures, &mut MipsDirty::Clean);
         self.asynchronous = asynchronous;
         result
     }

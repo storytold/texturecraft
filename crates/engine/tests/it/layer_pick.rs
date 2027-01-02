@@ -18,7 +18,7 @@ fn stack() -> (Session, u64, u64, u64) {
     s.viewport = Vec2::new(400.0, 400.0);
     s.camera.yaw = 0.0;
     s.camera.pitch = 0.0;
-    let fill = id(execute(&mut s, "layer.add.fill", &json!({"color": [0.0, 0.0, 1.0]})).unwrap());
+    let fill = id(execute(&mut s, "layer.add.fill", &json!({"color": [0.0, 0.0, 1.0], "roughness": 0.5})).unwrap());
     let middle = id(execute(&mut s, "layer.add.paint", &Value::Null).unwrap());
     execute(&mut s, "tool.brush", &json!({"size": 20, "hardness": 100})).unwrap();
     execute(&mut s, "tool.stroke", &json!({"points": [[190, 200], [210, 200]]})).unwrap();

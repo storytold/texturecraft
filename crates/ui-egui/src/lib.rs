@@ -1217,6 +1217,11 @@ impl TextureCraftApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
 
+            // The stroke's history snapshot covers every set, including the finished bake's maps
+            if self.session.composite_clone_set().is_some() {
+                return;
+            }
+
             match jobs::take(&self.bake_jobs, &set_index) {
                 Taken::Done(Ok(output)) => {
                     let maps_baked = running.maps_done.load(Ordering::Relaxed);

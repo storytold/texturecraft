@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use texturecraft_core::{Channel, ChannelBlend, ChannelFormat, DisplaySettings, NormalFormat};
+use texturecraft_core::{Channel, ChannelFormat, DisplaySettings, NormalFormat};
 
 use crate::commands::{CommandSpec, always, bad, strp};
 use crate::session::check_resolution;
@@ -221,10 +221,9 @@ impl Session {
 
             for (id, _) in project.walk(set_index) {
                 if let Ok(layer) = project.layer_mut(id) {
-                    let mode = if layer.is_group() { texturecraft_core::BlendMode::Passthrough } else { texturecraft_core::BlendMode::Normal };
                     layer.channels.retain(|channel, _| template.channels.iter().any(|(wanted, _)| channel == wanted));
                     for &(channel, _) in &template.channels {
-                        layer.channels.entry(channel).or_insert(ChannelBlend { mode, opacity: 1.0 });
+                        crate::layer_cmds::enable_channel(layer, channel);
                     }
                 }
             }

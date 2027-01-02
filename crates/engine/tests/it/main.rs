@@ -57,6 +57,7 @@ mod high_poly_missed;
 mod instances;
 mod ior_specular;
 mod lasso_fill;
+mod layer_defaults;
 mod layer_multi_select;
 mod layer_pick;
 mod mask_clipboard;

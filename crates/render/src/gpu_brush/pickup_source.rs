@@ -10,24 +10,30 @@ use texturecraft_paint::pickup::PickupSnapshot;
 
 use super::smudge::{SourceMaps, source_layout, source_maps};
 use super::{BrushInput, extent, texture};
-use crate::gpu_composite::{CompositeProgram, GpuCompositor};
+use crate::gpu_composite::{CompositeProgram, CompositeRegion, GpuCompositor};
 
 /// The compositor's cache key for a brush material's own one-set document: no texture set index
 /// reaches it, nor its micro captures' key (`usize::MAX - key`), so a pattern stroke leaves the
 /// document's cached inputs alone
 const BRUSH_MATERIAL_INPUTS: usize = usize::MAX / 2;
 
+/// Rows of a source composited at once: every pass over a band reads the paint tiles uploaded for
+/// the first one (tests split their small sets as well). A stack with filters composites whole
+pub(super) const BAND_ROWS: u32 = if cfg!(test) { texturecraft_texel::TILE } else { crate::gpu_flatten::BAND_ROWS };
+
 /// The source maps of `input`'s smudge or clone when the GPU composites it (the document's
 /// composite, a mask's values or the brush material's fill, [`texturecraft_paint::SmudgeSource::composited`]
 /// and [`texturecraft_paint::CloneSource::composited`]):
 /// one pass per color channel and per four scalar channels. None for a source the CPU supplies. A
 /// material the compositor refuses is refused with [`PICKUP_SOURCE_REFUSED`] first (the CPU then
-/// evaluates the source); adapter limits the smudge itself needs are refused before compositing
-/// anything.
+/// evaluates the source). A clone's destination blending is taken out of the maps with
+/// `clone_over`, the pipeline kept between strokes. Adapter limits the smudge itself needs are refused before
+/// compositing anything.
 pub(crate) fn composite_pickup_source(
     compositor: &mut GpuCompositor,
     gpu: (&wgpu::Device, &wgpu::Queue),
     input: &BrushInput,
+    clone_over: &mut Option<wgpu::ComputePipeline>,
 ) -> Result<Option<SourceMaps>, String> {
     let (channels, snapshot) = match (&input.smudge, &input.clone) {
         (Some(source), _) => {
@@ -40,7 +46,18 @@ pub(crate) fn composite_pickup_source(
     let Some(snapshot) = snapshot else { return Ok(None) };
     let size = [input.uv.width, input.uv.height];
     let layout = source_layout(gpu.0, size, channels)?;
-    compose_source(compositor, gpu, input, snapshot, &layout).map(Some).map_err(|error| {
+    let composed = compose_source(compositor, gpu, input, snapshot, &layout).and_then(|maps| {
+        if let Some(clone) = &input.clone
+            && let Some(over) = &clone.over
+        {
+            super::clone_over::take_out(compositor, gpu, input, (snapshot, over, clone.offset), (&layout, &maps), clone_over)?;
+        }
+        Ok(maps)
+    });
+
+    // The shared paint tiles are needed only until the source is complete
+    compositor.release_paint_tiles();
+    composed.map(Some).map_err(|error| {
         if crate::gpu_memory::is_device_error(&error) || crate::gpu_memory::is_out_of_memory(&error) {
             error
         } else {
@@ -71,7 +88,8 @@ fn compose_source(
         None | Some(PaintTarget::Mask(_)) => snapshot.ts,
     };
     let target = texture(device, size, wgpu::TextureFormat::Rgba16Uint);
-    for (channels, maps, layer) in passes {
+    let mut programs = Vec::new();
+    for (channels, map, layer) in passes {
         let first = *channels.first().ok_or("A pickup source pass has no channel.")?;
         let mut program = match snapshot.target {
             // A layer pickup composites the brush fill alone with full coverage wherever it reaches
@@ -81,17 +99,28 @@ fn compose_source(
         program.set_pickup_output(&channels)?;
         program.set_surface_inputs(&input.mesh, &input.uv, Some(&snapshot.baked))?;
         program.set_tile_images(&snapshot.images);
+        programs.push((program, map, layer));
+    }
+    let banded = !programs.iter().any(|(program, ..)| program.works_past_region());
+    let band_rows = if banded { BAND_ROWS } else { size[1] };
+    for top in (0..size[1]).step_by(band_rows as usize) {
+        let rows = band_rows.min(size[1] - top);
+        let region = banded.then(|| CompositeRegion::from_pixels([0, top], [size[0], top + rows]));
+        for (program, map, layer) in &mut programs {
+            // Composites of one region share its uploaded paint tiles
+            program.region = region;
 
-        // The output is the Normal map's slot (`set_pickup_output`)
-        compositor.make_room(key);
-        compositor.compose_now((device, queue), &program, (key, (size[0], size[1])), &[&target, &target, &target])?;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_pickup_source") });
-        encoder.copy_texture_to_texture(
-            target.as_image_copy(),
-            wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, ..maps.as_image_copy() },
-            extent(size[0], size[1]),
-        );
-        queue.submit([encoder.finish()]);
+            // The output is the Normal map's slot (`set_pickup_output`)
+            compositor.make_room(key);
+            compositor.compose_now((device, queue), program, (key, (size[0], size[1]), region), &[&target, &target, &target])?;
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("tc_pickup_source") });
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x: 0, y: top, z: 0 }, ..target.as_image_copy() },
+                wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x: 0, y: top, z: *layer }, ..map.as_image_copy() },
+                extent(size[0], rows),
+            );
+            queue.submit([encoder.finish()]);
+        }
     }
     compositor.make_room(key);
     Ok(maps)
@@ -217,7 +246,7 @@ mod tests {
                 clone: None,
                 smudge: Some(source),
             };
-            let maps = composite_pickup_source(&mut compositor, (&gpu.device, &gpu.queue), &input).unwrap().unwrap();
+            let maps = composite_pickup_source(&mut compositor, (&gpu.device, &gpu.queue), &input, &mut None).unwrap().unwrap();
 
             // Scalars four per layer in their order, colors one per layer
             let (mut scalars, mut colors) = (0, 0);
@@ -280,6 +309,7 @@ mod tests {
                 coverage: None,
                 channels: vec![(Channel::BaseColor, TileImage::new(SIZE, SIZE, 3))],
                 composited: Some(Arc::new(snapshot)),
+                over: None,
             };
             let input = BrushInput {
                 mesh: mesh.clone(),
@@ -294,7 +324,7 @@ mod tests {
                 clone: Some(clone),
                 smudge: None,
             };
-            composite_pickup_source(&mut compositor, (&gpu.device, &gpu.queue), &input).unwrap().unwrap();
+            composite_pickup_source(&mut compositor, (&gpu.device, &gpu.queue), &input, &mut None).unwrap().unwrap();
             assert!(compositor.caches_baked_map(0, &occlusion), "{target:?}: the document's baked inputs stay cached");
         }
     }

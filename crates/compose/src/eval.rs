@@ -5427,11 +5427,25 @@ pub fn mask_values_into(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)], imag
     prepare_mask_curvature_sizes(inputs, std::iter::once(mask));
 
     let fields = evaluation_fields(inputs, &channels, tiles);
+    let draw = (id, inputs.project.contents_around(id).into());
+    write_mask_tiles(inputs, draw, mask, &channels, &fields, tiles, image);
+    Some(())
+}
+
+fn write_mask_tiles(
+    inputs: &EvaluationInputs,
+    draw: (LayerId, DrawPlacement),
+    mask: &Mask,
+    channels: &[Channel],
+    fields: &Fields,
+    tiles: &[(u32, u32)],
+    image: &mut TileImage,
+) {
     let computed: Vec<((u32, u32), Vec<u16>)> = tiles
         .par_iter()
         .map(|&tile| {
             let mut values = vec![0u16; TILE_AREA];
-            for (offset, value) in mask_tile(inputs, id, mask, &channels, &fields, tile, 0..TILE_AREA) {
+            for (offset, value) in mask_tile_at(inputs, draw, mask, channels, fields, tile, 0..TILE_AREA) {
                 if let Some(destination) = values.get_mut(offset) {
                     *destination = to_u16(value.clamp(0.0, 1.0));
                 }
@@ -5443,7 +5457,6 @@ pub fn mask_values_into(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)], imag
     for ((tx, ty), values) in computed {
         image.set_tile(tx, ty, Some(std::sync::Arc::new(values)));
     }
-    Some(())
 }
 
 /// Mask values at texture-set coordinates, in request order; None without an enabled mask
@@ -5507,8 +5520,21 @@ fn mask_tile<'a>(
     (tile_x, tile_y): (u32, u32),
     offsets: impl Iterator<Item = usize> + 'a,
 ) -> impl Iterator<Item = (usize, f32)> + 'a {
-    let plan = mask_plan(inputs, id, mask, tile_x, tile_y, Some(fields), inputs.project.contents_around(id).into());
-    let anchor_stack = anchor_plan(inputs, (id, 0), channels, tile_x, tile_y, Some(fields));
+    let draw = (id, inputs.project.contents_around(id).into());
+    mask_tile_at(inputs, draw, mask, channels, fields, (tile_x, tile_y), offsets)
+}
+
+fn mask_tile_at<'a>(
+    inputs: &'a EvaluationInputs<'a>,
+    (id, place): (LayerId, DrawPlacement),
+    mask: &'a Mask,
+    channels: &[Channel],
+    fields: &'a Fields,
+    (tile_x, tile_y): (u32, u32),
+    offsets: impl Iterator<Item = usize> + 'a,
+) -> impl Iterator<Item = (usize, f32)> + 'a {
+    let plan = mask_plan(inputs, id, mask, tile_x, tile_y, Some(fields), place);
+    let anchor_stack = anchor_plan(inputs, (id, place.instance), channels, tile_x, tile_y, Some(fields));
     offsets.map(move |offset| {
         let x = tile_x * TILE + (offset % TILE as usize) as u32;
         let y = tile_y * TILE + (offset / TILE as usize) as u32;
@@ -5518,7 +5544,7 @@ fn mask_tile<'a>(
 
         let mut texel = Texel::new(inputs, x, y, offset, 0.0);
         if !anchor_stack.is_empty() {
-            texel.anchors_below(&anchor_stack, (id, 0));
+            texel.anchors_below(&anchor_stack, (id, place.instance));
         }
         (offset, texel.mask(&plan))
     })
@@ -5771,13 +5797,65 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
     let planned_channels = evaluation_channels(&visible_inputs, channels.clone());
     let fields = evaluation_fields(&visible_inputs, &planned_channels, tiles);
 
+    let place = visible_inputs.project.contents_around(id).into();
+    Some(flatten_prepared(&visible_inputs, (id, place), tiles, &channels, &planned_channels, &fields, false))
+}
+
+/// Flatten fixed draws for stack replay with one set of generator and neighbourhood fields.
+/// Each row gives its layer, number of following descendants and whether to emit its samples.
+/// Each sample includes the blend weight before channel opacity, including Replace's mask only.
+pub fn flatten_visible_layers(
+    inputs: &Inputs,
+    rows: &[(LayerId, usize, bool)],
+    tiles: &[(u32, u32)],
+    masks: &mut BTreeMap<usize, TileImage>,
+    mut receive: impl FnMut(usize, Vec<FlatTile>),
+) {
+    let Ok(set) = inputs.project.texture_set(inputs.ts) else { return };
+    let projectors = ProjectorDepthCache::default();
+    let mut visible_inputs = EvaluationInputs::new(inputs, &projectors);
+    prepare_generators(&mut visible_inputs, None);
+    let channels = set.channel_list();
+    let planned_channels = evaluation_channels(&visible_inputs, channels.clone());
+    let fields = evaluation_fields(&visible_inputs, &planned_channels, tiles);
+
+    // An instanced folder can draw the same child under a different transform
+    let mut parents: Vec<(usize, DrawPlacement)> = Vec::new();
+    for (index, &(id, descendants, fixed)) in rows.iter().enumerate() {
+        while parents.last().is_some_and(|(last, _)| *last < index) {
+            parents.pop();
+        }
+        let place = parents.last().map(|(_, place)| *place).unwrap_or_default();
+        if let Some(image) = masks.get_mut(&index)
+            && let Some(mask) = layer_mask(inputs.project, id)
+        {
+            write_mask_tiles(&visible_inputs, (id, place), mask, &planned_channels, &fields, tiles, image);
+        }
+        if descendants > 0 {
+            let Some(layer) = inputs.project.content_layer(id) else { continue };
+            parents.push((index.saturating_add(descendants), place.children(&visible_inputs, id, layer)));
+        } else if fixed {
+            receive(index, flatten_prepared(&visible_inputs, (id, place), tiles, &channels, &planned_channels, &fields, true));
+        }
+    }
+}
+
+fn flatten_prepared(
+    visible_inputs: &EvaluationInputs,
+    (id, place): (LayerId, DrawPlacement),
+    tiles: &[(u32, u32)],
+    channels: &[Channel],
+    planned_channels: &[Channel],
+    fields: &Fields,
+    replay: bool,
+) -> Vec<FlatTile> {
     let out: Vec<Vec<FlatTile>> = tiles
         .par_iter()
         .map(|&(tx, ty)| {
-            let nodes = plan(&visible_inputs, &[id], &channels, tx, ty, 0, Some(&fields));
+            let nodes = plan_in(visible_inputs, &[id], channels, tx, ty, 0, Some(fields), place, None);
             let Some(n) = nodes.first() else { return Vec::new() };
 
-            let full = below_plan(&visible_inputs, (id, 0), &planned_channels, (tx, ty), Some(&fields), n.lights);
+            let full = below_plan(visible_inputs, n.draw, planned_channels, (tx, ty), Some(fields), n.lights);
             let mut buffers: Vec<(Channel, Vec<u16>, bool)> =
                 n.chans.iter().filter_map(|c| Channel::ALL.get(c.ch).map(|ch| (*ch, vec![0u16; TILE_AREA * (c.comps + 1)], false))).collect();
             for (ch, buffer, _) in &mut buffers {
@@ -5788,10 +5866,10 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
                 }
             }
 
-            for (x, y, o) in tile_texels(inputs.gbuf, tx, ty) {
-                let mut tex = Texel::new(&visible_inputs, x, y, o, 0.0);
+            for (x, y, o) in tile_texels(visible_inputs.gbuf, tx, ty) {
+                let mut tex = Texel::new(visible_inputs, x, y, o, 0.0);
                 if !full.is_empty() {
-                    tex.anchors_below(&full, (id, 0));
+                    tex.anchors_below(&full, n.draw);
                 }
                 if n.lights {
                     tex.light(n);
@@ -5799,7 +5877,7 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
                 let m = tex.node_mask(n);
                 for (c, (ch, buffer, any)) in n.chans.iter().zip(buffers.iter_mut()) {
                     let Some((v, cov)) = tex.content(&n.content, c) else { continue };
-                    let a = (cov * m).clamp(0.0, 1.0);
+                    let a = if replay && c.blend == BlendMode::Replace { m } else { cov * m }.clamp(0.0, 1.0);
                     if a <= 0.0 {
                         continue;
                     }
@@ -5820,7 +5898,7 @@ pub fn flatten_layer(inputs: &Inputs, id: LayerId, tiles: &[(u32, u32)]) -> Opti
         })
         .collect();
 
-    Some(out.into_iter().flatten().collect())
+    out.into_iter().flatten().collect()
 }
 
 /// Whether texture set `texture_set_index` lights a visible layer with the viewport environment
