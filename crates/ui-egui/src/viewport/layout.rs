@@ -34,7 +34,12 @@ pub(super) const VIEWS_NAME: &str = "3D and 2D views";
 /// The viewport dock tab: the paint bar, then the 3D and 2D views in the chosen layout with the mode's overlays.
 /// `chrome_hidden` is the shell's chrome-hidden state, under which the paint bar goes with the rest of the chrome.
 pub(crate) fn central(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: bool) {
+    app.active_viewport = ui.ctx().viewport_id();
     let mode = app.ui.mode;
+    let detached_window = egui::ViewportId::from_hash_of("detached-canvas");
+    if !app.ui.detached_canvases.any_detached() || mode == Mode::Rendering || !app.session.project_open {
+        app.clear_canvas_popups(detached_window);
+    }
     let bake_painting = mode == Mode::Baking
         && app.ui.bake_paint_brush.on
         && !app.session.doc.bake_meshes.high.is_empty()
@@ -104,10 +109,24 @@ pub(crate) fn central(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: boo
     let full = ui.available_rect_before_wrap();
 
     // Baking keeps the chosen layout (skew painting needs the 2D view beside the 3D one); Rendering shows the 3D view only
-    let layout = if mode == Mode::Rendering { ViewLayout::Only3D } else { app.ui.layout };
+    let detached = app.ui.detached_canvases.owner();
+    let layout = if mode == Mode::Rendering {
+        ViewLayout::Only3D
+    } else {
+        match detached {
+            Some(crate::detached_canvases::Canvas::ThreeD) => ViewLayout::Only2D,
+            Some(crate::detached_canvases::Canvas::TwoD) => ViewLayout::Only3D,
+            None => app.ui.layout,
+        }
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(gpu) = app.gpu.as_mut() {
-        gpu.view_layout = layout;
+        gpu.view_layout = if mode != Mode::Rendering && detached.is_some() { ViewLayout::Split } else { layout };
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if mode != Mode::Rendering && app.session.project_open {
+        show_detached_canvas(app, ui.ctx());
+        app.active_viewport = ui.ctx().viewport_id();
     }
     // PLAN: assumed `TextureCraftApp.decal_drop: Option<DecalDrop>` (decision 42, viewport-w9 #6)
     if layout == ViewLayout::Only2D {
@@ -147,13 +166,95 @@ pub(crate) fn central(app: &mut TextureCraftApp, ui: &mut Ui, chrome_hidden: boo
     }
 
     // Keep drawing until the 3D view finishes accumulating anti-aliasing samples
-    let accumulating = layout != ViewLayout::Only2D
+    let detached_scene = mode != Mode::Rendering && app.ui.detached_canvases.detached(crate::detached_canvases::Canvas::ThreeD);
+    let accumulating = (layout != ViewLayout::Only2D || detached_scene)
         && app.render_state.as_ref().is_some_and(|render_state| {
             render_state.renderer.read().callback_resources.get::<crate::gpu::GpuState>().is_some_and(|gpu| gpu.renderer.accumulating(VIEW_3D))
         });
     if app.session.stroke_active() || accumulating {
         frame::request_repaint(ui.ctx());
     }
+}
+
+/// Draw the detached view in the one persistent native child window, using the same app and GPU document.
+#[cfg(not(target_arch = "wasm32"))]
+fn show_detached_canvas(app: &mut TextureCraftApp, context: &egui::Context) {
+    use crate::detached_canvases::{Canvas, CanvasBounds};
+
+    let Some(canvas) = app.ui.detached_canvases.owner() else { return };
+    let window = egui::ViewportId::from_hash_of("detached-canvas");
+    let title = match canvas {
+        Canvas::ThreeD => "TextureCraft 3D View",
+        Canvas::TwoD => "TextureCraft 2D View",
+    };
+    let mut builder = crate::os_window::builder().with_title(title);
+    if let Some(bounds) = app.ui.detached_canvases.window_bounds() {
+        builder = builder.with_inner_size(egui::vec2(bounds.size[0], bounds.size[1]));
+        if let Some(position) = bounds.position {
+            builder = builder.with_position(egui::pos2(position[0], position[1]));
+        }
+    }
+
+    let mut closed = false;
+    let mut focused = Vec::new();
+    let native = context.try_show_viewport_immediate(window, builder, |ui, class| {
+        if class != egui::ViewportClass::Immediate || ui.input(|input| input.viewport().close_requested()) {
+            closed = true;
+            return;
+        }
+        let measure_active = craft::ui::runtime::measure::active(ui.ctx());
+        if !measure_active {
+            crate::move_on_model::begin_viewport_pass(app, window);
+        }
+        app.active_viewport = window;
+        let viewport = ui.input(|input| {
+            let state = input.viewport();
+            let size = state.inner_rect.map_or_else(|| ui.max_rect().size(), |rect| rect.size());
+            CanvasBounds { position: state.outer_rect.map(|rect| [rect.min.x, rect.min.y]), size: [size.x, size.y] }
+        });
+        app.ui.detached_canvases.remember_bounds(canvas, viewport);
+        let mut sync = PendingSync::new(ui.ctx(), app);
+        let active_before = app.session.stroke_active();
+        match canvas {
+            Canvas::ThreeD => view_3d::show(app, ui, &mut sync),
+            Canvas::TwoD => view_2d::show(app, ui, &mut sync, None),
+        }
+        crate::properties_popup::show(app, ui);
+        crate::layer_pick_list::show(app, ui);
+        app.ui.detached_canvases.update_child_stroke(active_before, app.session.stroke_active());
+        sync.finish(app);
+        if crate::framework::widget_has_keyboard(ui.ctx()) {
+            crate::docking::note_focus(ui.ctx(), &mut focused);
+        }
+        let accumulating = canvas == Canvas::ThreeD
+            && app.render_state.as_ref().is_some_and(|state| {
+                state.renderer.read().callback_resources.get::<crate::gpu::GpuState>().is_some_and(|gpu| gpu.renderer.accumulating(VIEW_3D))
+            });
+        if app.session.stroke_active() || accumulating || !ui.input(|input| input.events.is_empty()) {
+            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        }
+        if !measure_active && !ui.ctx().will_discard() {
+            crate::move_on_model::end_viewport_pass(app, window);
+        }
+    });
+
+    if native.is_none() || closed {
+        if app.ui.detached_canvases.child_stroke()
+            && app.session.stroke_active()
+            && let Err(error) = paint_tool::close_child_stroke(app, context)
+        {
+            app.toast(error.to_string(), true);
+        }
+        app.clear_canvas_popups(window);
+        app.ui.detached_canvases.set_detached(canvas, false);
+        context.request_repaint();
+        return;
+    }
+
+    app.active_viewport = egui::ViewportId::ROOT;
+    let (events, held) = crate::docking::forwarded_events(context, window, &focused);
+    crate::menus::forwarded_shortcuts(app, context, events, held);
 }
 
 /// The views `layout` shows, in pane order: pane 0 lies at the start edge, and Swap 3D/2D puts the 2D view there.

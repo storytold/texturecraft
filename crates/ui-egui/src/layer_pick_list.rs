@@ -33,10 +33,11 @@ pub struct LayerPickList {
 }
 
 /// The layer pick key's click at `at` (`point` in viewport pixels): one layer there is selected straight away, several open the list
-pub(crate) fn click(app: &mut TextureCraftApp, at: Pos2, point: Vec2) {
+pub(crate) fn click(app: &mut TextureCraftApp, owner: egui::ViewportId, at: Pos2, point: Vec2) {
     let viewport = app.session.viewport;
     match app.session.layers_under(point, viewport) {
         Ok((_, rows)) if rows.len() > 1 => {
+            app.layer_popup_owner = Some(owner);
             app.layer_pick_list =
                 Some(LayerPickList { at, point, viewport_and_camera: (viewport, app.session.camera), rows, revision: app.session.revision, open: true });
         }
@@ -62,11 +63,15 @@ pub(crate) fn hover_label(app: &TextureCraftApp, point: Vec2) -> Option<String> 
 
 /// Shows the open list at the click; a row picks its layer, Escape, a press outside, focus leaving, a document change or a view change closes it.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
+    if app.layer_popup_owner.unwrap_or(egui::ViewportId::ROOT) != ui.ctx().viewport_id() {
+        return;
+    }
     let Some(list) = app.layer_pick_list.as_ref() else { return };
     let stale =
         app.ui.mode != Mode::Painting || list.revision != app.session.revision || list.viewport_and_camera != (app.session.viewport, app.session.camera);
     if stale {
         app.layer_pick_list = None;
+        app.layer_popup_owner = None;
         return;
     }
 
@@ -84,10 +89,13 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
         .flatten();
 
     if let Some(layer) = picked {
+        app.layer_popup_owner = None;
         let viewport = app.session.viewport;
         app.run("layer.pickAt", json!({"x": point.x, "y": point.y, "viewport": [viewport.x, viewport.y], "layer": layer.0}));
     } else if list.open {
         app.layer_pick_list = Some(list);
+    } else {
+        app.layer_popup_owner = None;
     }
 }
 

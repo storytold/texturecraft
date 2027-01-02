@@ -142,7 +142,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         view = uv_view::reset_view(&view, atlas, pixels_per_point);
     }
 
-    crate::properties_popup::open_on_right_click(app, context, rect, v_held);
+    crate::properties_popup::open_on_right_click(app, ui.ctx().viewport_id(), context, rect, v_held);
     if let Some(drop) = crate::shelf_drop::view_target(app, ui, ui.layer_id(), rect, crate::shelf_drop::AssetZone::View2d) {
         crate::shelf_drop::drop(app, drop, crate::shelf_drop::AssetZone::View2d);
     }
