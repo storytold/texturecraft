@@ -695,7 +695,7 @@ pub(crate) fn window_intents(app: &mut TextureCraftApp, ctx: &egui::Context) {
         EscapeRung::PointPick
     } else if app.picking_id_color.is_some() {
         EscapeRung::IdColorPick
-    } else if app.picking_symmetry_plane {
+    } else if crate::symmetry::plane_pick::active(app) {
         EscapeRung::SymmetryPick
     } else if app.ui.mode == Mode::Painting {
         EscapeRung::Stroke

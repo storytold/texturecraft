@@ -90,6 +90,23 @@ pub(crate) fn color_bar(
     linear: [f32; 3],
     kind: ColorPopoverKind,
 ) -> Option<ColorEdit> {
+    color_bar_body(app, ui, label, description, linear, kind, true)
+}
+
+/// The colour well and picker for a compact caller that keeps screen picking inside the picker.
+pub(crate) fn color_swatch(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, description: Option<&str>, linear: [f32; 3]) -> Option<ColorEdit> {
+    color_bar_body(app, ui, label, description, linear, ColorPopoverKind::Hanging, false)
+}
+
+fn color_bar_body(
+    app: &mut TextureCraftApp,
+    ui: &mut Ui,
+    label: &str,
+    description: Option<&str>,
+    linear: [f32; 3],
+    kind: ColorPopoverKind,
+    adjacent_eyedropper: bool,
+) -> Option<ColorEdit> {
     let shown = Srgba::from_linear_rgb(linear);
     let label = Label::from(label.to_owned());
     let description = description.map(|text| Label::from(text.to_owned()));
@@ -109,9 +126,13 @@ pub(crate) fn color_bar(
                 }
                 let bar = well.show(ui);
                 let waiting = armed == Some(ScreenPick::key(bar.response.id));
-                let pick = tr("Pick color");
-                let dropper = IconButton::new(IconId::new("eyedropper")).label(pick).tooltip(pick).selected(waiting).show(ui);
-                (bar, waiting, dropper.clicked())
+                let clicked = if adjacent_eyedropper {
+                    let pick = tr("Pick color");
+                    IconButton::new(IconId::new("eyedropper")).label(pick).tooltip(pick).selected(waiting).show(ui).clicked()
+                } else {
+                    false
+                };
+                (bar, waiting, clicked)
             })
             .inner;
         let (bar, waiting, eyedropper) = line?;
