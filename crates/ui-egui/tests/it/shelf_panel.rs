@@ -71,6 +71,136 @@ fn unavailable_project_images_do_not_make_textures_match() {
     assert!(harness.query_by_label("unavailable-preview.png").is_none());
 }
 
+fn assert_asset_icons_are_painted(harness: &Harness<'_, TextureCraftApp>, labels: &[&str]) {
+    let buttons: Vec<_> = labels.iter().map(|label| button(harness, label).rect()).collect();
+    let output = harness.output();
+    // Craft's catalog icons snap to whole pixels before painting
+    let center_tolerance_points = 1.0 / output.pixels_per_point;
+    let mut paint: Vec<_> = output.shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+    let mut drawn = vec![None; labels.len()];
+
+    while let Some((shape, clip, transform)) = paint.pop() {
+        match shape {
+            egui::Shape::Vec(children) => paint.extend(children.iter().map(|shape| (shape, clip, transform))),
+            egui::Shape::PaintChunk(children) => paint.extend(
+                children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+            ),
+            // The icon atlas draws an inked quad. The segment face, edge and text do not use this texture.
+            egui::Shape::Mesh(mesh)
+                if mesh.texture_id != egui::TextureId::default()
+                    && mesh.vertices.len() == 4
+                    && mesh.indices.len() == 6
+                    && mesh.vertices.iter().any(|vertex| vertex.color.a() > 0) =>
+            {
+                let bounds = transform * shape.visual_bounding_rect();
+                if !bounds.is_positive() || !clip.contains_rect(bounds) {
+                    continue;
+                }
+
+                for (button, icon) in buttons.iter().zip(&mut drawn) {
+                    let center_offset = (bounds.center() - button.center()).abs().max_elem();
+                    if button.contains_rect(bounds)
+                        && bounds.width() < button.width()
+                        && bounds.height() < button.height()
+                        && center_offset <= center_tolerance_points
+                    {
+                        let mut uv = egui::Rect::NOTHING;
+                        for vertex in &mesh.vertices {
+                            uv.extend_with(vertex.uv);
+                        }
+                        *icon = Some((mesh.texture_id, uv));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for (index, label) in labels.iter().enumerate() {
+        let icon = drawn[index].unwrap_or_else(|| panic!("the {label} control must paint a visible icon"));
+        assert!(!drawn[..index].contains(&Some(icon)), "the {label} icon must not reuse another control's atlas region");
+    }
+}
+
+#[test]
+fn narrow_assets_panel_keeps_type_filters_and_footer_actions_visible() {
+    let types = ["Materials", "Smart materials", "Smart masks", "Filters", "Brushes", "Alphas", "Textures", "Environments"];
+    let mut reference = shelf(REFERENCE_WINDOW);
+    reference.state_mut().ui.shelf_tab = EVERY_TYPE;
+    reference.run_steps(3);
+    assert_asset_icons_are_painted(&reference, &["Smart materials", "Smart masks", "Alphas", "Import resources..."]);
+    let view = button(&reference, "Thumbnail size").rect();
+    let panel = reference.get_by_role_and_label(egui::Role::TabPanel, "Assets").rect();
+    for (index, kind) in types.into_iter().enumerate() {
+        let toggle = reference.get_by_role_and_label(egui::Role::RadioButton, kind);
+        let filter = toggle.rect();
+        assert!(filter.is_positive() && panel.contains_rect(filter), "{kind} stays within the Assets panel");
+        assert!(filter.right() <= view.left(), "the size control follows the {kind} filter");
+        assert!(filter.top() < view.bottom() && view.top() < filter.bottom(), "{kind} shares the size control's row at the reference width");
+        assert!(!toggle.accesskit_node().is_disabled(), "the {kind} fixture has available assets");
+        toggle.click();
+        reference.run_steps(3);
+        assert_eq!(reference.state().ui.shelf_tab, index, "the visible {kind} filter selects its type");
+    }
+    assert!(reference.query_by_label("Fonts").is_none(), "only the supported types appear in the filter strip");
+    let actions = ["Saved searches", "Filter by path", "Refresh", "Reset query", "New Assets panel", "Import resources..."];
+    for pair in actions.windows(2) {
+        let first = button(&reference, pair[0]).rect();
+        let second = button(&reference, pair[1]).rect();
+        assert!(first.right() <= second.left(), "{} appears before {} in the reference footer", pair[0], pair[1]);
+    }
+    for action in actions {
+        let bounds = button(&reference, action).rect();
+        assert!(bounds.is_positive() && panel.contains_rect(bounds), "{action} stays within the reference Assets footer");
+    }
+    assert!(button(&reference, "Filter by path").rect().left() < panel.center().x);
+    assert!(button(&reference, "Refresh").rect().right() > panel.center().x);
+
+    let mut harness = shelf(egui::vec2(1000.0, 700.0));
+    assert_asset_icons_are_painted(&harness, &["Filter by type", "Thumbnail size", "Import resources..."]);
+    let panel = harness.get_by_role_and_label(egui::Role::TabPanel, "Assets").rect();
+    let picker = harness.get_by_role_and_label(egui::Role::Button, "Filter by type");
+    let filter_bounds = picker.rect();
+    let size_bounds = button(&harness, "Thumbnail size").rect();
+    assert!(panel.contains_rect(filter_bounds) && panel.contains_rect(size_bounds), "both controls stay within the narrow Assets panel");
+    assert!(filter_bounds.right() <= size_bounds.left(), "thumbnail size follows the narrow picker");
+    assert!(filter_bounds.top() < size_bounds.bottom() && size_bounds.top() < filter_bounds.bottom(), "filter and size share one row");
+    assert!(harness.query_by_role_and_label(egui::Role::RadioButton, "Smart masks").is_none(), "filters are in the picker at the narrow width");
+
+    harness.state_mut().ui.shelf_tab = EVERY_TYPE;
+    harness.run_steps(3);
+    for (index, kind) in types.into_iter().enumerate() {
+        harness.get_by_role_and_label(egui::Role::Button, "Filter by type").click();
+        harness.run_steps(3);
+        let option = harness.get_by_role_and_label(egui::Role::MenuItemRadio, kind);
+        assert!(!option.accesskit_node().is_disabled(), "the {kind} filter is reachable in the picker");
+        let bounds = option.rect();
+        assert!(bounds.is_positive() && harness.ctx.content_rect().contains_rect(bounds), "{kind} stays visible in the picker");
+        assert!(harness.query_by_role_and_label(egui::Role::MenuItemRadio, "Fonts").is_none(), "the picker lists only the supported types");
+        option.click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().ui.shelf_tab, index, "the narrow {kind} option selects its type");
+    }
+
+    harness.get_by_role_and_label(egui::Role::Button, "Filter by type").click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::Role::MenuItemRadio, "Show all").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().ui.shelf_tab, EVERY_TYPE, "Show all clears the type filter");
+
+    for action in ["Saved searches", "Filter by path", "Import resources...", "New Assets panel", "Reset query", "Refresh"] {
+        let footer_action = button(&harness, action);
+        assert!(footer_action.rect().width() > 0.0, "the {action} footer action is visible");
+        assert!(panel.contains_rect(footer_action.rect()), "the {action} footer action remains within the Assets panel");
+    }
+}
+
+#[test]
+fn assets_footer_survives_a_window_too_narrow_for_all_actions_on_one_row() {
+    let harness = shelf(egui::vec2(380.0, 600.0));
+    assert!(harness.query_by_role_and_label(egui::Role::TabPanel, "Assets").is_some());
+}
+
 #[test]
 fn the_breadcrumb_level_menus_pick_a_library_then_a_folder() {
     let mut harness = shelf(REFERENCE_WINDOW);
