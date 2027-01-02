@@ -503,10 +503,15 @@ fn read_paint(shape: &PathShape) -> Result<PathPaint> {
     Ok(paint)
 }
 
-/// The image resources a path sublayer's paths paint their mask with (none for any other effect)
+/// The image resources used as a path's mask or brush alpha.
 pub(crate) fn path_images(kind: &EffectKind) -> Vec<String> {
     let EffectKind::Path(shapes) = kind else { return Vec::new() };
-    shapes.iter().filter_map(|shape| read_paint(shape).ok()?.mask_image).collect()
+    shapes
+        .iter()
+        .flat_map(|shape| {
+            ["/mask_image", "/brush/alpha_image"].into_iter().filter_map(|pointer| shape.paint.pointer(pointer).and_then(Value::as_str).map(str::to_owned))
+        })
+        .collect()
 }
 
 /// Points the stored paths of `kind` that paint with image resource `from` (as mask image or brush alpha) at `to`

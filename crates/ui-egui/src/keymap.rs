@@ -52,23 +52,11 @@ pub static NOT_AVAILABLE_ACTIONS: [(&str, Binding); 2] = [
 ];
 
 /// Shortcut reference rows shown before Reimport mesh. Their example keys stay available to bind.
-pub const REFERENCE_ACTIONS: [Binding; 7] = [
+pub const REFERENCE_ACTIONS: [Binding; 5] = [
     Binding { id: "ui.particles.paint", group: "Tools", label: "Paint with particles", default: Some("Ctrl+1") },
     Binding { id: "ui.particles.erase", group: "Tools", label: "Erase with particles", default: Some("Ctrl+2") },
     Binding { id: "ui.particles.project", group: "Tools", label: "Project with particles", default: Some("Ctrl+3") },
     Binding { id: "ui.warpEdit", group: "Viewport", label: "Toggle warp editing", default: Some("Shift+V") },
-    Binding {
-        id: "ui.layer.copyContent",
-        group: "Layers",
-        label: "Copy paint and effects only",
-        default: Some(if cfg!(target_os = "macos") { "Ctrl+Alt+C" } else { "Ctrl+Shift+C" }),
-    },
-    Binding {
-        id: "ui.layer.pasteContent",
-        group: "Layers",
-        label: "Paste paint and effects only",
-        default: Some(if cfg!(target_os = "macos") { "Ctrl+Alt+V" } else { "Ctrl+Shift+V" }),
-    },
     Binding { id: "ui.geometry.exclude", group: "Viewport", label: "Hide excluded geometry", default: Some("Alt+H") },
 ];
 pub(crate) const fn quit_shortcut(mac: bool) -> &'static str {
@@ -192,10 +180,10 @@ pub fn bindings() -> &'static [Binding] {
 }
 
 fn default_for(binding: &Binding, platform: Platform) -> Option<&'static str> {
-    if matches!(binding.id, "ui.layer.copyContent" | "ui.layer.pasteContent") {
+    if matches!(binding.id, "layer.copyContent" | "layer.pasteContent") {
         return Some(match (binding.id, platform.is_mac()) {
-            ("ui.layer.copyContent", true) => "Ctrl+Alt+C",
-            ("ui.layer.copyContent", false) => "Ctrl+Shift+C",
+            ("layer.copyContent", true) => "Ctrl+Alt+C",
+            ("layer.copyContent", false) => "Ctrl+Shift+C",
             (_, true) => "Ctrl+Alt+V",
             (_, false) => "Ctrl+Shift+V",
         });
@@ -372,7 +360,8 @@ const FRAMEWORK_DEFAULTS_DROPPED: [&str; 22] = [
 
 /// A new default must not displace an explicit assignment later in the action list.
 fn yields_to_saved(id: &str) -> bool {
-    id.starts_with("ui.manipulator.")
+    matches!(id, "layer.copyContent" | "layer.pasteContent")
+        || id.starts_with("ui.manipulator.")
         || id.starts_with("ui.hold.")
         || id.starts_with("viewport.quickMask.")
         || id.starts_with("tool.clone.")
@@ -906,6 +895,14 @@ mod tests {
         }
     }
 
+    fn command_for(keys: &Bindings, key: K, modifiers: Modifiers, platform: Platform) -> Option<String> {
+        let chord = Chord::new(Mods::from_egui(&modifiers, platform), key);
+        match keys.map().lookup(&chord, false, &Active::NONE) {
+            Lookup::Run(command) => Some(command.id.clone()),
+            _ => None,
+        }
+    }
+
     fn runs(keymap: &Keymap, mods: Mods, key: K) -> Option<String> {
         runs_on(keymap, Platform::Windows, Chord::new(mods, key))
     }
@@ -1053,6 +1050,8 @@ mod tests {
         let actions = [
             "file.close",
             "ui.quit",
+            "layer.copyContent",
+            "layer.pasteContent",
             "ui.manipulator.toggle",
             "ui.manipulator.grow",
             "ui.manipulator.shrink",
@@ -1086,6 +1085,44 @@ mod tests {
                 assert_eq!(keys.map.holder(&parse(key).unwrap()), Some(CommandRef::new(saved)), "{action} on {platform:?}");
                 assert!(conflict(&keys, binding(saved)).is_none(), "{action} on {platform:?}");
                 assert!(keys.hint(action).is_none(), "{action} on {platform:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn content_shortcuts_preserve_legacy_and_saved_bindings_on_both_platforms() {
+        for (platform, modifiers) in [
+            (Platform::Mac, Modifiers::MAC_CMD | Modifiers::COMMAND | Modifiers::ALT),
+            (Platform::Windows, Modifiers::CTRL | Modifiers::COMMAND | Modifiers::SHIFT),
+        ] {
+            let mut keys = Bindings::default();
+            keys.sync(&Keymap::new(), platform);
+            let primary = if platform.is_mac() { Modifiers::MAC_CMD | Modifiers::COMMAND } else { Modifiers::CTRL | Modifiers::COMMAND };
+            for (key, content, legacy, mac_shortcut, other_shortcut) in [
+                (K::C, "layer.copyContent", "layer.copy", "Ctrl+Alt+C", "Ctrl+Shift+C"),
+                (K::V, "layer.pasteContent", "layer.paste", "Ctrl+Alt+V", "Ctrl+Shift+V"),
+            ] {
+                assert_eq!(command_for(&keys, key, modifiers, platform).as_deref(), Some(content), "{platform:?}");
+                assert_eq!(command_for(&keys, key, primary, platform).as_deref(), Some(legacy), "{platform:?}");
+
+                let shortcut = if platform.is_mac() { mac_shortcut } else { other_shortcut };
+                assert_eq!(default_for(binding(content), platform), Some(shortcut));
+                let saved = Keymap::from([("viewport.frameSelection".into(), shortcut.into()), (content.into(), "K".into())]);
+                keys.sync(&saved, platform);
+                assert_eq!(command_for(&keys, key, modifiers, platform).as_deref(), Some("viewport.frameSelection"), "{platform:?}");
+                assert_eq!(command_for(&keys, K::K, Modifiers::NONE, platform).as_deref(), Some(content), "{platform:?}");
+
+                keys.sync(&Keymap::new(), platform);
+                let saved = Keymap::from([("viewport.frameSelection".into(), shortcut.into())]);
+                keys.sync(&saved, platform);
+                assert_eq!(command_for(&keys, key, modifiers, platform).as_deref(), Some("viewport.frameSelection"), "{platform:?}");
+                assert!(keys.hint(content).is_none());
+
+                let saved = Keymap::from([(legacy.into(), shortcut.into())]);
+                keys.sync(&saved, platform);
+                assert_eq!(command_for(&keys, key, modifiers, platform).as_deref(), Some(legacy), "{platform:?}");
+                assert!(keys.hint(content).is_none());
+                keys.sync(&Keymap::new(), platform);
             }
         }
     }

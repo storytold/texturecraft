@@ -9,7 +9,7 @@ use craft::ui::contract::Entry;
 use craft::ui::menu::MenuRow;
 use egui::{Context, Rect};
 use serde_json::{Value, json};
-use texturecraft_engine::core::{Channel, ChannelBlend, Effect, EffectKind, Layer, LayerId};
+use texturecraft_engine::core::{Channel, ChannelBlend, Effect, EffectKind, Layer, LayerId, LayerKind};
 
 use super::events::toggle_solo;
 use super::tree::LayerKey;
@@ -45,6 +45,8 @@ const UI_BLEND_ALL: &str = "ui.blendAll";
 const UI_BLEND_COPY: &str = "ui.blendCopy";
 const UI_BLEND_PASTE: &str = "ui.blendPaste";
 const UI_RENAME_EFFECT: &str = "ui.renameEffect";
+const COPY_LAYER_CONTENT: &str = "layer.copyContent";
+const PASTE_LAYER_CONTENT: &str = "layer.pasteContent";
 
 /// The wells of Add mask's White and Black items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,6 +300,12 @@ fn layer_rows(app: &TextureCraftApp, layer: &Layer, content_thumbnail: bool) -> 
     rows.push(plain(app, "Cut layer(s)", "layer.cut", true));
     rows.push(plain(app, "Copy layer(s)", "layer.copy", true));
     rows.push(plain(app, "Paste layer(s)", "layer.paste", crate::menus::enabled(app, "layer.paste")));
+    let copy_content = app.session.check_copy_layer_content(layer.id).is_ok();
+    let paste_content = app.session.has_copied_layer_content()
+        && matches!(layer.kind, LayerKind::Paint | LayerKind::Fill(_))
+        && app.session.check_replace_content_anchors(layer.id).is_ok();
+    rows.push(plain(app, "Copy paint and effects only", COPY_LAYER_CONTENT, copy_content));
+    rows.push(plain(app, "Paste paint and effects only", PASTE_LAYER_CONTENT, paste_content));
     let has_content_stack = project.content_layer(layer.id).is_some_and(|owner| !owner.is_group());
     let paste_effect = if content_thumbnail {
         let compatible =
@@ -518,6 +526,14 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
         #[cfg(not(target_arch = "wasm32"))]
         UI_EXPORT_MASK => export_mask_file(app, &layer),
         UI_COPY_MASK_IMAGE => copy_mask(app, ctx, id),
+        COPY_LAYER_CONTENT => {
+            if app.run(base, json!({"layer": id.0})).is_some() {
+                ctx.copy_text(layer.name.clone());
+            }
+        }
+        PASTE_LAYER_CONTENT => {
+            app.run(base, json!({"layer": id.0}));
+        }
         _ => {
             // Deleting, duplicating and grouping act on every selected row when the clicked one is among them
             let batch = matches!(base, "layer.remove" | "layer.duplicate" | "layer.group");

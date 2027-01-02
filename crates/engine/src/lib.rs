@@ -25,6 +25,7 @@ pub mod camera_cmds;
 pub mod color_selection_cmds;
 pub mod commands;
 pub mod composite_device;
+mod content_clipboard;
 mod copied_mask;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod copy_claim;
