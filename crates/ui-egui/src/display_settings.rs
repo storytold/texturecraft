@@ -103,6 +103,21 @@ fn slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f6
     field.show(ui).value().map(|edited| *edited as f32)
 }
 
+/// Keep typed edits local until commit so a reset can discard an unfinished value.
+/// Pointer and keyboard steps on the track still apply immediately.
+fn effect_slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f64>, enabled: bool, tip: Option<&'static str>) -> Option<f32> {
+    let mut field = SliderField::new(tr(label), Bind::given(f64::from(shown)), range)
+        .typed_decimals(2)
+        .field_decimals(FieldDecimals::Fixed(2))
+        .commit_typed(true)
+        .enabled(enabled);
+    if let Some(tip) = tip {
+        field = field.tooltip(tr(tip));
+    }
+
+    field.show(ui).value().map(|edited| *edited as f32)
+}
+
 /// A percent row over a fraction (0..1) shown as 0..100: the edited fraction
 fn percent(ui: &mut Ui, label: &'static str, fraction: f32, enabled: bool) -> Option<f32> {
     let mut value = f64::from(fraction) * 100.0;
@@ -288,7 +303,9 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
     let display = app.session.doc.project.display.clone();
     let fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.vignette, d.sharpen, d.grain);
     let defaults = DisplaySettings::default();
-    let changed = fields(&display) != fields(&defaults);
+    let rendering = app.ui.mode == crate::state::Mode::Rendering;
+    let changed =
+        fields(&display) != fields(&defaults) || (!rendering && (display.glow != defaults.glow || display.color_correction != defaults.color_correction));
     let mut reset = false;
     let _ = Section::new(tr("Post effects"))
         .initially_open(false)
@@ -300,9 +317,61 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
                 set(app, json!({"postEffects": on}));
             }
             let on = display.post_effects;
-            if let Some(glow) = slider(ui, "Glow", display.bloom, 0.0..=1.0, 2, on, Some("Bright areas bleed light into their surroundings")) {
-                set(app, json!({"bloom": glow}));
-            }
+            ui.push_id((app.session.project_id, rendering), |ui| {
+                let mut glow = display.glow;
+                let mut bloom = display.bloom;
+                if rendering {
+                    craft::ui::display::Text::new(tr("The glow switch, threshold, falloff and color correction apply only to the 3D material view.")).show(ui);
+                } else if let Some(value) = checkbox(ui, "Enable glow", glow.enabled, on, None) {
+                    glow.enabled = value;
+                }
+                let enabled = on && (rendering || glow.enabled);
+                if let Some(value) = effect_slider(ui, "Glow", bloom, 0.0..=1.0, enabled, Some("Bright areas bleed light into their surroundings")) {
+                    bloom = value;
+                }
+                if !rendering {
+                    if let Some(value) = effect_slider(ui, "Glow threshold", glow.threshold, 0.0..=16.0, enabled, Some("Minimum brightness after exposure")) {
+                        glow.threshold = value;
+                    }
+                    if let Some(value) =
+                        effect_slider(ui, "Glow falloff", glow.falloff, 0.0..=1.0, enabled, Some("Higher values keep the glow closer to bright areas"))
+                    {
+                        glow.falloff = value;
+                    }
+                    if Button::new(tr("Reset glow")).enabled(on).show(ui).clicked() {
+                        glow = defaults.glow;
+                        bloom = defaults.bloom;
+                    }
+                }
+                if glow != display.glow || bloom != display.bloom {
+                    set(app, json!({"glow": glow, "bloom": bloom}));
+                }
+                if rendering {
+                    return;
+                }
+                let mut color = display.color_correction;
+                if let Some(value) = checkbox(ui, "Color correction", color.enabled, on, None) {
+                    color.enabled = value;
+                }
+                for (name, field, range) in [
+                    ("Contrast", &mut color.contrast, 0.0..=2.0),
+                    ("Brightness", &mut color.brightness, -1.0..=1.0),
+                    ("Saturation", &mut color.saturation, 0.0..=2.0),
+                    ("Temperature", &mut color.temperature, -1.0..=1.0),
+                    ("Tint", &mut color.tint, -1.0..=1.0),
+                    ("Gamma", &mut color.gamma, 0.1..=4.0),
+                ] {
+                    if let Some(value) = effect_slider(ui, name, *field, range, on && color.enabled, None) {
+                        *field = value;
+                    }
+                }
+                if Button::new(tr("Reset color correction")).enabled(on).show(ui).clicked() {
+                    color = defaults.color_correction;
+                }
+                if color != display.color_correction {
+                    set(app, json!({"colorCorrection": color}));
+                }
+            });
             if let Some(vignette) = slider(ui, "Vignette", display.vignette, 0.0..=1.0, 2, on, Some("Darkens the corners of the view")) {
                 set(app, json!({"vignette": vignette}));
             }
@@ -315,7 +384,12 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
         });
     if reset {
         let (post_effects, bloom, vignette, sharpen, grain) = fields(&defaults);
-        set(app, json!({"postEffects": post_effects, "bloom": bloom, "vignette": vignette, "sharpen": sharpen, "grain": grain}));
+        let mut changes = json!({"postEffects": post_effects, "bloom": bloom, "vignette": vignette, "sharpen": sharpen, "grain": grain});
+        if !rendering {
+            changes["glow"] = json!(defaults.glow);
+            changes["colorCorrection"] = json!(defaults.color_correction);
+        }
+        set(app, changes);
     }
 }
 

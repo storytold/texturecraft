@@ -8,6 +8,8 @@ struct Post {
     c: vec4<f32>, // depth of field (fx.wgsl): x circle of confusion at infinity (pixels), y focus depth, z largest circle radius (pixels), w accumulation sample
     d: vec4<f32>, // subsurface blur (fx.wgsl): xyz mean free path per channel (world units), w pixels per world unit at depth 1
     e: vec4<f32>, // x orthographic camera, y accumulation sample, z hover tint opacity for the scattering composite, w -
+    correction: vec4<f32>, // contrast, brightness, saturation, inverse gamma
+    balance: vec4<f32>, // temperature, tint, color correction enabled, glow carried from the next level
     back_top: vec4<f32>, // rgb background color at the top of the view (linear), a -
     back_bottom: vec4<f32>, // rgb background color at the bottom of the view (linear), a -
 };
@@ -60,6 +62,17 @@ fn hash12(p: vec2<f32>) -> f32 {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+// Opposing red/blue and green/magenta gains in stops, then contrast about middle gray
+fn correct_color(color: vec3<f32>) -> vec3<f32> {
+    let temperature = post.balance.x;
+    let tint = post.balance.y;
+    let gain = exp2(vec3<f32>(temperature + tint * 0.5, -tint, -temperature + tint * 0.5));
+    let adjusted = (color * gain - 0.18) * post.correction.x + 0.18 + post.correction.y;
+    let luma = dot(adjusted, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let saturated = mix(vec3<f32>(luma), adjusted, post.correction.z);
+    return pow(max(saturated, vec3<f32>(0.0)), vec3<f32>(post.correction.w));
+}
+
 @fragment
 fn fs_post(i: FsOut) -> @location(0) vec4<f32> {
     var col: vec3<f32>;
@@ -77,6 +90,9 @@ fn fs_post(i: FsOut) -> @location(0) vec4<f32> {
         let t = 1.0 / vec2<f32>(textureDimensions(src));
         let blur = (shade_px(i.uv + vec2<f32>(t.x, 0.0)) + shade_px(i.uv - vec2<f32>(t.x, 0.0)) + shade_px(i.uv + vec2<f32>(0.0, t.y)) + shade_px(i.uv - vec2<f32>(0.0, t.y))) * 0.25;
         col = max(col + (shade_px(i.uv) - blur) * post.b.y * 2.0, vec3<f32>(0.0));
+    }
+    if (post.balance.z > 0.5) {
+        col = correct_color(col);
     }
     if (post.b.x > 0.0) {
         let q = length(i.uv * 2.0 - 1.0) * 0.70710678;
@@ -135,5 +151,5 @@ fn fs_bloom_up(i: FsOut) -> @location(0) vec4<f32> {
     s += textureSampleLevel(src, src_samp, uv - h, 0.0).rgb * 2.0;
     s += textureSampleLevel(src, src_samp, uv + vec2<f32>(h.x, -h.y), 0.0).rgb * 2.0;
     s += textureSampleLevel(src, src_samp, uv - vec2<f32>(h.x, -h.y), 0.0).rgb * 2.0;
-    return vec4<f32>(s / 12.0, 1.0);
+    return vec4<f32>(s * (post.balance.w / 12.0), 1.0);
 }
