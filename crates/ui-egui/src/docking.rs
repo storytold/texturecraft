@@ -822,8 +822,8 @@ fn panel_content(app: &mut TextureCraftApp, ui: &mut Ui, panel: Panel, jumped: &
         Panel::Tools => crate::toolbar::tool_shelf(app, ui),
 
         // The dock group scrolls these two, under their pinned strip
-        Panel::Display => crate::display_settings::body(app, ui, jumped.display.as_ref()),
-        Panel::Shader => crate::shader_settings::body(app, ui, jumped.shader.as_ref()),
+        Panel::Display => crate::control_look::plain_panel(ui, |ui| crate::display_settings::body(app, ui, jumped.display.as_ref())),
+        Panel::Shader => crate::control_look::plain_panel(ui, |ui| crate::shader_settings::body(app, ui, jumped.shader.as_ref())),
         // Each of these panels owns its scroll area
         Panel::History => crate::history_panel::body(app, ui),
         Panel::Log => crate::log_panel::body(app, ui),

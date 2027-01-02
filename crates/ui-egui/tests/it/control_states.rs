@@ -9,10 +9,11 @@ use texturecraft_ui_egui::TextureCraftApp;
 const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 960.0);
 
 /// Frames for the first layout and fonts to settle, and for a click or a key to land
-const STARTUP_FRAMES: usize = 4;
-const SETTLE_FRAMES: usize = 3;
+pub(super) const STARTUP_FRAMES: usize = 4;
+pub(super) const SETTLE_FRAMES: usize = 3;
 
-fn app() -> Harness<'static, TextureCraftApp> {
+/// The sample app in English (a first run would speak the system's language), its first frames run
+pub(super) fn app() -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
     let mut harness = Harness::builder()
         .with_size(WINDOW_SIZE)

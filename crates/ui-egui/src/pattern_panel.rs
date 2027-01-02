@@ -13,7 +13,7 @@ use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::layout::RowAlign;
 use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
-use craft::ui::runtime::env::Label;
+use craft::ui::runtime::env::{Label, UnitKind};
 use craft::ui::sections::DropAction;
 use craft::ui::sections::Section;
 use craft::ui::value_drag::AngleDial;
@@ -194,9 +194,11 @@ fn angle(ui: &mut Ui, edits: &mut TileEdits, label: &'static str, key: &str, deg
     let slider = Field::new(label)
         .trailing(|ui, _| dial = AngleDial::new(Bind::given(f64::from(degrees))).label(label).range(0.0..=360.0).show(ui).events)
         .show(ui, |ui, _| {
+            // Whole degrees with the degree sign ("45°")
             SliderField::new(label, Bind::given(f64::from(degrees)), 0.0..=360.0)
                 .layout(SliderFieldLayout::Inline)
                 .step(1.0)
+                .unit_kind(UnitKind::Degrees)
                 .field_decimals(FieldDecimals::Fixed(0))
                 .show(ui)
                 .edit
