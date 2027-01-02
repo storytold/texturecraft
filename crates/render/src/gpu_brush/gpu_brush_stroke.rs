@@ -147,8 +147,7 @@ impl GpuBrushStroke {
             let reach = Vec2::splat(radius * Stamp::PLANAR_RADIUS_SCALE);
             let lower = (center - reach).max(Vec2::new(clip[0], clip[1]));
             let upper = (center + reach).min(Vec2::new(clip[2], clip[3]));
-            let touched: Tiles = covered_tiles(lower, upper, size).collect();
-            batch.push(dab, touched, stamp.source);
+            batch.push_uv(dab, covered_tiles(lower, upper, size), stamp.source);
         }
 
         batch.paint(self, true)
