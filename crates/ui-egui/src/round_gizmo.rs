@@ -318,6 +318,10 @@ impl Gizmo for RoundGizmo {
         RoundGizmo::shown(app, space.view.rect)
     }
 
+    fn placement_target(&self) -> MoveOnModel {
+        self.target
+    }
+
     /// The centre square, the arrows, the size handles and the rings that are not seen edge on; where rings cross, the one whose centre is nearer
     fn handles(&self) -> Vec<(RoundGrab, HitShape, HitPriority)> {
         let mut handles = vec![(RoundGrab::Slide, center_square(self.center), DOT_RANK)];
@@ -656,6 +660,119 @@ pub(crate) mod tests {
     /// Whether a projector drag is under way
     fn round_dragging(harness: &egui_kittest::Harness<'_, TextureCraftApp>) -> bool {
         crate::frame_gizmo::tests::frame_dragging(harness)
+    }
+
+    fn run_live_command(harness: &mut egui_kittest::Harness<'_, TextureCraftApp>, id: &str, params: Value) {
+        let ctx = harness.ctx.clone();
+        let reply = crate::control::handle(harness.state_mut(), &ctx, "command.run", &json!({"id": id, "params": params}));
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+
+    #[test]
+    fn mirroring_during_a_size_drag_preserves_the_mirror_and_both_undo_steps() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("spherical");
+        let before_drag = projection(&harness, layer);
+        let steps = harness.state().session.history_labels().len();
+        let scaling = gizmo(&harness);
+        let dot = scaling.sizes.iter().find(|size| size.axes == [true; 3]).unwrap().at;
+        let to = scaling.center + (dot - scaling.center) * 1.5;
+        assert_eq!(grab_at(&scaling, dot), Some(RoundGrab::Size([true; 3])));
+        press_and_move(&mut harness, dot, to, Modifiers::NONE);
+        let before_mirror = projection(&harness, layer);
+        assert!(round_dragging(&harness));
+        assert_ne!(before_mirror, before_drag);
+        assert_eq!(harness.state().session.history_labels().len(), steps + 1);
+
+        run_live_command(&mut harness, "layer.fill.mirrorAxis", json!({"layer": layer.0, "axis": "x", "mirrored": false}));
+        assert!(round_dragging(&harness), "an unchanged mirror state leaves the press held");
+        assert_eq!(harness.state().session.history_labels().len(), steps + 1);
+
+        run_live_command(&mut harness, "layer.fill.mirrorAxis", json!({"layer": layer.0, "axis": "x", "mirrored": true}));
+        let mirrored = projection(&harness, layer);
+        assert!(projector_and_offset(&mirrored).0.scale[0].is_sign_negative());
+        let after = to + (dot - scaling.center) * 0.2;
+        harness.event(egui::Event::PointerMoved(after));
+        harness.run_steps(1);
+        harness.event(egui::Event::PointerButton { pos: after, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        harness.run_steps(2);
+
+        assert!(!round_dragging(&harness));
+        assert_eq!(projection(&harness, layer), mirrored, "the held size handle cannot overwrite the mirror");
+        assert_eq!(harness.state().session.history_labels().len(), steps + 2);
+        run_live_command(&mut harness, "edit.undo", json!({}));
+        assert_eq!(projection(&harness, layer), before_mirror);
+        run_live_command(&mut harness, "edit.undo", json!({}));
+        assert_eq!(projection(&harness, layer), before_drag);
+        run_live_command(&mut harness, "edit.redo", json!({}));
+        run_live_command(&mut harness, "edit.redo", json!({}));
+        assert_eq!(projection(&harness, layer), mirrored);
+    }
+
+    #[test]
+    fn resetting_placement_only_ends_a_drag_on_the_reset_fill() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("spherical");
+        let other = harness.state_mut().run("layer.add.fill", json!({})).unwrap()["layer"].as_u64().unwrap();
+        harness.state_mut().run("layer.fill.projection", json!({"layer": other, "projection": "spherical", "offset": [0.1, 0.0, 0.0]})).unwrap();
+        harness.state_mut().run("layer.select", json!({"layer": layer.0})).unwrap();
+        harness.run_steps(2);
+        let center = gizmo(&harness).center;
+        let to = center + vec2(40.0, 0.0);
+        press_and_move(&mut harness, center, to, Modifiers::NONE);
+        let slid = projection(&harness, layer);
+        assert!(round_dragging(&harness));
+        assert_ne!(projector_and_offset(&slid).1, [0.0; 3]);
+
+        run_live_command(&mut harness, "layer.fill.resetPlacement", json!({"layer": other}));
+        assert_eq!(projector_and_offset(&projection(&harness, LayerId(other))).1, [0.0; 3]);
+        assert_eq!(projection(&harness, layer), slid);
+        assert!(round_dragging(&harness), "resetting the other fill leaves the press held");
+
+        run_live_command(&mut harness, "layer.fill.resetPlacement", json!({}));
+        let reset = projection(&harness, layer);
+        let after = to + vec2(20.0, 0.0);
+        harness.event(egui::Event::PointerMoved(after));
+        harness.run_steps(1);
+        harness.event(egui::Event::PointerButton { pos: after, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        harness.run_steps(2);
+
+        assert_eq!(projector_and_offset(&reset).1, [0.0; 3]);
+        assert_eq!(projection(&harness, layer), reset, "the former drag cannot put the offset back");
+    }
+
+    #[test]
+    fn resetting_the_held_projection_survives_selecting_away_and_back_in_one_batch() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut harness, layer) = fill_app("spherical");
+        let other = harness.state_mut().run("layer.add.fill", json!({})).unwrap()["layer"].as_u64().unwrap();
+        run_live_command(&mut harness, "layer.select", json!({"layer": layer.0}));
+        harness.run_steps(2);
+        let center = gizmo(&harness).center;
+        let to = center + vec2(40.0, 0.0);
+        press_and_move(&mut harness, center, to, Modifiers::NONE);
+        let slid = projection(&harness, layer);
+        assert!(round_dragging(&harness));
+        assert_ne!(projector_and_offset(&slid).1, [0.0; 3]);
+
+        // The running app drains control requests in order before the next view can see the intermediate selection
+        run_live_command(&mut harness, "layer.select", json!({"layer": other}));
+        assert_eq!(harness.state().session.selected_layer(), Some(LayerId(other)));
+        run_live_command(&mut harness, "layer.fill.resetPlacement", json!({"layer": layer.0}));
+        let reset = projection(&harness, layer);
+        assert_ne!(reset, slid);
+        assert_eq!(projector_and_offset(&reset).1, [0.0; 3]);
+        run_live_command(&mut harness, "layer.select", json!({"layer": layer.0}));
+        assert_eq!(harness.state().session.selected_layer(), Some(layer));
+
+        let after = to + vec2(20.0, 0.0);
+        harness.event(egui::Event::PointerMoved(after));
+        harness.run_steps(1);
+        assert!(!round_dragging(&harness));
+        assert_eq!(projection(&harness, layer), reset, "continued movement cannot undo the reset");
+        harness.event(egui::Event::PointerButton { pos: after, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        harness.run_steps(2);
+        assert_eq!(projection(&harness, layer), reset, "releasing the old press cannot overwrite its reset");
     }
 
     /// Losing the focus mid-drag (Alt+Tab) ends a projector drag as a release does: one undo step, and moves after it (egui still has the button down) leave the projector alone

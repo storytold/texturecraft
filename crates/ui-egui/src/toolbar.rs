@@ -60,8 +60,9 @@ pub(crate) fn paint_bar(app: &mut TextureCraftApp, ui: &mut Ui) {
         } else if tool_usable {
             tool_controls(app, ui);
         }
+        let placement_controls = warp_target.is_none() && warp_toolbar::placement_controls(app, ui);
 
-        if warp_target.is_some() || tool_usable {
+        if warp_target.is_some() || tool_usable || placement_controls {
             Divider::vertical().show(ui);
         }
         view_buttons(app, ui);

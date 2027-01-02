@@ -333,9 +333,21 @@ fn panic_hunt_frames_and_transforms() {
     }
 
     for target in &targets {
-        for command in ["layer.fill.resetFrame", "layer.fill.resetProjection"] {
-            let _ = execute(&mut s, command, target);
-            s.update();
+        for command in ["layer.fill.resetFrame", "layer.fill.resetProjection", "layer.fill.resetPlacement"] {
+            hunt_refused_changes_nothing(&mut s, command, target);
+        }
+        for value in &hostile_values {
+            let mut params = target.clone();
+            params["axis"] = value.clone();
+            params["mirrored"] = json!(true);
+            hunt_refused_changes_nothing(&mut s, "layer.fill.mirrorAxis", &params);
+        }
+        let mut params = target.clone();
+        params["axis"] = json!("x");
+        hunt_refused_changes_nothing(&mut s, "layer.fill.mirrorAxis", &params);
+        for value in &hostile_values {
+            params["mirrored"] = value.clone();
+            hunt_refused_changes_nothing(&mut s, "layer.fill.mirrorAxis", &params);
         }
     }
 

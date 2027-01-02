@@ -3,22 +3,30 @@
 use texturecraft_core::{Decal, Projection, Projector, Source};
 use texturecraft_geom::glam::{EulerRot, Mat3, Vec3};
 
-use crate::frame_placement::culling_folds;
+use crate::frame_placement::planar_culling_folds;
 use crate::pattern::{DEPTH_FADE_START, frame_uv_from_corner, mesh_frame, nonzero_stretch, projector_stretch};
 
 /// Place an axis planar on a mesh within `bounds` while keeping its sampling and culling.
-/// See [`culling_folds`] for when culling prevents placement.
+/// See [`planar_culling_folds`] for when culling prevents placement.
 pub fn placed_from_axis(proj: &Projection, bounds: (Vec3, Vec3)) -> Option<Projection> {
     let Projection::Planar { scale, axis, offset, uv, projector, placed: None } = proj else { return None };
 
-    if !culling_folds(projector) {
+    if !planar_culling_folds(projector) {
         return None;
     }
 
-    let frame = axis_frame(*scale, *axis, Vec3::from(*offset), projector, bounds)?;
+    let stretch = projector_stretch(projector);
+    let signs = stretch.signum();
+    let geometry = Projector { scale: stretch.abs().to_array(), ..*projector };
+    let frame = axis_frame(*scale, *axis, Vec3::from(*offset) * signs, &geometry, bounds)?;
 
-    // The frame carries rotation and scale while the projected rectangle keeps axis coverage
-    let projector = Projector { rotation: [0.0; 3], scale: [1.0; 3], ignore_image_alpha: true, ..*projector };
+    // Keep the signs in the frame's across, up and outward axes
+    let scale_signs = match axis {
+        0 => [signs.z, signs.y, signs.x],
+        1 => [signs.x, signs.z, signs.y],
+        _ => signs.to_array(),
+    };
+    let projector = Projector { rotation: [0.0; 3], scale: scale_signs, ignore_image_alpha: true, ..*projector };
 
     // An axis planar turns its image round the top left, a frame round its centre
     let uv = frame_uv_from_corner(uv);
@@ -99,7 +107,9 @@ mod tests {
         let center = (lo + hi) * 0.5;
         let radius = (hi - lo).length() * 0.5;
         for axis in 0..3 {
-            for (rotation, stretch) in [([0.0; 3], [1.0; 3]), ([20.0, -35.0, 50.0], [1.5, 0.7, 2.0])] {
+            for (rotation, stretch) in
+                [([0.0; 3], [1.0; 3]), ([20.0, -35.0, 50.0], [1.5, 0.7, 2.0]), ([20.0, -35.0, 50.0], [-1.5, 0.7, 2.0]), ([20.0, -35.0, 50.0], [1.5, 0.7, -2.0])]
+            {
                 for crop in [ShapeCrop::ExtendsOutside, ShapeCrop::Cropped] {
                     let projector = Projector { rotation, scale: stretch, crop, ..Projector::default() };
                     let uv = UvTransform { tiling: [2.0, 3.0], rotation: 30.0, offset: [0.1, -0.2] };
@@ -133,7 +143,7 @@ mod tests {
             let projector = Projector { scale: stretch, backface, ..Projector::default() };
             let axis_planar = Projection::Planar { scale: 1.0, axis: 2, offset: [0.0; 3], uv: UvTransform::default(), projector, placed: None };
             let Some(placed) = placed_from_axis(&axis_planar, (lo, hi)) else {
-                assert!(!culling_folds(&projector), "{stretch:?}: only a stretch culling cannot keep stays unplaced");
+                assert!(!planar_culling_folds(&projector), "{stretch:?}: only a stretch culling cannot keep stays unplaced");
                 continue;
             };
 

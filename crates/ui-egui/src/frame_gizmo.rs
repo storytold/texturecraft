@@ -15,6 +15,7 @@ use texturecraft_engine::core::{Decal, EffectKind, Fill, LayerId, LayerKind, Pro
 use texturecraft_engine::geom::glam::{Vec2, Vec3};
 
 use crate::TextureCraftApp;
+use crate::move_on_model::MoveOnModel;
 use crate::projection_gizmo::Gizmo;
 // PLAN: the shaft widths stay read from theme.rs (the sheet drops `SHAFT_*` here): `ring_open` measures a ring against the width it is drawn at, and no theme token names a shaft width
 use crate::theme::{SHAFT_HALO_EXTRA_WIDTH, SHAFT_WIDTH};
@@ -431,6 +432,10 @@ impl Gizmo for FrameGizmo {
 
     fn of(app: &TextureCraftApp, space: &CanvasSpace) -> Option<FrameGizmo> {
         FrameGizmo::shown(app, space)
+    }
+
+    fn placement_target(&self) -> MoveOnModel {
+        MoveOnModel { layer: self.layer, effect: self.effect }
     }
 
     fn handles(&self) -> Vec<(FrameGrab, HitShape, HitPriority)> {

@@ -6,7 +6,7 @@ mod gizmo;
 pub(crate) mod shown_gizmo;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use craft::behavior::{CancelReason, GesturePhase, Metrics, PartKey, PointerButton, PressPhase, Sense};
@@ -15,12 +15,15 @@ use craft::theme::Variant;
 use craft::ui::canvas::{CanvasSpace, ToolHost};
 use craft::ui::contract::{Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Show as _};
 use craft::ui::primitives::cancel_press_of;
+use craft::ui::runtime::memory::with_shown;
 use craft::ui::style::{ComponentStyle, StyleCx};
 use egui::{Pos2, Rect, Response, Ui, Vec2};
 use serde_json::json;
+use texturecraft_engine::core::{EffectKind, LayerKind, Projection};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
+use crate::move_on_model::MoveOnModel;
 
 pub(crate) use gizmo::Gizmo;
 pub(crate) use shown_gizmo::show;
@@ -123,6 +126,14 @@ struct Held<G: Gizmo> {
     grab: G::Grab,
     from: Pos2,
     opened: Arc<AtomicBool>,
+}
+
+/// The host can observe the held target but cannot extend the press slot's lifetime.
+#[derive(Clone)]
+struct HeldPlacement {
+    target: MoveOnModel,
+    mesh: u64,
+    press: Weak<AtomicBool>,
 }
 
 /// The press slot: `Some` once the press became a drag; a press within slop holds nothing, so a click with no drag
@@ -264,6 +275,8 @@ impl<G: Gizmo> Component for GizmoHandles<'_, G> {
         }
 
         self.report.opened = held.as_ref().map(|drag| Arc::clone(&drag.opened)).or(opened_before);
+        *cx.memory::<Option<HeldPlacement>>() =
+            held.as_ref().map(|drag| HeldPlacement { target: drag.start.placement_target(), mesh: drag.mesh, press: Arc::downgrade(&drag.opened) });
         *cx.press_slot::<DragSlot<G>>() = held.map(|drag| DragSlot(Some(drag)));
     }
 
@@ -345,14 +358,62 @@ fn restores(reason: CancelReason) -> bool {
     !reason.document_moved() && !matches!(reason, CancelReason::Blur | CancelReason::Unchanged)
 }
 
-/// Ends a drag on the gizmo before an Undo or Redo runs, so no later step of the drag merges into the step the Undo
-/// lands on; the drag keeps its edits (`CancelReason::HostChanged`). Does nothing with no drag held.
-// PLAN: chrome-w6's Undo and Redo route calls this before it undoes; `app.scene_canvas: Option<egui::Id>` is assumed
-// (viewport-w6 writes it beside `scene_space`, hub-state declares it)
-pub(crate) fn end_drag_before_undo(app: &TextureCraftApp, ctx: &egui::Context) {
-    if let Some(canvas) = app.scene_canvas
-        && ToolHost::controls_pressing(ctx, canvas)
-    {
+fn controls_pressing(app: &TextureCraftApp, ctx: &egui::Context) -> bool {
+    app.scene_canvas.is_some_and(|canvas| ToolHost::controls_pressing(ctx, canvas))
+}
+
+/// Ends a gizmo drag with `HostChanged`, keeping the edits already made as one undo step.
+pub(crate) fn end_drag(app: &TextureCraftApp, ctx: &egui::Context) {
+    if controls_pressing(app, ctx) {
         cancel_press_of(ctx, handles_id());
     }
+}
+
+fn held_placement_target(app: &TextureCraftApp, ctx: &egui::Context) -> Option<MoveOnModel> {
+    if !controls_pressing(app, ctx) {
+        return None;
+    }
+
+    let id = handles_id();
+    with_shown::<Option<HeldPlacement>, _>(ctx, id, id, |held| {
+        let held = held.as_ref().filter(|held| held.mesh == app.session.mesh_id)?;
+        held.press.upgrade().map(|_| held.target)
+    })
+}
+
+/// Read the effective layer or effect by its id, independently of selection or the effect's current owner.
+fn placement(app: &TextureCraftApp, target: MoveOnModel) -> Option<&Projection> {
+    let project = app.session.project();
+    if let Some(effect) = target.effect {
+        return match &project.effect(effect)?.1.kind {
+            EffectKind::Material(fill) => Some(&fill.projection),
+            EffectKind::Fill { projection, .. } => Some(projection),
+            _ => None,
+        };
+    }
+
+    let LayerKind::Fill(fill) = &project.layer(target.layer).ok()?.kind else { return None };
+    Some(&fill.projection)
+}
+
+/// Mirror and reset replace placement that a held handle would otherwise write back on its next update.
+pub(crate) fn run_placement_command<T, E>(
+    app: &mut TextureCraftApp,
+    ctx: &egui::Context,
+    id: &str,
+    run: impl FnOnce(&mut TextureCraftApp) -> Result<T, E>,
+) -> Result<T, E> {
+    let before = if matches!(id, "layer.fill.mirrorAxis" | "layer.fill.resetPlacement") {
+        held_placement_target(app, ctx).and_then(|target| placement(app, target).map(|projection| (target, projection.clone())))
+    } else {
+        None
+    };
+
+    let result = run(app)?;
+    if let Some((target, before)) = before
+        && placement(app, target).is_some_and(|projection| projection != &before)
+    {
+        end_drag(app, ctx);
+    }
+    Ok(result)
 }
