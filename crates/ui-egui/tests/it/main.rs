@@ -96,6 +96,7 @@ mod properties_scroll;
 mod rail;
 mod rename_anchor;
 mod render_placeholder;
+mod renderer_panel;
 mod reset_ui;
 mod resources_updater;
 mod sample_project;

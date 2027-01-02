@@ -385,7 +385,11 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         }
         "ui.mode.bake" => app.ui.mode = Mode::Baking,
         "ui.mode.paint" => app.ui.mode = Mode::Painting,
-        "ui.mode.render" => app.ui.mode = Mode::Rendering,
+        "ui.mode.render" => {
+            app.ui.mode = Mode::Rendering;
+            app.ui.sync_mode_dock();
+            crate::docking::open_panel(app, crate::docking::Panel::Renderer);
+        }
         TOGGLE_PANELS => {
             let _ = commands::fire(ctx, CommandRef::new(TOGGLE_PANELS), FireSource::Menu);
         }

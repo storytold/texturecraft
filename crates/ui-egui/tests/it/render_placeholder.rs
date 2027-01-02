@@ -8,7 +8,7 @@ use texturecraft_ui_egui::state::Mode;
 use crate::{BAKE_RESOLUTION, STARTUP_FRAMES, TEXTURE_RESOLUTION};
 
 #[test]
-fn the_rendering_card_puts_samples_and_bounces_side_by_side() {
+fn the_renderer_panel_puts_samples_and_bounces_side_by_side() {
     let session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1600.0, 960.0))
@@ -16,13 +16,14 @@ fn the_rendering_card_puts_samples_and_bounces_side_by_side() {
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     harness.state_mut().ui.prefs.language = "en".into();
     harness.run_steps(STARTUP_FRAMES);
-    harness.state_mut().ui.mode = Mode::Rendering;
+    let ctx = harness.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(harness.state_mut(), &ctx, "ui.mode.render");
     harness.run_steps(STARTUP_FRAMES);
 
-    let samples: Vec<egui::Rect> = harness.query_all_by_label("Samples").map(|node| node.rect()).collect();
-    let bounces: Vec<egui::Rect> = harness.query_all_by_label("Bounces").map(|node| node.rect()).collect();
+    let samples = harness.get_by_role_and_label(egui::Role::SpinButton, "Samples").rect();
+    let bounces = harness.get_by_role_and_label(egui::Role::SpinButton, "Bounces").rect();
     assert!(
-        samples.iter().any(|samples| bounces.iter().any(|bounces| samples.max.x <= bounces.min.x && samples.y_range().intersects(bounces.y_range()))),
+        samples.max.x <= bounces.min.x && samples.y_range().intersects(bounces.y_range()),
         "Bounces stands beside Samples on one line, clear of it: {samples:?} {bounces:?}"
     );
 }
