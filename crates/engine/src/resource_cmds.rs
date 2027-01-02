@@ -136,6 +136,15 @@ impl Session {
 
     /// Decode resources that are not decoded yet and forget removed ones (after undo, redo, load).
     pub fn sync_images(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let budget = texturecraft_formats::configured_ram_budget();
+        #[cfg(target_arch = "wasm32")]
+        let budget = u64::MAX;
+        self.sync_images_within(budget);
+    }
+
+    /// Rebuild the decoded cache only when each resource's encoded bytes and decode peak fit.
+    fn sync_images_within(&mut self, budget: u64) {
         self.images.retain(|name, _| self.doc.resources.contains_key(name));
         self.library_alphas.retain(|name| self.images.contains_key(name));
 
@@ -162,9 +171,18 @@ impl Session {
                 Some(&size) if size > 0 && bytes.starts_with(EXR_SIGNATURE) => {
                     let texels = u64::from(size) * u64::from(size);
                     let decoder_bytes = texels.saturating_mul(std::mem::size_of::<[f32; 4]>() as u64);
-                    texturecraft_formats::decode_cooked_image(bytes, [size; 2], decoder_bytes).or_else(|_| texturecraft_formats::decode_image(bytes))
+                    check_cooked_decode_budget(name, bytes, budget, [size; 2], decoder_bytes)
+                        .and_then(|()| {
+                            texturecraft_formats::decode_cooked_image(bytes, [size; 2], decoder_bytes)
+                                .map_err(|error| EngineError::Other(format!("resource {name}: {error}")))
+                        })
+                        .or_else(|_| {
+                            check_decode_budget(name, bytes, budget, 0)?;
+                            texturecraft_formats::decode_image(bytes).map_err(|error| EngineError::Other(format!("resource {name}: {error}")))
+                        })
                 }
-                _ => texturecraft_formats::decode_image(bytes),
+                _ => check_decode_budget(name, bytes, budget, 0)
+                    .and_then(|()| texturecraft_formats::decode_image(bytes).map_err(|error| EngineError::Other(format!("resource {name}: {error}")))),
             };
             match image {
                 Ok(image) => {
@@ -225,11 +243,26 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Reject the import before decoding if its file and overlapping pixel buffers exceed the allowance.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn check_decode_budget(file_name: &str, bytes: &[u8], budget: u64, following_bytes_per_texel: u64) -> Result<()> {
+    // OpenEXR fills a separate float-pixel buffer, then copies it into the
+    // image crate's output buffer. Both are live during that copy.
+    let following_bytes_per_texel =
+        if bytes.starts_with(EXR_SIGNATURE) { following_bytes_per_texel.max(size_of::<[f32; 4]>() as u64) } else { following_bytes_per_texel };
     let (_, peak) =
         texturecraft_formats::image_pixel_bytes(bytes, following_bytes_per_texel).map_err(|error| EngineError::Other(format!("{file_name}: {error}")))?;
     if budget.checked_sub(bytes.len() as u64).is_none_or(|left| peak > left) {
+        return Err(EngineError::Other(format!("{file_name}: decoded image exceeds Max RAM for file work")));
+    }
+
+    Ok(())
+}
+
+/// Check the encoded bytes, decoded output and bounded codec allocation for a linked EXR.
+fn check_cooked_decode_budget(file_name: &str, bytes: &[u8], budget: u64, size: [u32; 2], decoder_bytes: u64) -> Result<()> {
+    let texels = u64::from(size[0]) * u64::from(size[1]);
+    let output_bytes = texels.saturating_mul(std::mem::size_of::<[f32; 4]>() as u64);
+    let required = (bytes.len() as u64).saturating_add(decoder_bytes).saturating_add(output_bytes);
+    if required > budget {
         return Err(EngineError::Other(format!("{file_name}: decoded image exceeds Max RAM for file work")));
     }
 
@@ -555,6 +588,35 @@ mod tests {
     }
 
     #[test]
+    fn rebuilding_resource_images_checks_the_decode_peak_and_keeps_valid_pixels() {
+        let mut session = crate::sample_session(128, 32).unwrap();
+        let png = texturecraft_formats::gray16_png(4, 4, [0.5; 16].into_iter()).unwrap();
+        let working_set = png.len() as u64 + 16 * (size_of::<[f32; 4]>() + size_of::<u16>()) as u64;
+        session.doc.resources.insert("reopen.png".into(), Arc::new(png));
+
+        session.sync_images_within(working_set - 1);
+        assert!(!session.images.contains_key("reopen.png"), "an over-budget project image remains encoded");
+
+        session.sync_images_within(working_set);
+        let image = &session.images["reopen.png"];
+        assert_eq!((image.width, image.height), (4, 4));
+        assert!((image.rgba[0][0] - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn exr_decode_budget_accounts_for_the_live_decoder_float_buffer() {
+        let pixels = image::Rgba32FImage::from_pixel(4, 4, image::Rgba([0.25, 0.5, 0.75, 1.0]));
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba32F(pixels).write_to(&mut cursor, image::ImageFormat::OpenExr).unwrap();
+        let bytes = cursor.into_inner();
+        let pixel_bytes = 16 * size_of::<[f32; 4]>() as u64;
+        let budget = bytes.len() as u64 + pixel_bytes * 2;
+
+        assert!(check_decode_budget("rgba.exr", &bytes, budget - 1, 0).is_err(), "the decoder's float buffer overlaps the retained RGBA output");
+        assert!(check_decode_budget("rgba.exr", &bytes, budget, 0).is_ok(), "the exact encoded plus two-buffer budget is sufficient");
+    }
+
+    #[test]
     fn export_writes_the_imported_bytes() {
         let mut session = crate::sample_session(128, 32).unwrap();
         let bytes = texturecraft_formats::gray16_png(1, 1, [0.5].into_iter()).unwrap();
@@ -611,6 +673,26 @@ mod tests {
 
         std::fs::remove_file(&path).unwrap();
         assert_eq!(updated["updated"], json!([renamed]), "the renamed image reads its changed file again: {updated}");
+    }
+
+    #[test]
+    fn a_resource_update_rebuilds_the_previous_and_replacement_image_on_undo_and_redo() {
+        let path = std::env::temp_dir().join(format!("texturecraft-resource-history-{}.png", std::process::id()));
+        std::fs::write(&path, texturecraft_formats::gray16_png(1, 1, [0.25].into_iter()).unwrap()).unwrap();
+        let mut session = crate::sample_session(128, 32).unwrap();
+        let name = crate::execute(&mut session, "resource.import", &json!({"path": path.to_str().unwrap()})).unwrap()["name"].as_str().unwrap().to_string();
+        std::fs::write(&path, texturecraft_formats::gray16_png(1, 1, [0.75].into_iter()).unwrap()).unwrap();
+
+        crate::execute(&mut session, "resource.update", &json!({"names": [name]})).unwrap();
+        assert!(session.images[&name].rgba[0][0] > 0.7, "the updated image is decoded");
+
+        session.undo().unwrap();
+        assert!(session.images[&name].rgba[0][0] < 0.3, "undo rebuilds the prior encoded resource");
+
+        session.redo().unwrap();
+        assert!(session.images[&name].rgba[0][0] > 0.7, "redo rebuilds the replacement encoded resource");
+
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

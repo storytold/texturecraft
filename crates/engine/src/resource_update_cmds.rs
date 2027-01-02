@@ -120,8 +120,27 @@ impl Session {
             return Ok(Vec::new());
         }
 
-        let mut updated = Vec::new();
-        let result = self.edit(label, |session| {
+        type Replacement = (String, Option<std::sync::Arc<texturecraft_compose::ImageRes>>, bool);
+        let mut replaced = Vec::new();
+
+        // The document edit owns encoded resources. Restore the decoded entries too, even if
+        // the current RAM budget would prevent decoding the previous image again.
+        let restore = |session: &mut Self, replaced: &mut Vec<Replacement>| {
+            for (name, previous_image, was_library_alpha) in replaced.drain(..).rev() {
+                if was_library_alpha {
+                    session.library_alphas.insert(name.clone());
+                } else {
+                    session.library_alphas.remove(&name);
+                }
+                if let Some(image) = previous_image {
+                    session.images.insert(name, image);
+                } else {
+                    session.images.remove(&name);
+                }
+            }
+        };
+
+        let install = |session: &mut Self, replaced: &mut Vec<Replacement>| {
             let mut slots = std::collections::BTreeMap::new();
             for file in files {
                 if let Some(slot) = file.source.mesh_map {
@@ -129,16 +148,18 @@ impl Session {
                 }
 
                 let name = file.name;
-                if crate::fill_alpha::matches_saved_picture(&name, &file.image) {
+                let is_library_alpha = crate::fill_alpha::matches_saved_picture(&name, &file.image);
+                let image = crate::resource_cmds::decoded(file.image);
+                let was_library_alpha = session.library_alphas.contains(&name);
+                let previous_image = session.images.insert(name.clone(), image);
+                replaced.push((name.clone(), previous_image, was_library_alpha));
+                if is_library_alpha {
                     session.library_alphas.insert(name.clone());
                 } else {
                     session.library_alphas.remove(&name);
                 }
-
-                session.images.insert(name.clone(), crate::resource_cmds::decoded(file.image));
                 session.doc.resources.insert(name.clone(), std::sync::Arc::new(file.bytes));
-                session.doc.project.resource_sources.insert(name.clone(), file.source);
-                updated.push(name);
+                session.doc.project.resource_sources.insert(name, file.source);
             }
 
             for ((texture_set, map), matches) in slots {
@@ -148,18 +169,20 @@ impl Session {
                 }
             }
             Ok(())
-        });
+        };
 
-        if let Err(error) = result {
-            // The edit restored the encoded bytes, so rebuild any cache entries replaced before rollback
-            for name in &updated {
-                self.images.remove(name);
+        let result = self.edit(label, |session| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| install(session, &mut replaced))) {
+            Ok(result) => result,
+            Err(panic) => {
+                restore(session, &mut replaced);
+                std::panic::resume_unwind(panic);
             }
-            self.sync_images();
+        });
+        if let Err(error) = result {
+            restore(self, &mut replaced);
             return Err(error);
         }
-
-        Ok(updated)
+        Ok(replaced.into_iter().map(|(name, _, _)| name).collect())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -220,7 +243,7 @@ fn compare_with_file(
     }
 
     // A newer time alone is not a change: the file may have been saved again unchanged
-    let status = match file_matches(path, stored) {
+    let status = match file_matches("resource.status", path, stored) {
         Ok(true) => ResourceStatus::UpToDate,
         Ok(false) => ResourceStatus::Outdated,
         Err(error) => return (ResourceStatus::Missing, Some(error.to_string())),
@@ -238,14 +261,13 @@ fn compare_with_file(
 
 /// Compare without allocating a second copy of the resource. A file of the stored length is read to its end to detect I/O errors and growth.
 #[cfg(not(target_arch = "wasm32"))]
-fn file_matches(path: &std::path::Path, stored: &[u8]) -> Result<bool> {
+pub(crate) fn file_matches(cmd: &str, path: &std::path::Path, stored: &[u8]) -> Result<bool> {
     use std::io::{ErrorKind, Read};
 
-    const CMD: &str = "resource.status";
     const CHUNK_BYTES: usize = 32 * 1024;
-    let read_error = |error| bad(CMD, format!("cannot read {}: {error}", path.display()));
-    let grew = || bad(CMD, format!("{} grew while it was compared", path.display()));
-    let mut file = crate::resource_cmds::open_resource_file(CMD, path)?;
+    let read_error = |error| bad(cmd, format!("cannot read {}: {error}", path.display()));
+    let grew = || bad(cmd, format!("{} grew while it was compared", path.display()));
+    let mut file = crate::resource_cmds::open_resource_file(cmd, path)?;
     let len = file.metadata().map_err(read_error)?.len();
 
     // Another length is another file: nothing to read (growth only matters to a file that may match)
@@ -349,7 +371,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
 
     let mut failed = Vec::new();
     let files = selected.into_iter().filter_map(|(name, source, stored, decoded)| {
-        match crate::reloaded_file::ReloadedFile::read_changed(CMD, &name, &source, &stored, decoded) {
+        match crate::reloaded_file::ReloadedFile::read_changed(CMD, &name, &source, &stored, decoded, texturecraft_formats::configured_ram_budget()) {
             Ok(file) => file,
             Err(error) => {
                 failed.push(json!({"name": name, "error": error.to_string()}));
@@ -378,7 +400,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // A relinked mesh map file still feeds its mesh map
-    let mut file = crate::reloaded_file::ReloadedFile::read(CMD, name.clone(), path)?;
+    let mut file = crate::reloaded_file::ReloadedFile::read(CMD, name.clone(), path, texturecraft_formats::configured_ram_budget())?;
     file.source.mesh_map = s.doc.project.resource_sources.get(&name).and_then(|source| source.mesh_map);
     let path = file.source.path.clone();
     s.install_reloaded("Relink resource", std::iter::once(file))?;
@@ -394,4 +416,38 @@ fn update(_: &mut Session, _: &Value) -> Result<Value> {
 #[cfg(target_arch = "wasm32")]
 fn relink(_: &mut Session, _: &Value) -> Result<Value> {
     Err(bad("resource.relink", "file paths are not available in the browser"))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::reloaded_file::ReloadedFile;
+
+    #[test]
+    fn an_interrupted_resource_update_restores_the_original_cache_and_document() {
+        let mut session = crate::sample_session(128, 64).unwrap();
+        let bytes = texturecraft_formats::gray16_png(1, 1, [0.25].into_iter()).unwrap();
+        let name = session.import_resource_bytes("original.png", bytes).unwrap();
+        let image_before = session.images[&name].clone();
+        let bytes_before = session.doc.resources[&name].clone();
+        let steps_before = session.history_labels().len();
+
+        let bytes = texturecraft_formats::gray16_png(2, 2, [0.75; 4].into_iter()).unwrap();
+        let replacement = ReloadedFile {
+            name: name.clone(),
+            image: texturecraft_formats::decode_image(&bytes).unwrap(),
+            bytes,
+            source: ResourceSource { path: "replacement.png".into(), modified_ms: 0, mesh_map: None },
+        };
+        let files = std::iter::once(replacement).chain(std::iter::once_with(|| panic!("interrupted image stream")));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| session.install_reloaded("Test image reload", files)));
+
+        assert!(result.is_err());
+        assert!(Arc::ptr_eq(&session.images[&name], &image_before));
+        assert!(Arc::ptr_eq(&session.doc.resources[&name], &bytes_before));
+        assert!(!session.doc.project.resource_sources.contains_key(&name));
+        assert_eq!(session.history_labels().len(), steps_before);
+    }
 }
