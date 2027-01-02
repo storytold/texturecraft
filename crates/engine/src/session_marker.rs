@@ -27,7 +27,7 @@ impl SessionMarker {
     pub fn start(folder: &Path) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
 
-        std::fs::create_dir_all(folder)?;
+        crate::autosave_cmds::create_folder(folder)?;
         let started = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
         let id = format!("{:x}-{started:x}-{:x}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let path = folder.join(format!("{id}.{MARKER_EXT}"));
