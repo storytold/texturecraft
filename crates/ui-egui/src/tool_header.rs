@@ -1,14 +1,12 @@
 //! What only the equipped tool has, above the sections every brush tool shares: the quick mask note and the Clone,
 //! Smudge, Path and Geometry mask sections
 
-use craft::behavior::IconId;
 use craft::ui::buttons::Button;
 use craft::ui::choice::{Checkbox, Segmented};
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft::ui::display::{Icon, Shade, Text};
+use craft::ui::display::{Shade, Text};
 use craft::ui::form::{Field, FieldDecimals, SliderField};
 use craft::ui::layout_components::Row;
-use craft::ui::primitives::IconSpec;
 use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::style::TypeRole;
 use egui::Ui;
@@ -128,17 +126,70 @@ fn geometry_tool_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     let ts = project.locate(layer.id).map_or(app.session.ts(), |(ts, _, _)| ts);
     let (layer_id, masked) = (layer.id.0, layer.geometry_mask.is_some());
 
-    for part in texturecraft_engine::set_cmds::parts(&app.session, ts) {
-        let shown = layer.geometry_mask.as_ref().is_none_or(|mask| mask.contains(&part));
-        Row::new().show(ui, |ui, _| {
-            // The eye and the muted name both say a part is hidden, so colour is not the only sign
-            let (icon, state) = if shown { ("eye", tr("Shown")) } else { ("eye_off", tr("Hidden")) };
-            Icon::new(IconSpec::svg(IconId::new(icon))).label(state).show(ui);
-            Text::new(part.clone()).shade(if shown { Shade::Normal } else { Shade::Muted }).show(ui);
-        });
+    let selected = layer.id;
+    let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
+    let shown = |layer: &texturecraft_engine::core::Layer, part: &String| layer.geometry_mask.as_ref().is_none_or(|names| names.contains(part));
+    #[derive(Clone, Copy)]
+    enum MaskAction {
+        Toggle(usize),
+        Invert,
+        ShowAll,
     }
 
-    if Button::new(tr("Show on all parts")).enabled(masked).show(ui).clicked() {
-        app.run("layer.set", json!({"layer": layer_id, "geometryMask": null}));
+    let mut actions = Vec::new();
+    let mut record = |response: &egui::Response, action: MaskAction| {
+        // Each queued accessibility request is a separate edit and undo step, even when egui
+        // reports a single widget change. Pointer and keyboard actions have no event index.
+        let before = actions.len();
+        response.ctx.input(|input| {
+            for (index, event) in input.events.iter().enumerate() {
+                if let egui::Event::AccessKitActionRequest(request) = event
+                    && request.action == egui::accesskit::Action::Click
+                    && request.target_tree == egui::accesskit::TreeId::ROOT
+                    && request.target_node == response.id.accesskit_id()
+                {
+                    actions.push((index, action));
+                }
+            }
+        });
+        if actions.len() == before {
+            actions.push((usize::MAX, action));
+        }
+    };
+    for (index, part) in parts.iter().enumerate() {
+        let mut on = shown(layer, part);
+        let response = ui.checkbox(&mut on, part.as_str());
+        if response.changed() {
+            record(&response, MaskAction::Toggle(index));
+        }
+    }
+
+    let invert = Button::new(tr("Invert geometry mask")).enabled(!parts.is_empty()).show(ui);
+    if invert.clicked() {
+        record(&invert.response, MaskAction::Invert);
+    }
+    let show_all = Button::new(tr("Show on all parts")).enabled(masked).show(ui);
+    if show_all.clicked() {
+        record(&show_all.response, MaskAction::ShowAll);
+    }
+
+    actions.sort_by_key(|&(index, _)| index);
+    for (_, action) in actions {
+        let part = match action {
+            MaskAction::Toggle(index) => &parts[index],
+            MaskAction::Invert => {
+                app.run("layer.invertGeometryMask", json!({"layer": layer_id}));
+                continue;
+            }
+            MaskAction::ShowAll => {
+                app.run("layer.set", json!({"layer": layer_id, "geometryMask": null}));
+                continue;
+            }
+        };
+        let Some(current) = app.session.doc.project.layers.get(&selected) else { break };
+        let on = !shown(current, part);
+        let next: Vec<_> = parts.iter().filter(|name| if *name == part { on } else { shown(current, name) }).collect();
+        let value = if next.len() == parts.len() { serde_json::Value::Null } else { json!(next) };
+        app.run("layer.set", json!({"layer": layer_id, "geometryMask": value}));
     }
 }

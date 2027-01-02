@@ -34,7 +34,7 @@ pub(crate) fn properties_title(app: &TextureCraftApp) -> String {
     let tool_usable = app.session.tool_usable(tool);
     let what = match (app.session.selected_layer().and_then(|id| project.layers.get(&id)), app.session.target) {
         // Polygon fill keeps its own properties wherever it can fill
-        _ if tool == Tool::PolygonFill && tool_usable => tr(tool.label()).to_string(),
+        _ if matches!(tool, Tool::GeometryMask | Tool::PolygonFill) && tool_usable => tr(tool.label()).to_string(),
 
         // Filters share a title even when the effect is renamed
         (Some(_), StackTarget::Effect(effect)) => project.effect(effect).map(|(_, found)| tr(effect_type_label(&found.kind)).to_string()).unwrap_or_default(),
@@ -99,15 +99,14 @@ pub(crate) fn properties(app: &mut TextureCraftApp, ui: &mut Ui, past_end: PastE
         });
 }
 
-/// The layer and target the panel shows, or `None` for the polygon fill tool's own settings: the panel's id salt, so
-/// each selection keeps its own scroll offset
-fn properties_selection(app: &TextureCraftApp) -> Option<(LayerId, StackTarget)> {
-    // Disabled polygon fill shows the selected layer's settings
-    if app.session.tool.tool == Tool::PolygonFill && app.session.tool_usable(Tool::PolygonFill) {
-        return None;
+/// Keep scroll positions separate for the two tools with their own page and every layer target
+fn properties_selection(app: &TextureCraftApp) -> (bool, Option<(LayerId, StackTarget)>) {
+    let tool = app.session.tool.tool;
+    if matches!(tool, Tool::PolygonFill | Tool::GeometryMask) && app.session.tool_usable(tool) {
+        return (tool == Tool::GeometryMask, None);
     }
 
-    app.session.selected_layer().map(|layer| (layer, app.session.target))
+    (false, app.session.selected_layer().map(|layer| (layer, app.session.target)))
 }
 
 /// The jump tabs over `page`, keyed by the titles of the sections the page's body shows
@@ -127,7 +126,7 @@ fn jump_sections(app: &TextureCraftApp, page: TabbedPage) -> Vec<JumpSection<&'s
 
 /// The page under the panel's jump tabs, if it shows one
 fn tabbed_page(app: &TextureCraftApp) -> Option<TabbedPage> {
-    if !app.session.project_open || app.session.tool.tool == Tool::PolygonFill && app.session.tool_usable(Tool::PolygonFill) {
+    if !app.session.project_open || matches!(app.session.tool.tool, Tool::PolygonFill | Tool::GeometryMask) && app.session.tool_usable(app.session.tool.tool) {
         return None;
     }
 
@@ -170,6 +169,7 @@ pub(crate) fn properties_contents(app: &mut TextureCraftApp, ui: &mut Ui, jumped
 
     match (selected.and_then(|id| app.session.project().layers.get(&id)), app.session.target) {
         // Polygon fill keeps its own settings on any target it can fill
+        _ if tool == Tool::GeometryMask && tool_usable => crate::tool_header::tool_header(app, ui),
         _ if tool == Tool::PolygonFill && tool_usable => crate::polygon_fill_panel::show(app, ui),
         (Some(layer), StackTarget::Effect(effect)) if mask_fill_of(&app.session.doc.project, effect).is_some() => {
             let layer_id = layer.id;

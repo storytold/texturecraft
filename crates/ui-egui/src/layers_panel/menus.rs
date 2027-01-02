@@ -33,6 +33,7 @@ pub(crate) const NEW_FILTER: &str = texturecraft_engine::mask_cmds::EMPTY_FILTER
 const UI_SOLO: &str = "ui.solo";
 const UI_SOLO_MASK: &str = "ui.soloMask";
 const UI_GEOMETRY: &str = "ui.geometry";
+const UI_GEOMETRY_INVERT: &str = "ui.geometryInvert";
 const UI_GEOMETRY_ALL: &str = "ui.geometryAll";
 #[cfg(not(target_arch = "wasm32"))]
 const UI_EXPORT_MASK: &str = "ui.exportMask";
@@ -327,13 +328,14 @@ fn layer_rows(app: &TextureCraftApp, layer: &Layer, content_thumbnail: bool) -> 
 fn geometry_mask_rows(app: &TextureCraftApp, layer: &Layer) -> Option<MenuRow<String>> {
     let ts = app.session.doc.project.locate(layer.id).map_or(app.session.ts(), |(ts, _, _)| ts);
     let parts = texturecraft_engine::set_cmds::parts(&app.session, ts);
-    if parts.len() < 2 {
+    if parts.is_empty() {
         return None;
     }
     let shown = layer.geometry_mask.clone().unwrap_or_else(|| parts.clone());
     let mut rows: Vec<MenuRow<String>> =
         parts.iter().map(|part| MenuRow::Entry(Entry::new(format!("{UI_GEOMETRY}#{part}"), part.clone()).checked(shown.contains(part)))).collect();
     rows.push(separator());
+    rows.push(item(app, "Invert geometry mask", UI_GEOMETRY_INVERT, None, true, false));
     rows.push(item(app, "Show on all parts", UI_GEOMETRY_ALL, None, layer.geometry_mask.is_some(), false));
     Some(MenuRow::Submenu(tr("Geometry mask").into(), rows))
 }
@@ -481,6 +483,9 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &Context, target: &MenuTarge
             let next: Vec<&String> = parts.iter().filter(|part| if part.as_str() == variant { !shown.contains(part) } else { shown.contains(part) }).collect();
             let value = if next.len() == parts.len() { Value::Null } else { json!(next) };
             app.run("layer.set", json!({"layer": id.0, "geometryMask": value}));
+        }
+        UI_GEOMETRY_INVERT => {
+            app.run("layer.invertGeometryMask", json!({"layer": id.0}));
         }
         UI_GEOMETRY_ALL => {
             app.run("layer.set", json!({"layer": id.0, "geometryMask": null}));

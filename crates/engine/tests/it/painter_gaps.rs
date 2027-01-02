@@ -138,12 +138,39 @@ fn filter_library_adds_every_filter_and_edits_its_parameters() {
     assert!(at(&mut s, Channel::BaseColor, 200.0, 200.0).iter().all(|v| v.is_finite()));
 }
 
+fn two_parts() -> Session {
+    let obj = "o Lid\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 0.5 0\nvt 0 0.5\nf 1/1 2/2 3/3\n\
+               o Body\nv 1 1 0\nv 2 1 0\nv 1 2 0\nvt 0.5 0.5\nvt 1 0.5\nvt 0.5 1\nf 4/4 5/5 6/6\n";
+    Session::from_mesh_bytes("parts.obj", obj.as_bytes(), 256, "parts").unwrap()
+}
+
+#[test]
+fn geometry_mask_invert_preserves_the_source_and_round_trips() {
+    let mut s = two_parts();
+    let source = id(execute(&mut s, "layer.add.fill", &json!({})).unwrap(), "layer");
+    let instance = id(execute(&mut s, "layer.instance", &json!({"layer": source.0})).unwrap(), "layer");
+    execute(&mut s, "layer.set", &json!({"layer": instance.0, "geometryMask": ["Body"]})).unwrap();
+    execute(&mut s, "layer.select", &json!({"layer": source.0})).unwrap();
+    let history = s.history_labels();
+    let result = execute(&mut s, "layer.invertGeometryMask", &json!({"layer": instance.0})).unwrap();
+    assert_eq!(result, json!({"layer": instance.0, "geometryMask": ["Lid"]}));
+    assert!(s.doc.project.layer(source).unwrap().geometry_mask.is_none());
+    assert_eq!(s.history_labels().len(), history.len() + 1);
+    let reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    assert_eq!(reopened.doc.project.layer(instance).unwrap().geometry_mask, Some(vec!["Lid".to_string()]));
+    execute(&mut s, "edit.undo", &Value::Null).unwrap();
+    assert_eq!(s.doc.project.layer(instance).unwrap().geometry_mask, Some(vec!["Body".to_string()]));
+
+    let hidden = execute(&mut s, "layer.invertGeometryMask", &Value::Null).unwrap();
+    assert_eq!(hidden, json!({"layer": source.0, "geometryMask": []}));
+    let shown = execute(&mut s, "layer.invertGeometryMask", &Value::Null).unwrap();
+    assert_eq!(shown, json!({"layer": source.0, "geometryMask": null}));
+}
+
 /// Two OBJ objects in one texture set: a fill shows on the parts its geometry mask names.
 #[test]
 fn geometry_masks_limit_layers_to_mesh_parts() {
-    let obj = "o Lid\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 0.5 0\nvt 0 0.5\nf 1/1 2/2 3/3\n\
-               o Body\nv 1 1 0\nv 2 1 0\nv 1 2 0\nvt 0.5 0.5\nvt 1 0.5\nvt 0.5 1\nf 4/4 5/5 6/6\n";
-    let mut s = Session::from_mesh_bytes("parts.obj", obj.as_bytes(), 256, "parts").unwrap();
+    let mut s = two_parts();
     assert_eq!(execute(&mut s, "textureSet.parts", &Value::Null).unwrap(), json!(["Lid", "Body"]));
     let layer = id(execute(&mut s, "layer.add.fill", &json!({"color": [1, 0, 0]})).unwrap(), "layer");
     // Texels inside each triangle (OBJ v is flipped to the top-left origin).
@@ -647,9 +674,7 @@ fn a_channel_decal_reads_its_image_as_gray_and_keeps_its_channel() {
 /// The Geometry mask tool: a click toggles the selected layer on the part under it.
 #[test]
 fn geometry_mask_tool_toggles_the_clicked_part() {
-    let obj = "o Lid\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 0.5 0\nvt 0 0.5\nf 1/1 2/2 3/3\n\
-               o Body\nv 1 1 0\nv 2 1 0\nv 1 2 0\nvt 0.5 0.5\nvt 1 0.5\nvt 0.5 1\nf 4/4 5/5 6/6\n";
-    let mut s = Session::from_mesh_bytes("parts.obj", obj.as_bytes(), 256, "parts").unwrap();
+    let mut s = two_parts();
     s.viewport = Vec2::new(400.0, 400.0);
     (s.camera.yaw, s.camera.pitch) = (0.0, 0.0);
     let (lo, hi) = s.mesh.bounds();
