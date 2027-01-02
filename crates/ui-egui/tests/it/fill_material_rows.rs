@@ -29,6 +29,7 @@ const SAMPLE_SCREEN: &str = "Sample color from the screen";
 /// The names of the swatch row's add button and of a swatch's menu row (the framework's swatch words, read in English)
 const ADD_SWATCH: &str = "Add swatch";
 const REMOVE_SWATCH: &str = "Remove swatch";
+const CLEAR_PROJECT_SWATCHES: &str = "Clear project swatches";
 
 /// The app with a new fill layer (`settings` given to layer.add.fill) selected and its Material jump tab clicked, and the layer's id
 fn app_with_fill(settings: serde_json::Value) -> (Harness<'static, TextureCraftApp>, LayerId) {
@@ -79,6 +80,139 @@ fn picker_open(harness: &Harness<'_, TextureCraftApp>) -> bool {
 fn open_picker(harness: &mut Harness<'_, TextureCraftApp>) {
     click(harness, Role::ColorWell, "Base color");
     assert!(picker_open(harness), "a click on the well opens the picker");
+}
+
+fn type_picker_channel(harness: &mut Harness<'_, TextureCraftApp>, channel: &str, value: &str) {
+    harness.get_by_role_and_label(Role::SpinButton, channel).click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.event(egui::Event::Text(value.into()));
+    harness.run_steps(1);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn picker_channel_selectors_are_named_by_their_visible_labels() {
+    let (mut harness, _) = app_with_fill(json!({}));
+    open_picker(&mut harness);
+
+    assert!(harness.query_by_role_and_label(Role::ComboBox, "Model").is_some(), "the model selector is associated with its visible label");
+    assert!(harness.query_by_role_and_label(Role::ComboBox, "Field shows").is_some(), "the field selector is associated with its visible label");
+}
+
+#[test]
+fn picker_units_round_trip_a_hue_edit_and_fixed_tracks_leave_the_fill_and_undo_alone() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.0, 1.0, 1.0]}));
+    open_picker(&mut harness);
+    let hue = |h: &Harness<'_, TextureCraftApp>| h.get_by_role_and_label(Role::SpinButton, "Hue").accesskit_node().numeric_value();
+    assert_eq!(hue(&harness), Some(0.5), "cyan starts half a turn around the hue wheel");
+
+    click(&mut harness, Role::CheckBox, "Display units");
+    assert_eq!(hue(&harness), Some(180.0), "the same hue in degrees");
+
+    type_picker_channel(&mut harness, "Hue", "90");
+    let paint = base_color(&harness, layer);
+    let depth = undo_depth(&harness);
+    assert_ne!(paint, [0.0, 1.0, 1.0], "the hue edit changes the fill");
+
+    click(&mut harness, Role::CheckBox, "Display units");
+    assert_eq!(hue(&harness), Some(0.25), "a quarter turn in normalized units");
+    click(&mut harness, Role::CheckBox, "Display units");
+    assert_eq!(hue(&harness), Some(90.0), "the edited hue returns in degrees");
+
+    let fixed = "Fixed slider backgrounds";
+    for expected in [egui::accesskit::Toggled::True, egui::accesskit::Toggled::False] {
+        click(&mut harness, Role::CheckBox, fixed);
+        assert_eq!(harness.get_by_role_and_label(Role::CheckBox, fixed).accesskit_node().toggled(), Some(expected));
+        assert_eq!(base_color(&harness, layer), paint, "the preview leaves the fill untouched");
+        assert_eq!(undo_depth(&harness), depth, "the preview adds no undo step");
+    }
+}
+
+#[test]
+fn a_dark_project_swatch_replaces_the_editors_stale_hue_even_with_the_same_hex_code() {
+    const DARK: f32 = 1.0 / 8192.0;
+    let green = [0.0, DARK, 0.0];
+    let (mut h, layer) = app_with_fill(json!({"color": [0.0, 0.0, DARK]}));
+    h.state_mut().run("swatch.add", json!({"color": green})).unwrap();
+    open_picker(&mut h);
+    click(&mut h, Role::CheckBox, "Display units");
+    type_picker_channel(&mut h, "Hue", "30");
+
+    let orange = base_color(&h, layer);
+    assert!(orange[0] > orange[1] && orange[1] > orange[2]);
+    assert_eq!(Srgba::from_linear_rgb(orange).to_rgba(), Srgba::from_linear_rgb(green).to_rgba());
+
+    click_label(&mut h, "#000000");
+    assert_eq!(base_color(&h, layer), green);
+    let depth = undo_depth(&h);
+    type_picker_channel(&mut h, "Brightness", "100");
+
+    let [r, g, b] = base_color(&h, layer);
+    assert!(r < 1e-6 && g > 0.999 && b < 1e-6, "the green swatch supplies the hue, got {r}, {g}, {b}");
+    assert_eq!(undo_depth(&h), depth + 1);
+    undo(&mut h);
+    assert_eq!(base_color(&h, layer), green, "undo restores the selected dark swatch");
+}
+
+#[test]
+fn neutral_fill_color_keeps_the_pickers_own_hue_until_brightness_is_raised() {
+    let (mut h, layer) = app_with_fill(json!({"color": [0.0, 0.0, 0.0]}));
+    open_picker(&mut h);
+    click(&mut h, Role::CheckBox, "Display units");
+    let depth = undo_depth(&h);
+    type_picker_channel(&mut h, "Hue", "30");
+    type_picker_channel(&mut h, "Saturation", "100");
+    assert_eq!(base_color(&h, layer), [0.0, 0.0, 0.0]);
+    assert_eq!(undo_depth(&h), depth, "editing only the picker's hue and saturation does not change the fill");
+
+    type_picker_channel(&mut h, "Brightness", "100");
+    let [r, g, b] = base_color(&h, layer);
+    assert!(r > 0.999 && (0.2..0.23).contains(&g) && b < 1e-6, "the stored model hue produces orange, got {r}, {g}, {b}");
+    assert_eq!(undo_depth(&h), depth + 1);
+    undo(&mut h);
+    assert_eq!(base_color(&h, layer), [0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn changing_hue_at_gray_keeps_the_exact_fill_until_saturation_changes() {
+    let gray = [0.25; 3];
+    let (mut h, layer) = app_with_fill(json!({"color": gray}));
+    open_picker(&mut h);
+    click(&mut h, Role::CheckBox, "Display units");
+    let depth = undo_depth(&h);
+
+    type_picker_channel(&mut h, "Hue", "30");
+    assert_eq!(base_color(&h, layer), gray);
+    assert_eq!(undo_depth(&h), depth);
+
+    type_picker_channel(&mut h, "Saturation", "100");
+    let [r, g, b] = base_color(&h, layer);
+    assert!(r > g && g > b, "saturation uses the picker hue saved at gray");
+    assert_eq!(undo_depth(&h), depth + 1);
+    undo(&mut h);
+    assert_eq!(base_color(&h, layer), gray);
+}
+
+#[test]
+fn returning_to_a_plain_black_swatch_does_not_restore_a_previous_hue() {
+    let (mut h, layer) = app_with_fill(json!({"color": [0.0, 0.0, 0.0]}));
+    for color in [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0]] {
+        h.state_mut().run("swatch.add", json!({"color": color})).unwrap();
+    }
+    open_picker(&mut h);
+    click(&mut h, Role::CheckBox, "Display units");
+    type_picker_channel(&mut h, "Hue", "30");
+    type_picker_channel(&mut h, "Saturation", "100");
+
+    click_label(&mut h, "#00FF00");
+    assert_eq!(base_color(&h, layer), [0.0, 1.0, 0.0]);
+    click_label(&mut h, "#000000");
+    assert_eq!(base_color(&h, layer), [0.0, 0.0, 0.0]);
+
+    type_picker_channel(&mut h, "Brightness", "100");
+    assert_eq!(base_color(&h, layer), [1.0, 1.0, 1.0], "a newly chosen black swatch brings no cached hue or saturation");
 }
 
 /// Clicks the open picker's screen-pick button, which arms the bar's pick
@@ -374,6 +508,28 @@ fn the_swatches_row_keeps_the_picker_colour_in_the_project_applies_it_on_a_click
     click_label(&mut harness, REMOVE_SWATCH);
 
     assert!(harness.state().session.doc.project.swatches.is_empty(), "its right-click menu removes it");
+}
+
+#[test]
+fn clearing_project_swatches_leaves_the_fill_color_unchanged_and_undo_restores_them() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.3, 0.4]}));
+    let swatches = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    for color in swatches {
+        harness.state_mut().run("swatch.add", json!({"color": color})).unwrap();
+    }
+    let color = base_color(&harness, layer);
+    let steps = undo_depth(&harness);
+    open_picker(&mut harness);
+
+    click_label(&mut harness, CLEAR_PROJECT_SWATCHES);
+
+    assert!(harness.state().session.doc.project.swatches.is_empty());
+    assert_eq!(base_color(&harness, layer), color, "clearing project swatches does not edit the fill");
+    assert_eq!(undo_depth(&harness), steps + 1, "the clear is one undo step");
+    harness.state_mut().run("edit.undo", json!({})).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().session.doc.project.swatches, swatches, "undo restores all project swatches");
+    assert_eq!(base_color(&harness, layer), color, "undo still leaves the fill unchanged");
 }
 
 /// The whole material the fill `layer` holds

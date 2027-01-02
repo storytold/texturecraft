@@ -41,3 +41,25 @@ fn a_project_keeps_as_many_swatches_as_the_user_adds() {
     }
     assert_eq!(s.doc.project.swatches.len(), wanted, "the list is not capped");
 }
+
+#[test]
+fn clearing_project_swatches_is_one_undoable_edit_and_empty_clear_is_a_no_op() {
+    let mut s = session();
+    let colors = [[0.1, 0.2, 0.3], [0.7, 0.8, 0.9]];
+    for color in colors {
+        execute(&mut s, "swatch.add", &json!({"color": color})).unwrap();
+    }
+
+    assert_eq!(execute(&mut s, "swatch.clear", &json!({})).unwrap()["removed"], 2);
+    assert!(s.doc.project.swatches.is_empty());
+    execute(&mut s, "edit.undo", &json!({})).unwrap();
+    assert_eq!(s.doc.project.swatches, colors, "undo restores the whole swatch list");
+    execute(&mut s, "edit.redo", &json!({})).unwrap();
+    assert!(s.doc.project.swatches.is_empty(), "redo clears the whole list");
+
+    s.modified = false;
+    let history = s.history_labels();
+    assert_eq!(execute(&mut s, "swatch.clear", &json!({})).unwrap()["removed"], 0);
+    assert_eq!(s.history_labels(), history, "empty clear adds no undo step");
+    assert!(!s.modified, "empty clear does not mark the project modified");
+}
