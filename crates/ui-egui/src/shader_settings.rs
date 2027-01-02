@@ -34,7 +34,6 @@ const INDEX_OF_REFRACTION_RANGE: RangeInclusive<f32> = MIN_INDEX_OF_REFRACTION..
 
 /// Values the reference's panel shows for controls TextureCraft lacks
 const SCATTER_ANISOTROPY_SHOWN: f32 = 0.1;
-const SUBDIVISION_COUNT_SHOWN: f32 = 1.0;
 
 /// The keys of the two jump sections
 const PARAMETERS: &str = "shader_parameters";
@@ -102,6 +101,41 @@ struct SliderLook<'a> {
     range: RangeInclusive<f32>,
     decimals: usize,
     hint: Option<&'a str>,
+}
+
+/// The tessellation rows: Automatic (the finest split within about half a million triangles) or Uniform with a
+/// count, cut back where the copy would pass the memory limit; every change goes to `display.set`
+fn subdivision(app: &mut TextureCraftApp, ui: &mut Ui, requested: Option<u32>, triangles: usize) {
+    let (automatic_level, _) = texturecraft_render::level_for_request(triangles, None);
+    let modes = [Entry::new(false, tr("Automatic")), Entry::new(true, tr("Uniform"))];
+    let shown =
+        Field::new(tr("Subdivision Mode")).show(ui, |ui, _| Select::new(tr("Subdivision Mode"), Bind::given(requested.is_some()), &modes).show(ui)).inner;
+    if let Some(&uniform) = shown.as_ref().and_then(|picked| picked.events.committed()) {
+        // Uniform starts where Automatic is, so choosing it changes nothing yet
+        let count = if uniform { json!(automatic_level) } else { json!(null) };
+        app.run("display.set", json!({"subdivision": count}));
+    }
+
+    let Some(count) = requested else {
+        slider_off(ui, tr("Subdivision Count"), automatic_level as f32, 0.0..=texturecraft_render::MAX_REQUESTED_LEVEL as f32, 0);
+        return;
+    };
+
+    let range = 0.0..=f64::from(texturecraft_render::MAX_REQUESTED_LEVEL);
+    let field = SliderField::new(tr("Subdivision Count").to_string(), Bind::given(f64::from(count)), range).field_decimals(FieldDecimals::Fixed(0));
+    let slid = field.show(ui);
+    let events: Vec<_> = slid.edit.events.iter().cloned().collect();
+    for (value, _merge) in crate::edit_merge::merged(ui.ctx(), &events) {
+        app.run("display.set", json!({"subdivision": value.round().max(0.0) as u32}));
+    }
+
+    let (level, cut_back) = texturecraft_render::level_for_request(triangles, requested);
+    if cut_back {
+        let note =
+            tr("Limited to %1 triangles: count %2").replace("%1", &texturecraft_render::MAX_REQUESTED_TRIANGLES.to_string()).replace("%2", &level.to_string());
+        ui.label(egui::RichText::new(note).weak())
+            .on_hover_text(tr("A finer split would use up the graphics card's memory, so the surface is drawn at the finest count within the limit"));
+    }
 }
 
 /// A slider over a display setting: every committed value goes to `display.set` under `key`
@@ -259,16 +293,14 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
         select_off(ui, tr("Scale unit"), tr("Normalized"));
         slider_off(ui, tr("Scale amount"), 0.0, -1.0..=1.0, 0);
     });
-    let _ = Section::new(tr("Tessellation")).show(ui, |ui, _| {
-        select_off(ui, tr("Subdivision Mode"), tr("Uniform"));
-        slider_off(ui, tr("Subdivision Count"), SUBDIVISION_COUNT_SHOWN, 1.0..=6.0, 0);
-    });
+    let triangles = app.session.mesh.triangle_count();
+    let _ = Section::new(tr("Tessellation")).show(ui, |ui, _| subdivision(app, ui, display.subdivision, triangles));
 
     let defaults = DisplaySettings::default();
-    let at_default = display.displacement == defaults.displacement && display.parallax == defaults.parallax;
+    let at_default = display.displacement == defaults.displacement && display.parallax == defaults.parallax && display.subdivision == defaults.subdivision;
     let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
         if Button::new(tr("Restore defaults")).enabled(!at_default).show(ui).clicked() {
-            app.run("display.set", json!({"displacement": defaults.displacement, "parallax": defaults.parallax}));
+            app.run("display.set", json!({"displacement": defaults.displacement, "parallax": defaults.parallax, "subdivision": defaults.subdivision}));
         }
     });
 }
