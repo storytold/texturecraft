@@ -155,7 +155,7 @@ pub(crate) fn close_requested(app: &mut TextureCraftApp) -> bool {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    app.cancel_load();
+    drop(app.stop_load());
 
     let prompted = ask_to_save(app, crate::state::Unsaved::Quit);
     #[cfg(not(target_arch = "wasm32"))]
@@ -272,8 +272,10 @@ fn cancel_prompt(app: &mut TextureCraftApp, pending: &crate::state::Unsaved) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         app.saving_for_prompt = false;
-        if *pending == crate::state::Unsaved::Quit {
-            app.cancel_close_after_save();
+        match pending {
+            crate::state::Unsaved::Quit => app.cancel_close_after_save(),
+            crate::state::Unsaved::OpenDropped { remaining, .. } => crate::web_files::recover_dropped_brushes(app, remaining.as_ref().clone()),
+            _ => {}
         }
     }
     #[cfg(target_arch = "wasm32")]

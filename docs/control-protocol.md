@@ -784,6 +784,7 @@ Brush preset operations are engine commands. Send each through `command.run` wit
 | `brush.preset.rename` | `{name, to}` |
 | `brush.preset.delete` | `{name}` |
 | `brush.preset.save` / `brush.preset.load` | `{path}`: save the brush as a loose `.tcbrush` file; load a loose or named preset's stroke, keeping the current size and painted channels |
+| `brush.preset.import` | `{path}` adds a `.tcbrush` to My brushes and returns `{name}`. A named export keeps its name, size and channels. A loose brush takes the file stem as its name. Import leaves the active brush alone and refuses name or file collisions. Desktop and trusted local CLI only. |
 
 ```sh
 printf '%s\n' '{"id":1,"method":"command.run","params":{"id":"project.new","params":{"mesh":"torus"}}}' \

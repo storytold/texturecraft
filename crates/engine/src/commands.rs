@@ -166,7 +166,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
 }
 
 /// Commands that run in the empty state (no project open): they open or create a project, or
-/// only read the libraries and the user's presets, or only move the camera (`viewport.frame`, enabled on the reference app's blank screen).
+/// only use the libraries and the user's presets, or only move the camera (`viewport.frame`, enabled on the reference app's blank screen).
 fn works_without_project(id: &str) -> bool {
     matches!(
         id,
@@ -184,6 +184,7 @@ fn works_without_project(id: &str) -> bool {
             | "export.preset.save"
             | "export.preset.remove"
             | "brush.preset.list"
+            | "brush.preset.import"
             | "alpha.list"
             | "filter.list"
             | "material.list"

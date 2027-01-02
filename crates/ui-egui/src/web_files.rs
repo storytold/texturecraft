@@ -157,8 +157,8 @@ pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
     }
 }
 
-/// What the window's file drop takes. Project Configuration holds the window while it is open: only images
-/// reach through it, to the Import Resources queue behind it. Otherwise the window takes any file.
+/// What the window's file drop takes. While Project Configuration holds the window, images and brush presets
+/// reach the Import Resources queue behind it. Otherwise the window takes any file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DropPolicy {
     held: bool,
@@ -186,11 +186,16 @@ impl DropPolicy {
 
     /// Whether the window takes `file` under this policy.
     pub(crate) fn takes(self, file: &OsFile) -> bool {
-        !self.held || is_image_path(file.path.as_deref().unwrap_or_else(|| std::path::Path::new(&file.name)))
+        !self.held || is_resource_path(file.path.as_deref().unwrap_or_else(|| std::path::Path::new(&file.name)))
     }
 }
 
-fn is_image_path(path: &std::path::Path) -> bool {
+fn is_resource_path(path: &std::path::Path) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::import_resources::is_brush(path) {
+        return true;
+    }
+
     path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| IMAGE_EXTS.iter().any(|image| extension.eq_ignore_ascii_case(image)))
 }
 
@@ -209,7 +214,7 @@ pub(crate) fn dropped_files(app: &mut TextureCraftApp, policy: DropPolicy, files
             return;
         }
 
-        // Images accepted by a held window join the resource queue without opening a PBR dialog
+        // Resources accepted by a held window join the queue without opening a PBR dialog
         if policy.held {
             dropped_paths(app, paths);
             return;
@@ -253,14 +258,14 @@ pub(crate) fn continue_drop(app: &mut TextureCraftApp, mut paths: std::collectio
     let queue_before_drop = app.ui.windows.import_resources.as_ref().map(|window| (window.opening_id, window.rows.len()));
 
     let mut rejection_announced = false;
-    let mut images = Vec::new();
+    let mut resources = Vec::new();
     while let Some(path) = paths.pop_front() {
-        if is_image_path(&path) {
-            images.push(path);
+        if is_resource_path(&path) {
+            resources.push(path);
             continue;
         }
 
-        crate::import_resources::queue_dropped_images(app, std::mem::take(&mut images), &mut rejection_announced);
+        crate::import_resources::queue_dropped_resources(app, std::mem::take(&mut resources), &mut rejection_announced);
 
         let display_path = path.display().to_string();
         let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("");
@@ -277,8 +282,19 @@ pub(crate) fn continue_drop(app: &mut TextureCraftApp, mut paths: std::collectio
         return;
     }
 
-    crate::import_resources::queue_dropped_images(app, images, &mut rejection_announced);
+    crate::import_resources::queue_dropped_resources(app, resources, &mut rejection_announced);
     crate::import_resources::announce_drop_additions(app, queue_before_drop);
+}
+
+/// Project files and images need the dropped project's destination. Brushes use the application library.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn recover_dropped_brushes(app: &mut TextureCraftApp, paths: std::collections::VecDeque<std::path::PathBuf>) {
+    let (brushes, skipped): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| crate::import_resources::is_brush(path));
+    crate::import_resources::queue_dropped_resources(app, brushes, &mut false);
+    if !skipped.is_empty() {
+        let files: Vec<_> = skipped.iter().map(|path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()).collect();
+        app.toast(trf("Project open did not finish. Drop these files again: {files}", &[("files", &files.join(", "))]), true);
+    }
 }
 
 /// The project's download / suggested file name.

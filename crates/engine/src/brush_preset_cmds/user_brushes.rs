@@ -45,6 +45,40 @@ impl UserBrushes {
         self.dir.as_ref().map(|directory| directory.join(format!("{}.{BRUSH_EXT}", sanitize_library_stem(name.trim()))))
     }
 
+    /// Another window may have added a file since this library was loaded.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn taken_on_disk(&self, name: &str) -> std::result::Result<bool, String> {
+        let Some(dir) = &self.dir else { return Ok(false) };
+        let failure = |error| format!("cannot check {}: {error}", dir.display());
+        let entries = match std::fs::read_dir(dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            result => result.map_err(failure)?,
+        };
+        let key = file_key(name);
+        for entry in entries {
+            let entry = entry.map_err(failure)?;
+            let path = entry.path();
+            if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(BRUSH_EXT)) {
+                continue;
+            }
+
+            // Reserve the actual filename even when the file is malformed or carries a different name
+            if path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(key.as_str())) {
+                return Ok(true);
+            }
+
+            // A loaded name can be stale. Follow readable links as the library loader does,
+            // while keeping non-file entries out of the content scan.
+            if path.is_file()
+                && let Ok(other) = super::read_preset(&path)
+                && file_key(&super::library_name(&other.name)) == key
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The file user preset `name` is mirrored to (None: no such preset, or the presets live in memory only)
     pub fn file_for(&self, name: &str) -> Option<std::path::PathBuf> {
         let preset = self.list.get(self.find(name)?)?;
@@ -71,6 +105,11 @@ impl UserBrushes {
         };
 
         let bytes = serde_json::to_vec_pretty(brush).map_err(|error| error.to_string())?;
+        // A compact file can expand past the reader's limit when saved in library form
+        if bytes.len() as u64 > super::MAX_BYTES {
+            return Err(format!("{} is too large for a brush preset", path.display()));
+        }
+
         std::fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
 
         if self.list.iter().any(|other| {
@@ -92,6 +131,16 @@ impl UserBrushes {
                 return Err(format!("cannot check {}: {error}", path.display()));
             }
             _ => {}
+        }
+
+        // A new file must stay new even if another writer wins the race after the check
+        if old_file.is_none() {
+            use std::io::Write as _;
+
+            let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(|error| format!("cannot create a brush preset: {error}"))?;
+            staged.write_all(&bytes).and_then(|()| staged.as_file().sync_all()).map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+            staged.persist_noclobber(&path).map_err(|error| format!("cannot save {}: {error}", path.display()))?;
+            return Ok(Some(path));
         }
 
         let old_file = old_file.filter(|old| *old != path);

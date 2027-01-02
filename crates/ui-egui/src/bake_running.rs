@@ -78,8 +78,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         Some(_) => {
             app.ui.windows.bake_running = None;
             #[cfg(not(target_arch = "wasm32"))]
-            if pending == Unsaved::Quit {
-                app.cancel_close_after_save();
+            match pending {
+                Unsaved::Quit => app.cancel_close_after_save(),
+                Unsaved::OpenDropped { remaining, .. } => crate::web_files::recover_dropped_brushes(app, std::sync::Arc::unwrap_or_clone(remaining)),
+                _ => {}
             }
             return;
         }

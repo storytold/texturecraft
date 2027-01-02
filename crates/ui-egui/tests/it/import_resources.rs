@@ -190,6 +190,91 @@ fn added_files_are_listed_and_import_keeps_their_names() {
 }
 
 #[test]
+fn picked_and_dropped_presets_join_my_brushes_only_on_import() {
+    let dir = TempDir::new("import-resources-brushes");
+    let named = dir.join("export.TCBRUSH");
+    let loose = dir.join("Loose.tcbrush");
+    let mut h = app();
+    let library = dir.join("library");
+    h.state_mut().session.load_brush_presets(library.clone());
+    h.state_mut().run("brush.preset.store", json!({"name": "Ink pen"})).unwrap();
+    h.state_mut().run("brush.preset.export", json!({"name": "Ink pen", "path": named})).unwrap();
+    h.state_mut().run("brush.preset.delete", json!({"name": "Ink pen"})).unwrap();
+    h.state_mut().run("brush.preset.save", json!({"path": loose})).unwrap();
+
+    invoke(&mut h);
+    add(&mut h, &[named]);
+    h.input_mut().dropped_files = vec![dropped_path::handle(loose)];
+    h.run_steps(3);
+    assert!(row(&h, "export.TCBRUSH").is_some() && row(&h, "Loose.tcbrush").is_some());
+    assert!(h.state().session.brush_presets.list.is_empty());
+
+    click(&mut h, "Import");
+
+    assert!(!is_open(&h));
+    assert!(resources(&h).is_empty());
+    let presets = &h.state().session.brush_presets;
+    assert!(presets.find("Ink pen").is_some() && presets.find("Loose").is_some());
+    assert!(library.join("Ink_pen.tcbrush").is_file() && library.join("Loose.tcbrush").is_file());
+}
+
+#[test]
+fn a_brush_drop_without_a_project_still_requires_confirmation() {
+    let dir = TempDir::new("drop-brush-no-project");
+    let file = dir.join("Loose.tcbrush");
+    let mut h = app();
+    h.state_mut().session.load_brush_presets(dir.join("library"));
+    h.state_mut().run("brush.preset.save", json!({"path": file})).unwrap();
+    h.state_mut().run("file.close", json!({})).unwrap();
+    h.run_steps(3);
+
+    h.input_mut().dropped_files = vec![dropped_path::handle(file)];
+    h.run_steps(3);
+    assert!(row(&h, "Loose.tcbrush").is_some());
+    assert!(h.state().session.brush_presets.list.is_empty());
+    click(&mut h, "Import");
+
+    assert!(!h.state().session.project_open);
+    assert!(h.state().session.brush_presets.find("Loose").is_some());
+}
+
+#[test]
+fn a_failed_project_open_keeps_its_dropped_brush_for_confirmation() {
+    let dir = TempDir::new("drop-brush-after-failed-open");
+    let broken = dir.join("broken.tcraft");
+    std::fs::write(&broken, b"not a project").unwrap();
+    let second = dir.join("Second.tcraft");
+    let mesh = texturecraft_engine::geom::primitives::builtin("cube").expect("built-in cube");
+    let second_project = Session::new_project("Second", mesh, "builtin:cube", None, 128).unwrap();
+    std::fs::write(&second, second_project.to_project_bytes().unwrap()).unwrap();
+    let image = png(&dir, "project-only.png");
+    let brush = dir.join("Loose.tcbrush");
+    let library = dir.join("library");
+    let mut h = app();
+    let original = h.state().session.project_id;
+    h.state_mut().session.modified = false;
+    h.state_mut().session.load_brush_presets(library.clone());
+    h.state_mut().run("brush.preset.save", json!({"path": brush})).unwrap();
+
+    h.input_mut().dropped_files = [broken, second, image, brush].map(dropped_path::handle).into();
+    let heard = listen(&mut h);
+
+    assert_eq!(h.state().session.project_id, original, "no project from the failed drop opened");
+    assert!(row(&h, "project-only.png").is_none());
+    assert!(resources(&h).is_empty());
+    assert!(heard.live("Drop these files again: Second.tcraft, project-only.png").is_some());
+    assert!(row(&h, "Loose.tcbrush").is_some());
+    assert!(h.state().session.brush_presets.list.is_empty());
+    assert!(!library.join("Loose.tcbrush").exists());
+
+    click(&mut h, "Import");
+    assert_eq!(h.state().session.project_id, original);
+    assert!(resources(&h).is_empty());
+    assert!(h.state().session.brush_presets.find("Loose").is_some());
+    assert!(library.join("Loose.tcbrush").is_file());
+}
+
+#[test]
 fn dropped_images_wait_for_a_usage_and_merge_into_the_open_dialog() {
     let dir = TempDir::new("import-resources-drop");
     let alpha = png(&dir, "brush.PNG");
@@ -317,12 +402,16 @@ fn a_drop_preserves_pending_project_configuration() {
 
     let mut h = app();
     let project_id = h.state().session.project_id;
+    let library = dir.join("library");
+    let brush = dir.join("Loose.TCBRUSH");
+    h.state_mut().session.load_brush_presets(library.clone());
+    h.state_mut().run("brush.preset.save", json!({"path": brush})).unwrap();
     configure_project_name(&mut h, "Pending name");
 
     h.hover_at(egui::pos2(800.0, 480.0));
     h.run_steps(1);
 
-    h.input_mut().dropped_files = [replacement_path, png(&dir, "reference.png")].map(dropped_path::handle).into();
+    h.input_mut().dropped_files = [replacement_path, png(&dir, "reference.png"), brush].map(dropped_path::handle).into();
     h.run_steps(3);
 
     assert_eq!(h.state().session.project_id, project_id, "a project file does not reach through Project Configuration");
@@ -334,8 +423,15 @@ fn a_drop_preserves_pending_project_configuration() {
 
     assert!(!project_config_is_open(&h));
     assert!(is_open(&h));
-    assert!(row(&h, "reference.png").is_some());
+    assert!(row(&h, "reference.png").is_some() && row(&h, "Loose.TCBRUSH").is_some());
     assert!(resources(&h).is_empty());
+    assert!(h.state().session.brush_presets.list.is_empty());
+
+    click(&mut h, "Import");
+
+    assert_eq!(resources(&h), ["reference.png"]);
+    assert!(h.state().session.brush_presets.find("Loose").is_some());
+    assert!(library.join("Loose.tcbrush").is_file());
 }
 
 #[test]
@@ -497,6 +593,75 @@ fn files_held_over_the_window_show_the_veil_until_they_drop() {
     h.run_steps(3);
     assert!(row(&h, "held.png").is_some(), "the drop lists the image");
     assert_eq!(h.query_all_by_label(VEIL).count(), before, "the veil is gone");
+}
+
+#[test]
+fn declining_a_dropped_project_before_loading_keeps_only_its_brush() {
+    for (baking, answer) in [(false, "Cancel"), (true, "Keep Baking")] {
+        let dir = TempDir::new("decline-project-with-brush");
+        let path = dir.join("Next.tcraft");
+        let library = dir.join("library");
+        let brush = dir.join("Loose.tcbrush");
+        let image = png(&dir, "project-only.png");
+        let mut h = app();
+        h.state_mut().session.load_brush_presets(library.clone());
+        h.state_mut().run("brush.preset.save", json!({"path": brush})).unwrap();
+        std::fs::write(&path, h.state().session.to_project_bytes().unwrap()).unwrap();
+        h.state_mut().session.modified = !baking;
+        if baking {
+            super::close_unsaved::start_a_long_bake(&mut h);
+        }
+        let original = h.state().session.project_id;
+
+        h.input_mut().dropped_files = [path, image, brush].map(dropped_path::handle).into();
+        h.run_steps(3);
+        h.get_by_label(answer).click();
+        h.run_steps(3);
+
+        assert_eq!(h.state().session.project_id, original);
+        assert!(!h.state().loading());
+        assert_eq!(h.state().bake.is_some(), baking);
+        assert!(row(&h, "Loose.tcbrush").is_some());
+        assert!(row(&h, "project-only.png").is_none());
+        assert!(!library.join("Loose.tcbrush").exists());
+    }
+}
+
+#[test]
+fn a_project_drop_keeps_brushes_on_both_sides_but_only_the_new_projects_images() {
+    let dir = TempDir::new("drop-project-brushes");
+    let mut h = app();
+    let library = dir.join("library");
+    h.state_mut().session.load_brush_presets(library.clone());
+    let before = dir.join("Before.tcbrush");
+    let after = dir.join("After.tcbrush");
+    for path in [&before, &after] {
+        h.state_mut().run("brush.preset.save", json!({"path": path})).unwrap();
+    }
+    let project = dir.join("replacement.tcraft");
+    std::fs::write(&project, h.state().session.to_project_bytes().unwrap()).unwrap();
+    h.state_mut().session.modified = false;
+    let previous = h.state().session.project_id;
+
+    let files = [before, png(&dir, "previous.png"), project, after, png(&dir, "current.png")];
+    h.input_mut().dropped_files = files.map(dropped_path::handle).into();
+    listen(&mut h);
+
+    assert_ne!(h.state().session.project_id, previous);
+    assert!(row(&h, "Before.tcbrush").is_some() && row(&h, "After.tcbrush").is_some());
+    assert!(row(&h, "previous.png").is_none() && row(&h, "current.png").is_some());
+    assert!(h.state().session.brush_presets.list.is_empty());
+
+    h.state_mut().control_confined = true;
+    click(&mut h, "Import");
+    assert_eq!(resources(&h), ["current.png"]);
+    assert!(h.state().session.brush_presets.list.is_empty());
+    assert!(!library.join("Before.tcbrush").exists() && !library.join("After.tcbrush").exists());
+
+    h.state_mut().control_confined = false;
+    click(&mut h, "Import");
+    assert!(!is_open(&h));
+    assert!(library.join("Before.tcbrush").is_file() && library.join("After.tcbrush").is_file());
 }
 
 #[test]

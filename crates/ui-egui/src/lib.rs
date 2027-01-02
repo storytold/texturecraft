@@ -891,6 +891,7 @@ impl TextureCraftApp {
         self.discard_resize();
         #[cfg(not(target_arch = "wasm32"))]
         {
+            import_resources::project_replaced(self);
             self.link_imports.clear();
             jobs::drop_key(&self.link_jobs, &LinkKey::Import);
         }
@@ -942,7 +943,7 @@ impl TextureCraftApp {
 
         match texturecraft_engine::execute(&mut self.session, id, &params) {
             Ok(value) => {
-                if matches!(id, "brush.preset.store" | "brush.preset.rename" | "brush.preset.delete") {
+                if matches!(id, "brush.preset.store" | "brush.preset.import" | "brush.preset.rename" | "brush.preset.delete") {
                     self.thumbs.refresh_saved_files();
                 }
 
@@ -1846,12 +1847,15 @@ impl eframe::App for TextureCraftApp {
             self.poll_save(ctx);
 
             // Cancel before polling so the close decision sees the original project
+            let closing = ctx.input(|input| input.viewport().close_requested());
             if self.loading()
-                && (crate::framework::take_window_cancel(ctx)
-                    || ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-                    || ctx.input(|input| input.viewport().close_requested()))
+                && (closing || crate::framework::take_window_cancel(ctx) || ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
             {
-                self.cancel_load();
+                if closing {
+                    drop(self.stop_load());
+                } else {
+                    self.cancel_load();
+                }
                 ctx.request_repaint();
             }
 
