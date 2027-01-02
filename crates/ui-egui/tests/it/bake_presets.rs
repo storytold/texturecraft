@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use texturecraft_engine::core::{BakeAntialiasing, BakeResolution, BakedMap};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
-use texturecraft_ui_egui::state::Mode;
+use texturecraft_ui_egui::state::{Mode, ViewLayout};
 
-fn harness() -> Harness<'static, TextureCraftApp> {
+fn harness_at(size: egui::Vec2) -> Harness<'static, TextureCraftApp> {
     let mut session = texturecraft_engine::sample_session(256, 64).unwrap();
     for texture_set in &mut session.doc.project.texture_sets {
         texture_set.bake = Default::default();
@@ -17,7 +17,7 @@ fn harness() -> Harness<'static, TextureCraftApp> {
     }
 
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(1600.0, 1000.0))
+        .with_size(size)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|context| TextureCraftApp::new(context, session));
     harness.state_mut().ui.mode = Mode::Baking;
@@ -25,6 +25,10 @@ fn harness() -> Harness<'static, TextureCraftApp> {
     harness.state_mut().ui.dock.focus(Panel::MeshMapBakers);
     harness.run_steps(3);
     harness
+}
+
+fn harness() -> Harness<'static, TextureCraftApp> {
+    harness_at(egui::vec2(1600.0, 1000.0))
 }
 
 fn click(harness: &mut Harness<'_, TextureCraftApp>, label: &str) {
@@ -212,6 +216,31 @@ fn a_finished_bake_toasts_maps_and_time_and_logs_them() {
     assert!(!error, "the summary of a bake that went well is no error notice");
     assert!(harness.query_by_label("Open Log").is_none(), "a bake that went well is no error");
     assert!(harness.state().session.log.last().unwrap().starts_with("Bake finished: 1 maps in "));
+}
+
+#[test]
+fn a_running_bake_keeps_its_controls_visible_in_a_narrow_split_view() {
+    let mut harness = harness_at(egui::vec2(800.0, 900.0));
+    harness.state_mut().ui.layout = ViewLayout::Split;
+    harness.state_mut().ui.prefs.live_preview_baking = true;
+    harness.run_steps(2);
+
+    harness.state_mut().start_bake(vec![0]);
+    harness.run_steps(1);
+
+    assert!(harness.state().bake_progress().is_some(), "the bake is still in progress");
+    assert!(harness.query_by_role_and_label(egui::Role::ProgressIndicator, "Bake progress").is_some(), "the view shows the bake progress");
+    let views = harness.state().viewport_rect.union(harness.get_by_role_and_label(egui::Role::Canvas, "2D view").rect());
+    let cancel = harness
+        .get_all_by_role_and_label(egui::Role::Button, "Cancel")
+        .find(|button| views.contains_rect(button.rect()))
+        .unwrap_or_else(|| panic!("the split views offer their bake Cancel button"));
+    assert!(harness.get_all_by_value("Follow Newest Map").next().is_some(), "the view offers the preview choice");
+    assert!(harness.query_by_label("Return to Painting Mode").is_some(), "the view offers a return to painting");
+
+    cancel.click();
+    harness.run_steps(1);
+    assert!(harness.state().bake_progress().is_none(), "the visible Cancel button stops the bake");
 }
 
 #[test]
