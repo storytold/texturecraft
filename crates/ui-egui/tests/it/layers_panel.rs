@@ -61,6 +61,36 @@ fn click(h: &mut Harness<'_, TextureCraftApp>, at: egui::Pos2) {
     h.run_steps(3);
 }
 
+#[test]
+fn paint_on_fill_content_offers_an_undoable_paint_layer_in_both_views() {
+    use texturecraft_ui_egui::state::ViewLayout;
+
+    for (layout, canvas) in [(ViewLayout::Only3D, "3D view"), (ViewLayout::Only2D, "2D view")] {
+        let (mut h, fill) = harness();
+        h.state_mut().ui.layout = layout;
+        h.state_mut().session.tool.tool = texturecraft_engine::Tool::Paint;
+        execute(&mut h.state_mut().session, "layer.select", &json!({"layer": fill.0, "target": "content"})).unwrap();
+        h.run_steps(4);
+        let history = h.state().session.history_labels().len();
+        let at = h.get_by_role_and_label(egui::Role::Canvas, canvas).rect().center();
+        click(&mut h, at);
+        assert_eq!(h.state().session.history_labels().len(), history, "a refused stroke must not edit the project");
+        assert!(crate::notices(&h).iter().any(|(text, error)| *error && text.contains("Paint strokes need a paint layer")));
+
+        // The refusal notice exposes this action as an accessibility link.
+        h.get_by_role_and_label(egui::Role::Link, "Add paint layer").click();
+        h.run_steps(3);
+        let paint = h.state().session.selected_layer().unwrap();
+        let project = &h.state().session.doc.project;
+        assert!(matches!(project.layer(paint).unwrap().kind, LayerKind::Paint));
+        let (set, parent, index) = project.locate(fill).unwrap();
+        assert_eq!(project.locate(paint), Some((set, parent, index + 1)));
+        assert_eq!(h.state().session.history_labels().len(), history + 1);
+        execute(&mut h.state_mut().session, "edit.undo", &Value::Null).unwrap();
+        assert!(!h.state().session.doc.project.layers.contains_key(&paint));
+    }
+}
+
 /// An instance without a mask of its own shows its source's mask thumbnail with the effect badge, so
 /// that thumbnail opens the source mask's effects and each of those rows can be selected from the instance.
 #[test]

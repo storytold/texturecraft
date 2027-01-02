@@ -67,6 +67,8 @@ fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
     let file = temp_file("file", "picked.png");
     open_menu(&mut h);
     h.get_by_label("Export mask to file...").click();
+    h.run_steps(3);
+    h.get_by_label("PNG").click();
     h.run_steps(4);
     answer_save(&mut h, &file);
 
@@ -76,6 +78,31 @@ fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
 
     let notices: Vec<(String, bool)> = crate::notices(&h);
     assert!(notices.iter().any(|(text, error)| !*error && text.contains("picked.png")), "{notices:?}");
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+#[test]
+fn the_mask_export_submenu_selects_another_format_by_keyboard() {
+    let mut h = harness(true);
+    let file = temp_file("tiff-keyboard", "linear mask");
+    open_menu(&mut h);
+    // Context-menu submenus open on hover. Once open, choose and activate the
+    // alternate format through the keyboard.
+    h.get_by_label("Export mask to file...").hover();
+    h.run_steps(3);
+    let _png = h.get_by_label("PNG");
+
+    h.get_by_label("TIFF").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    answer_save(&mut h, &file);
+
+    let file = file.with_extension("tif");
+    let gray = image::open(&file).expect("the chosen format is used without a suffix").into_luma16();
+    assert_eq!(gray.dimensions(), (RESOLUTION, RESOLUTION));
+    assert!(gray.pixels().any(|p| p.0[0] == 32768));
+    assert!(!file.with_extension("png").exists());
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 

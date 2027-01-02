@@ -78,6 +78,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     });
     let output = shown.output;
     let response = &output.response;
+    crate::notices::offer_fill_paint(app, response);
 
     crate::properties_popup::open_on_right_click(app, context, rect, gesture_key_held);
     crate::decal_drop::show(app, ui, response);

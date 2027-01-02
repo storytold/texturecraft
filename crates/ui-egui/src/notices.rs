@@ -12,6 +12,8 @@ use craft::theme::variant::Tone;
 use craft::ui::notices::{NoticeCenter, NoticeEnd, NoticeId, PostedNotice};
 use craft::ui::runtime::toast::ToastId;
 use egui::Ui;
+use texturecraft_engine::StackTarget;
+use texturecraft_engine::core::{LayerId, LayerKind};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -33,6 +35,10 @@ pub(crate) enum ToastAction {
     },
     /// "Open Log": show the Log panel on its General channel (a bake that failed points there).
     OpenLog,
+    AddPaintLayer {
+        project: u64,
+        fill: LayerId,
+    },
 }
 
 impl ToastAction {
@@ -42,6 +48,7 @@ impl ToastAction {
             #[cfg(not(target_arch = "wasm32"))]
             ToastAction::UpdateResources { .. } => "Update",
             ToastAction::OpenLog => "Open Log",
+            ToastAction::AddPaintLayer { .. } => crate::i18n::n_("Add paint layer"),
         }
     }
 
@@ -57,8 +64,38 @@ impl ToastAction {
                 app.ui.log_channel = crate::log_panel::LogChannel::General;
                 crate::docking::open_panel(app, crate::docking::Panel::Log);
             }
+            ToastAction::AddPaintLayer { .. } => {
+                if Self::for_fill_paint(app) == Some(self) {
+                    app.run("layer.add.paint", serde_json::Value::Null);
+                }
+            }
         }
     }
+
+    pub(crate) fn for_fill_paint(app: &TextureCraftApp) -> Option<Self> {
+        let session = &app.session;
+        if app.ui.mode != crate::state::Mode::Painting
+            || !session.project_open
+            || session.quick_mask.editing
+            || session.target != StackTarget::Content
+            || session.painting_blocked().is_some()
+        {
+            return None;
+        }
+        let fill = session.selected_layer()?;
+        let layer = session.doc.project.layer(fill).ok()?;
+        matches!(layer.kind, LayerKind::Fill(_)).then_some(Self::AddPaintLayer { project: session.project_id, fill })
+    }
+}
+
+pub(crate) fn offer_fill_paint(app: &mut TextureCraftApp, response: &egui::Response) {
+    if !(response.clicked_by(egui::PointerButton::Primary) || response.drag_started_by(egui::PointerButton::Primary))
+        || app.session.tool.tool != texturecraft_engine::Tool::Paint
+    {
+        return;
+    }
+    let Some(action) = ToastAction::for_fill_paint(app) else { return };
+    app.toast_with_action(crate::i18n::tr("Paint strokes need a paint layer."), true, action);
 }
 
 /// A notice as the app reads it back.

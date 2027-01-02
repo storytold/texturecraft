@@ -64,13 +64,25 @@ folder whose layers' blend modes go past a channel's range (an image would clip 
 source), in every texture set, as `layer.flatten` does, in one undo step, and replies `{layers}`;
 the source layer stays as it is.
 
-`mask.export {layer?, path}` writes the layer's evaluated mask as a 16-bit grayscale PNG at the
-texture set's resolution: black where the mesh does not cover the texture, with the orientation
-of the exported textures (top row first). A UV-tiled set writes one file per tile, each at its
-tile's size, with the tile number before the extension (`mask.1001.png`, `mask.1002.png`). The
-result is `{files}`. A layer without an enabled mask is an error. The layer menu's Export mask to
-file runs it; Copy mask to clipboard puts the same mask on the system clipboard as an 8-bit
-grayscale image (the whole tile atlas for a UV-tiled set).
+`mask.export {layer?, path, format?}` writes the layer's evaluated mask as linear grayscale at
+the texture set's resolution. Outside the mesh the mask is black, and row order matches texture
+export (top row first). Desktop **Export mask to file** offers PNG, JPEG, TGA, TIFF, BMP, WebP,
+EXR, HDR, JNG, PGM, and PSD. PSD writes one opaque layer. The command recognizes the same file
+types by suffix or explicit `format` (for example `"tiff"` or `"tif"`). An explicit format must match
+any recognized suffix. If the suffix is missing or unrecognized, the command appends the selected
+extension, defaulting to 16-bit PNG. For each UV tile it writes a file at that tile's size with the
+tile number before the extension, such as `mask.1001.tif`. The result is `{files}`.
+All tiles are staged before any are written to their final names. If publication fails after some
+tiles have been written, those files remain in place and the error lists them.
+
+Mask export leaves an existing directory or a link to a directory in place. It also preserves
+links that cannot be resolved within the export folder, including dangling links. Choose
+another output filename if a destination is rejected.
+
+A layer without an enabled mask is an error. Disk export is available through the desktop layer
+and mask thumbnail menus, local CLI `run`, and trusted desktop control. It is unavailable through
+confined automation and browser file commands. **Copy mask to clipboard** copies the same mask
+as an 8-bit grayscale image (the whole tile atlas for a UV-tiled set).
 
 `file.exportTextures`, `export.plan`, the automation `textures.export` method and the MCP
 `textures_export` tool accept `maps: [{map, enabled?, format?, bitDepth?, dithering?, size?}]`.
