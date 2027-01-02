@@ -3,10 +3,14 @@
 use texturecraft_geom::Mesh;
 use texturecraft_geom::glam::Vec3;
 
-/// Every triangle's crossing with the plane `p[axis] = position`
-pub(crate) fn cut_lines(mesh: &Mesh, axis: usize, position: f32) -> Vec<[Vec3; 2]> {
+/// Each visible triangle's crossing with the plane `p[axis] = position`
+pub(crate) fn cut_lines(mesh: &Mesh, axis: usize, position: f32, visible: Option<&[bool]>) -> Vec<[Vec3; 2]> {
     let mut segments = Vec::new();
     for triangle in 0..mesh.triangle_count() {
+        if visible.and_then(|mask| mask.get(triangle)) == Some(&false) {
+            continue;
+        }
+
         let Some([first, second, third]) = mesh.tri(triangle) else { continue };
         let (Some(&first), Some(&second), Some(&third)) = (mesh.positions.get(first), mesh.positions.get(second), mesh.positions.get(third)) else {
             continue;
@@ -52,6 +56,60 @@ mod tests {
         let cuts = session.symmetry_cut_lines(axis);
         let at = plane(session, axis);
         !cuts.is_empty() && cuts.iter().flatten().all(|point| (point[axis] - at).abs() < 1e-3)
+    }
+
+    #[test]
+    fn visibility_and_history_clip_the_cut_without_moving_the_plane() {
+        let mut floor = texturecraft_geom::primitives::plane(2.0, 1);
+        let mut shelf = floor.clone();
+        shelf.materials[0] = "Shelf".into();
+        for point in &mut shelf.positions {
+            point.x += 0.5;
+            point.y += 1.0;
+        }
+        floor.append(&shelf);
+        let mut session = Session::new_project("cuts", floor, "builtin:test", None, 128).unwrap();
+        execute(&mut session, "tool.brush", &json!({"symmetryX": true, "symmetryOffset": [0.25, 0.0, 0.0]})).unwrap();
+        let both = session.symmetry_cut_lines(0);
+        assert!(on_plane(&session, 0));
+
+        // Visibility itself is not a history step, but an earlier edit restores a snapshot with both sets visible
+        execute(&mut session, "textureSet.rename", &json!({"ts": 1, "name": "Top"})).unwrap();
+        assert!(Arc::ptr_eq(&both, &session.symmetry_cut_lines(0)));
+        execute(&mut session, "textureSet.visible", &json!({"ts": 1, "visible": false})).unwrap();
+        let bottom = session.symmetry_cut_lines(0);
+        assert!(on_plane(&session, 0));
+        assert!(bottom.len() < both.len() && bottom.iter().flatten().all(|point| point.y == 0.0));
+
+        session.undo().unwrap();
+        assert_eq!(session.symmetry_cut_lines(0), both);
+        session.redo().unwrap();
+        assert_eq!(session.symmetry_cut_lines(0), bottom);
+
+        execute(&mut session, "textureSet.visibility", &json!({"mode": "invert"})).unwrap();
+        let top = session.symmetry_cut_lines(0);
+        assert!(on_plane(&session, 0));
+        assert!(top.iter().flatten().all(|point| point.y == 1.0));
+        assert_eq!(top.len() + bottom.len(), both.len());
+
+        execute(&mut session, "textureSet.visibility", &json!({"mode": "hideAll"})).unwrap();
+        assert!(session.symmetry_cut_lines(0).is_empty());
+        execute(&mut session, "textureSet.visibility", &json!({"mode": "showAll"})).unwrap();
+        assert_eq!(session.symmetry_cut_lines(0), both);
+    }
+
+    #[test]
+    fn the_last_texture_set_for_a_material_controls_its_cut() {
+        let mut session = sphere_session();
+        let mut duplicate = session.doc.project.texture_sets[0].clone();
+        duplicate.stack.clear();
+        session.doc.project.texture_sets.push(duplicate);
+        execute(&mut session, "tool.brush", &json!({"symmetryX": true})).unwrap();
+
+        execute(&mut session, "textureSet.visibility", &json!({"mode": "solo", "ts": 0})).unwrap();
+        assert!(session.symmetry_cut_lines(0).is_empty());
+        execute(&mut session, "textureSet.visibility", &json!({"mode": "solo", "ts": 1})).unwrap();
+        assert!(on_plane(&session, 0));
     }
 
     #[test]

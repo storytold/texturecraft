@@ -14,7 +14,7 @@ pub(crate) struct StrokeView {
 }
 
 /// Material lookup in mesh order, with the same first range taking priority as `Mesh::material_of`.
-fn visible_triangle_mask(mesh: &Mesh, hidden_materials: &BTreeSet<usize>) -> Vec<bool> {
+pub(crate) fn visible_triangle_mask(mesh: &Mesh, hidden_materials: &BTreeSet<usize>) -> Vec<bool> {
     let mut shown = vec![!hidden_materials.contains(&0); mesh.triangle_count()];
     for submesh in mesh.submeshes.iter().rev() {
         let start = submesh.start.div_ceil(3) as usize;

@@ -94,7 +94,7 @@ pub(crate) fn scene_overlay(app: &TextureCraftApp, rect: Rect) -> Vec<OverlayQua
             quads.push(OverlayQuad { corners, color: display.color, opacity: PLANE_OPACITY });
         }
         if display.show_intersection {
-            // The session keeps the cut at the plane's own offset, refreshed when the mesh or the offset changes
+            // The session clips the cut to visible materials without moving the plane
             let segments = app.session.symmetry_cut_lines(axis);
             quads.extend(segments.iter().map(|[from, to]| ribbon.quad(*from, *to, INTERSECTION_WIDTH, display.color, LINE_OPACITY)));
         }
