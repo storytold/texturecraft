@@ -7,6 +7,8 @@
 const NONE: u32 = 0xffffffffu;
 const STACK: u32 = 64u;
 const EDGE: f32 = 1e-5;
+// Hits this close in distance (relative to it) coincide: the front face of the two wins.
+const COINCIDENT: f32 = 1e-5;
 
 // Per node: (lo, first child or triangle), (hi, triangle count; 0 for inner nodes); floats as bits.
 @group(0) @binding(1) var<storage, read> nodes: array<vec4<u32>>;
@@ -82,9 +84,12 @@ fn hit_tri(i: u32, o: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
 }
 
 // Closest accepted hit before `tmax` (or any, for shadow rays) in the BVH rooted at node `root`;
-// idx NONE when nothing is hit.
+// idx NONE when nothing is hit. Coincident front and back faces resolve as in `Bvh::closest`.
 fn traverse_from(root: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32, any_hit: bool) -> Hit {
     var best = Hit(tmax, NONE, 0.0, 0.0);
+    var best_front = false;
+    // How far a hit can still matter: a little past a back face, to find a front face on it
+    var reach = tmax;
     // Zero direction components would give 0·∞ in the slab test.
     let sd = select(d, select(vec3<f32>(-1e-20), vec3<f32>(1e-20), d >= vec3<f32>(0.0)), abs(d) < vec3<f32>(1e-20));
     let inv = 1.0 / sd;
@@ -103,7 +108,7 @@ fn traverse_from(root: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32, any_hit: bool
         }
         sp -= 1u;
         let ni = stack_n[sp];
-        if (stack_t[sp] > best.t) {
+        if (stack_t[sp] > reach) {
             continue;
         }
         let first = nodes[ni * 2u].w;
@@ -111,17 +116,33 @@ fn traverse_from(root: u32, o: vec3<f32>, d: vec3<f32>, tmax: f32, any_hit: bool
         if (count > 0u) {
             for (var i = first; i < first + count; i++) {
                 let h = hit_tri(i, o, d);
-                if (h.x > 0.0 && h.x < best.t && accept(i, d)) {
-                    best = Hit(h.x, i, h.y, h.z);
-                    if (any_hit) {
-                        return best;
+                if (h.x > 0.0 && h.x < tmax && h.x <= reach && accept(i, d)) {
+                    // Counter-clockwise winding seen from the ray's origin
+                    let p0 = tri_p(i, 0u);
+                    let front = dot(cross(tri_p(i, 1u) - p0, tri_p(i, 2u) - p0), d) < 0.0;
+                    let slack = best.t * COINCIDENT;
+                    var closer = h.x < best.t;
+                    if (best.idx != NONE && front != best_front) {
+                        if (front) {
+                            closer = h.x <= best.t + slack;
+                        } else {
+                            closer = h.x < best.t - slack;
+                        }
+                    }
+                    if (closer) {
+                        best_front = front;
+                        reach = select(h.x + h.x * COINCIDENT, h.x, front);
+                        best = Hit(h.x, i, h.y, h.z);
+                        if (any_hit) {
+                            return best;
+                        }
                     }
                 }
             }
         } else {
             // Visit the nearer child first.
-            let dl = slab(first, o, inv, best.t);
-            let dr = slab(first + 1u, o, inv, best.t);
+            let dl = slab(first, o, inv, min(reach, tmax));
+            let dr = slab(first + 1u, o, inv, min(reach, tmax));
             if (dl >= 0.0 && dr >= 0.0 && sp + 2u <= STACK) {
                 let near_first = dl <= dr;
                 stack_n[sp] = select(first, first + 1u, near_first);

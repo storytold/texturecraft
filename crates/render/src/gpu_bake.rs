@@ -192,6 +192,50 @@ mod tests {
         assert_eq!(result, reference);
     }
 
+    /// Checks the bake kernels without an adapter.
+    #[test]
+    fn bake_shaders_are_valid_wgsl() {
+        let source = concat!(include_str!("shaders/rays.wgsl"), include_str!("shaders/bake.wgsl"));
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default()).validate(&module).unwrap();
+    }
+
+    #[test]
+    fn gpu_picks_the_same_face_as_the_cpu_where_two_coincide() {
+        use texturecraft_bake::tracing::{ANY, Ray};
+        use texturecraft_geom::glam::Vec3;
+
+        let _turn = crate::headless::TestGpuTurn::take();
+        let Some(gpu) = gpu() else { return };
+
+        // Two cards, each two quads in the same place facing opposite ways
+        let (mut positions, mut indices) = (Vec::new(), Vec::new());
+        for (left, right) in [(-1.4, -0.4), (0.4, 1.4)] {
+            for (a, b) in [(left, right), (right, left)] {
+                let base = positions.len() as u32;
+                positions.extend([Vec3::new(a, 0.0, 0.0), Vec3::new(b, 0.0, 0.0), Vec3::new(b, 1.0, 0.0), Vec3::new(a, 1.0, 0.0)]);
+                indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+            }
+        }
+        let mesh = Mesh { positions, indices, ..Mesh::default() };
+        let bvh = Bvh::new(&mesh);
+        let meshes = [TraceMesh { mesh: &mesh, bvh: &bvh, keys: &[], backface_culling: &[] }];
+
+        let mut rays = Vec::new();
+        for x in [-1.1, -0.7, 0.7, 1.1] {
+            for side in [1.0, -1.0] {
+                let origin = Vec3::new(x + 0.3 * side, 0.8, 3.0 * side);
+                rays.push(Ray { origin, direction: Vec3::new(x, 0.4, 0.0) - origin, max_distance: 10.0, key: ANY });
+            }
+        }
+
+        let reference = CpuTracer.scene(&meshes).unwrap().closest(0, &rays, false).unwrap();
+        let result = gpu.scene(&meshes).unwrap().closest(0, &rays, false).unwrap();
+        let triangles = |hits: &[Option<texturecraft_geom::Hit>]| hits.iter().map(|hit| hit.map(|h| h.tri)).collect::<Vec<_>>();
+        assert!(reference.iter().all(Option::is_some));
+        assert_eq!(triangles(&result), triangles(&reference));
+    }
+
     #[test]
     fn gpu_respects_secondary_ray_filters_and_ground_plane() {
         let _turn = crate::headless::TestGpuTurn::take();
