@@ -122,7 +122,7 @@ struct Accum {
 struct SceneConst {
     spec_gloss: bool,
     eps: f32,
-    sigma: Vec3,
+    sigma: Vec4,
     rotation: f32,
     env_camera: bool,
     heights: Vec<f32>,
@@ -515,7 +515,7 @@ impl GpuTracer {
         self.scene = Some(SceneConst {
             spec_gloss: scene.spec_gloss,
             eps: scene.eps,
-            sigma: scene.scatter_sigma,
+            sigma: scene.scatter_sigma.extend(f32::from(u8::from(scene.sss_enabled))),
             rotation: scene.env_rotation,
             env_camera: scene.env_camera,
             heights: scene.sets.iter().map(crate::trace::TraceSet::normal_height_strength).collect(),
@@ -736,7 +736,7 @@ impl GpuTracer {
             size: [w, h, self.samples, spp.max(1)],
             cfg: [settings.bounces, u32::from(sc.spec_gloss), u32::from(env.light), (mat.info.len() - 1) as u32],
             env: [sin, cos, 0.0, 0.0],
-            sigma: sc.sigma.extend(0.0).to_array(),
+            sigma: sc.sigma.to_array(),
             eye: cam.eye().extend(1.0).to_array(),
             lens: [if sc.lens[0] > 0.0 { sc.lens[0] } else { cam.distance }, sc.lens[1], sc.ior, sc.dielectric_f0_scale],
         };
@@ -1235,6 +1235,27 @@ mod tests {
     }
 
     const WHITE: [(Channel, [f32; 3]); 3] = [(Channel::BaseColor, [1.0; 3]), (Channel::Metallic, [0.0; 3]), (Channel::Roughness, [0.5; 3])];
+
+    #[test]
+    fn disabled_scattering_matches_unpainted_scattering_in_gpu_traces() {
+        use texturecraft_core::DisplaySettings;
+
+        let Some((mut headless, mut tracer)) = gpu() else { return };
+        let mut render = |enabled, weight| {
+            let values = [WHITE[0], WHITE[1], WHITE[2], (Channel::ScatterWeight, [weight; 3])];
+            let setup = sphere_scene(&mut headless, crate::ibl::environment("Studio Contrast", 64), &values);
+            let settings = DisplaySettings { sss_enabled: enabled, scatter_radius: 0.25, ..Default::default() };
+            let scene = TraceScene::for_display_env(setup.mesh, setup.bvh, setup.sets, &settings, setup.env);
+            let display = TraceDisplay::from_display(&settings);
+            tracer.render(&headless.device, &headless.queue, &headless.renderer, &scene, &camera(), &TraceSettings::default(), &display, [32, 24], 8).unwrap().2
+        };
+
+        let on = render(true, 1.0);
+        let off = render(false, 1.0);
+        let unpainted = render(true, 0.0);
+        assert!(off != on, "disabling scattering changes the rendered material");
+        assert!(off == unpainted, "a disabled lobe behaves like zero scattering weight");
+    }
 
     #[test]
     fn white_furnace_on_the_gpu_stays_bounded_and_finite() {

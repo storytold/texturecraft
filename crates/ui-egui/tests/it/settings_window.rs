@@ -135,16 +135,7 @@ fn minus_halves_the_cache_budget_and_returns_to_auto_below_one_megabyte() {
 fn confirming_settings_keeps_a_texture_resolution_chosen_in_display_settings() {
     let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
     let old_display = h.state().session.doc.project.display.clone();
-    let ctx = h.ctx.clone();
-    menus::invoke(h.state_mut(), &ctx, "ui.view.display");
-    h.run_steps(4);
-
-    let by_width = |left: &egui_kittest::Node<'_>, right: &egui_kittest::Node<'_>| left.rect().width().total_cmp(&right.rect().width());
-    h.get_all_by_label("Render settings").max_by(by_width).unwrap().scroll_to_me();
-    h.run_steps(3);
-    h.get_all_by_label("Render settings").max_by(by_width).unwrap().click();
-    h.run_steps(10);
-
+    open_render_settings(&mut h);
     // The resolution changes in Display Settings first; Settings then opens and OK refreshes its draft over the prefs
     click(&mut h, "Half");
     assert_eq!(h.state().ui.prefs.viewport_texture, 1, "Display Settings applies the resolution immediately");
@@ -457,4 +448,61 @@ fn settings_general_has_a_working_background_color_with_two_eyedroppers() {
 
     assert_eq!(h.state().ui.prefs.background[0], top);
     assert_eq!(h.state().ui.prefs.background[1], bottom, "the bottom color is its own");
+}
+
+fn open_render_settings(h: &mut Harness<'_, TextureCraftApp>) {
+    let ctx = h.ctx.clone();
+    menus::invoke(h.state_mut(), &ctx, "ui.view.display");
+    h.run_steps(4);
+
+    let by_width = |left: &egui_kittest::Node<'_>, right: &egui_kittest::Node<'_>| left.rect().width().total_cmp(&right.rect().width());
+    h.get_all_by_label("Render settings").max_by(by_width).unwrap().scroll_to_me();
+    h.run_steps(3);
+    h.get_all_by_label("Render settings").max_by(by_width).unwrap().click();
+    h.run_steps(10);
+}
+
+#[test]
+fn viewport_quality_tracks_follow_arrow_keys_and_ordered_accessibility_requests() {
+    use egui::accesskit::{Action, ActionData, ActionRequest};
+
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    open_render_settings(&mut h);
+    let count = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.display.taa_samples;
+    let before = count(&h);
+    h.get_by_role_and_label(Role::Slider, "Still frames").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Slider, "Still frames").focus();
+    h.run_steps(2);
+
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(count(&h), before + 1);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(count(&h), before);
+
+    let track = h.get_by_role_and_label(Role::Slider, "Still frames").accesskit_node();
+    assert_eq!(track.numeric_value_step(), Some(1.0));
+    let max = track.max_numeric_value().unwrap();
+    let (target_node, target_tree) = track.locate();
+    let requests = [(Action::Increment, None), (Action::SetValue, Some(ActionData::NumericValue(max + 1.0))), (Action::Decrement, None)];
+    h.input_mut().events.extend(requests.map(|(action, data)| Event::AccessKitActionRequest(ActionRequest { target_node, target_tree, action, data })));
+    h.run_steps(2);
+    assert_eq!(count(&h), max as u32 - 1, "clamp each action in order");
+
+    // Two absolute values and a decrement in one frame: the older value stays in the event list, the last one wins
+    let requests =
+        [(Action::SetValue, Some(ActionData::NumericValue(2.0))), (Action::SetValue, Some(ActionData::NumericValue(5.0))), (Action::Decrement, None)];
+    h.input_mut().events.extend(requests.map(|(action, data)| Event::AccessKitActionRequest(ActionRequest { target_node, target_tree, action, data })));
+    h.run_steps(2);
+    assert_eq!(count(&h), 4, "the last absolute value applies before the decrement");
+
+    h.get_by_role_and_label(Role::Slider, "Mip level bias").set_value_accesskit(-0.25);
+    h.run_steps(2);
+    let bias = |h: &Harness<'_, TextureCraftApp>| h.state().session.doc.project.display.mip_bias;
+    assert_eq!(bias(&h), -0.25);
+    h.get_by_role_and_label(Role::Slider, "Mip level bias").increment_accesskit();
+    h.run_steps(2);
+    assert!(bias(&h) > -0.25 && bias(&h) < 0.0, "the decimal step stays fractional");
 }

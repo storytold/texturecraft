@@ -189,7 +189,17 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
     });
     let _ = Section::new(tr("Transmission")).show(ui, |ui, _| checkbox_off(ui, tr("Enable transmission"), false));
     let _ = Section::new(tr("Subsurface")).show(ui, |ui, _| {
-        checkbox_off(ui, tr("Enable"), true);
+        display_checkbox(app, ui, "sssEnabled", tr("Enable subsurface scattering"), display.sss_enabled, tr("Scatter light under the surface"));
+        if let Some(samples) = crate::display_settings::sample_slider(
+            ui,
+            crate::display_settings::SSS_TRACK,
+            "Samples per side",
+            display.sss_samples,
+            DisplaySettings::MAX_SSS_SAMPLES,
+            display.sss_enabled,
+        ) {
+            app.run("display.set", json!({"sssSamples": samples}));
+        }
         let look = SliderLook {
             label: tr("Subsurface radius"),
             range: 0.0..=1.0,

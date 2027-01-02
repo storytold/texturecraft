@@ -14,7 +14,7 @@ struct Params {
     size: vec4<u32>,    // width, height, first sample index, samples this dispatch
     cfg: vec4<u32>,     // bounces, specular/glossiness, environment light sampling, texture sets
     env: vec4<f32>,     // sin and cos of the environment rotation
-    sigma: vec4<f32>,   // subsurface extinction per color channel
+    sigma: vec4<f32>,   // subsurface extinction in xyz, scattering enabled in w
     eye: vec4<f32>,     // camera position
     lens: vec4<f32>,    // focus depth along the view axis, lens radius (0: pinhole), transmission IOR, dielectric F0 scale
     // Per texture set (array layer): width, height, bit mask of 1×1 placeholder kinds (bit 8: Smooth (Sobel) height to normal), height strength
@@ -380,7 +380,7 @@ fn surface(hit: Hit, o: vec3<f32>, d: vec3<f32>) -> Surface {
     s.coat_n = select(coat_base, coat_turned, dot(coat_turned, -d) > 0.0);
     s.sheen = clamp(sheen_t.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * clamp(sheen_t.a, 0.0, 1.0);
     s.sheen_roughness = max(clamp(nrm_t.a, 0.0, 1.0), SHEEN_ROUGHNESS_FLOOR);
-    s.scatter = clamp(emi.a, 0.0, 1.0);
+    s.scatter = clamp(emi.a, 0.0, 1.0) * P.sigma.w;
     s.transmission = clamp(extra.b, 0.0, 1.0) * (1.0 - metallic);
     s.base = clamp(base, vec3<f32>(0.0), vec3<f32>(1.0));
     s.front = front;
