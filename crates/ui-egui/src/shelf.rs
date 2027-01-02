@@ -66,6 +66,8 @@ pub enum Asset {
     Alpha(&'static str),
     Library(String),
     Texture(String),
+    /// A procedural pattern that can be dropped into a fill source slot
+    Procedural(texturecraft_engine::core::ProceduralKind),
 }
 
 impl Asset {
@@ -112,6 +114,7 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
         }
         Asset::Alpha(id) => ("tool.brush", json!({"alpha": {"library": id}})),
         Asset::Texture(name) => ("layer.add.image", json!({"name": name})),
+        Asset::Procedural(_) => return,
     };
 
     app.run(cmd, params);
@@ -127,6 +130,7 @@ pub(crate) fn apply_dropped(app: &mut TextureCraftApp, asset: &Asset) {
         Asset::Library(path) => {
             app.run("material.load", json!({"path": path, "top": true}));
         }
+        Asset::Procedural(_) => (),
         _ => apply(app, asset),
     }
 }
