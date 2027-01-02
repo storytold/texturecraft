@@ -70,13 +70,16 @@ async fn run(canvas: web_sys::HtmlCanvasElement) -> Result<(), String> {
         create.instance_descriptor.backends = eframe::wgpu::Backends::GL;
     }
 
-    eframe::WebRunner::new()
+    let runner = eframe::WebRunner::new();
+    let save_runner = runner.clone();
+    runner
         .start(
             canvas,
             options,
-            Box::new(|cc| {
+            Box::new(move |cc| {
                 texturecraft_ui_egui::framework::install_headless(&cc.egui_ctx);
                 let mut app = TextureCraftApp::new(cc, session);
+                app.web_runner = Some((save_runner, cc.egui_ctx.clone()));
                 if let Some(rs) = &cc.wgpu_render_state {
                     let backend = rs.adapter.get_info().backend;
                     log::info!("TextureCraft: wgpu backend {backend:?}");

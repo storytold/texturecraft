@@ -34,6 +34,8 @@ mod bake_report;
 mod bake_running;
 mod bake_scene;
 pub mod baking_log;
+#[cfg(target_arch = "wasm32")]
+mod browser_storage;
 mod brush_pictures;
 mod brush_sheet;
 mod brush_stroke_preview;
@@ -100,6 +102,8 @@ mod jobs;
 pub mod keymap;
 pub mod layer_pick_list;
 mod layer_toolbar;
+mod linear_channels;
+mod panel_pick;
 // PLAN: ly.A3 names `layers_panel::thumbs` (layers-w3) in place of `layer_panel.rs`; the sheet's module list omits the line.
 mod layers_panel;
 mod layout_dialog;
@@ -402,6 +406,9 @@ pub struct TextureCraftApp {
     pub ui: UiState,
     /// Where `ui` is saved between runs
     ui_store: ui_state_store::UiStateStore,
+    /// Reborrow the live palette inside the browser's exclusive lock callback
+    #[cfg(target_arch = "wasm32")]
+    pub web_runner: Option<(eframe::WebRunner, egui::Context)>,
     pub gpu: Option<gpu::GpuLink>,
     /// The requests of the `--control` server (or the web page), answered by `control::poll`.
     pub control: Option<craft::automation::ControlChannel>,
@@ -525,6 +532,7 @@ pub struct TextureCraftApp {
     pub(crate) uv_canvas: Option<egui::Id>,
     /// The one eyedropper pick: on the model, or outside the app on the screen.
     pub screen_pick: craft::color_ui::ui::ScreenPick,
+    pub(crate) panel_pick: panel_pick::PanelPick,
     /// The space every colour picker's channel rows show and edit in.
     pub(crate) picker_space: craft::color_ui::ui::ShownSpace,
     /// The colour model every colour picker shows.
@@ -709,6 +717,8 @@ impl TextureCraftApp {
             viewport_mesh_bounds: viewport_mesh_bounds::ViewportMeshBounds::default(),
             ui,
             ui_store,
+            #[cfg(target_arch = "wasm32")]
+            web_runner: None,
             gpu,
             control: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -776,6 +786,7 @@ impl TextureCraftApp {
             scene_canvas: None,
             uv_canvas: None,
             screen_pick: craft::color_ui::ui::ScreenPick::new(),
+            panel_pick: Default::default(),
             picker_space: Default::default(),
             picker_model: None,
             render_state: cc.wgpu_render_state.clone(),
@@ -1012,6 +1023,25 @@ impl TextureCraftApp {
             }
         } else if self.session.camera != before || sets_camera(id) {
             self.camera_glide = None;
+        }
+    }
+
+    fn save_settings(&mut self, storage: &mut dyn eframe::Storage, can_write_palette: bool, templates_saved: bool) {
+        self.ui.tool_settings = texturecraft_engine::ToolSettings::of(&self.session.tool);
+        self.ui_store.save_settings(&mut self.ui, storage, can_write_palette);
+        self.report_ui_storage_warning();
+        #[cfg(target_arch = "wasm32")]
+        web_files::sync_unsaved_palette(self);
+
+        // The settings may have shrunk or dropped a legacy entry
+        if !templates_saved && !export_templates::save_library(self, storage) {
+            let warning = i18n::tr(
+                "Export templates could not be saved. Check browser storage permissions and free space before closing this tab. Saving will be retried.",
+            );
+            if !self.notices.shown().iter().any(|toast| toast.text == warning) {
+                self.session.log.warn("UI", warning);
+                self.toast_sticky(warning);
+            }
         }
     }
 
@@ -1706,6 +1736,7 @@ impl eframe::App for TextureCraftApp {
 
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);
+        self.panel_pick_input(ctx, raw_input);
 
         // Give the runtime AppKit's key equivalents before egui takes the frame's input
         #[cfg(any(target_os = "macos", test))]
@@ -1726,11 +1757,22 @@ impl eframe::App for TextureCraftApp {
         std::time::Duration::from_secs(if cfg!(target_arch = "wasm32") { 5 } else { 30 })
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.ui.tool_settings = texturecraft_engine::ToolSettings::of(&self.session.tool);
-        self.ui_store.save(&self.ui, storage);
-        self.report_ui_storage_warning();
-        export_templates::save_library(self, storage);
+        // Templates get first use of the quota even while another tab owns the lock
+        let templates_saved = export_templates::save_library(self, storage);
+        #[cfg(target_arch = "wasm32")]
+        if let Some((runner, ctx)) = self.web_runner.clone() {
+            web_files::sync_unsaved_palette(self);
+            browser_storage::request_save(runner, ctx, self.ui_store.has_separate_palette(), templates_saved);
+            return;
+        }
+
+        self.save_settings(storage, !cfg!(target_arch = "wasm32"), templates_saved);
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -1877,6 +1919,7 @@ impl eframe::App for TextureCraftApp {
 
         // A pick whose project changed is cancelled
         self.screen_pick.tick(ctx, self.session.project_id);
+        self.deliver_panel_pick(ctx);
         move_on_model::end_when_gone(self);
         export_window::logic(self);
 

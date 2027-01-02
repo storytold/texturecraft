@@ -303,7 +303,7 @@ use texturecraft_engine::shader_parameters::shader_parameters_sidecar;
 #[cfg(target_arch = "wasm32")]
 pub use web::{
     download, export_mesh, export_textures, import_bake_mesh, import_environment, import_images, import_material, open, open_sample_project,
-    pick_new_project_mesh, save_project, sync_unsaved, unsaved,
+    pick_new_project_mesh, save_project, sync_unsaved, sync_unsaved_palette, unsaved,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -315,6 +315,13 @@ mod web {
     /// Whether the project has unsaved changes, for the page's `beforeunload` listener.
     static UNSAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+    static UNSAVED_PALETTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Check only on an edit or a save, so large palettes cost nothing on idle frames
+    pub fn sync_unsaved_palette(app: &TextureCraftApp) {
+        UNSAVED_PALETTE.store(app.ui_store.has_unsaved_palette(&app.ui), std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Refresh [`unsaved`] (once per frame).
     pub fn sync_unsaved(app: &TextureCraftApp) {
         UNSAVED.store(app.session.modified, std::sync::atomic::Ordering::Relaxed);
@@ -322,7 +329,7 @@ mod web {
 
     /// Whether closing or reloading the page would lose unsaved changes.
     pub fn unsaved() -> bool {
-        UNSAVED.load(std::sync::atomic::Ordering::Relaxed)
+        UNSAVED.load(std::sync::atomic::Ordering::Relaxed) || UNSAVED_PALETTE.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Loads every picked file.

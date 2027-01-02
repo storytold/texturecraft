@@ -360,7 +360,7 @@ fn the_swatches_row_keeps_the_picker_colour_in_the_project_applies_it_on_a_click
     let before = base_color(&harness, layer);
     let depth = undo_depth(&harness);
 
-    click_label(&mut harness, "#FF8000");
+    click_node(&mut harness, Role::ColorWell, "#FF8000");
 
     assert_eq!(base_color(&harness, layer), orange, "a click on a swatch applies it");
     assert_eq!(undo_depth(&harness), depth + 1, "in one undo step");
@@ -369,7 +369,7 @@ fn the_swatches_row_keeps_the_picker_colour_in_the_project_applies_it_on_a_click
 
     assert_eq!(base_color(&harness, layer), before, "which undo takes back whole");
 
-    let chip = harness.get_by_label("#FF8000").rect();
+    let chip = harness.get_by_role_and_label(Role::ColorWell, "#FF8000").rect();
     right_click(&mut harness, chip.center());
     click_label(&mut harness, REMOVE_SWATCH);
 
@@ -506,4 +506,120 @@ fn a_patterns_output_size_follows_the_uv_tiles_and_is_read_only() {
     let (single, _) = output_size(&harness);
     assert!(single.contains(&smaller) && !single.contains(&larger), "tiles of one size show that size alone: {single:?}");
     assert_ne!(single, range, "the readout follows the tiles' sizes");
+}
+
+#[test]
+fn a_picker_can_scroll_to_the_end_of_a_long_palette() {
+    let (mut harness, _) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    let count = 512;
+    harness.state_mut().ui.shared_swatches = vec![[0.0; 3]; count];
+    open_picker(&mut harness);
+    click_below(&mut harness, Role::Button, "Add shared swatch");
+
+    assert_eq!(harness.state().ui.shared_swatches.len(), count + 1);
+}
+
+#[test]
+fn shared_swatches_follow_the_user_into_a_new_project_and_leave_the_project_palette_alone() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    open_picker(&mut harness);
+    type_hex(&mut harness, "FF8000");
+    let orange = base_color(&harness, layer);
+    click_label(&mut harness, "Add swatch");
+    let depth = undo_depth(&harness);
+    click_label(&mut harness, "Add shared swatch");
+    assert_eq!(undo_depth(&harness), depth);
+    assert_eq!(harness.state().session.doc.project.swatches, vec![orange]);
+
+    let saved = serde_json::to_string(&harness.state().ui).unwrap();
+    let (mut next, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    next.state_mut().ui = serde_json::from_str(&saved).unwrap();
+    next.run_steps(SETTLE_FRAMES);
+    open_picker(&mut next);
+    assert!(next.state().session.doc.project.swatches.is_empty());
+    click_label(&mut next, "Shared swatch #FF8000");
+    assert_eq!(base_color(&next, layer), orange);
+
+    let depth = undo_depth(&next);
+    let chip = next.get_by_label("Shared swatch #FF8000").rect();
+    right_click(&mut next, chip.center());
+    click_label(&mut next, "Remove swatch");
+    assert!(next.query_by_label("Shared swatch #FF8000").is_none());
+    assert_eq!(undo_depth(&next), depth);
+}
+
+#[test]
+fn linear_sliders_keep_hex_display_input_and_swatch_labels_in_srgb() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    open_picker(&mut harness);
+    type_hex(&mut harness, "FF8000");
+    click(&mut harness, Role::ComboBox, "Space");
+    click_label(&mut harness, "Linear");
+    assert!(harness.get_by_role_and_label(Role::TextInput, "Hex color").value().is_some_and(|text| text.to_uppercase().contains("FF8000")));
+    click_label(&mut harness, "Add swatch");
+    assert!(harness.query_by_role_and_label(Role::ColorWell, "#FF8000").is_some());
+    type_hex(&mut harness, "804020");
+    let expected = [128.0, 64.0, 32.0].map(|byte| texturecraft_engine::texel::srgb_to_linear(byte / 255.0));
+    let typed = base_color(&harness, layer);
+    assert!(typed.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-3), "{typed:?}");
+}
+
+#[test]
+fn a_modal_dialog_takes_the_first_click_from_a_waiting_property_eyedropper() {
+    let (mut harness, layer) = app_with_fill(json!({"color": [0.2, 0.2, 0.2]}));
+    let before = base_color(&harness, layer);
+    let depth = undo_depth(&harness);
+    for label in ["Cancel", "OK"] {
+        harness.get_all_by_label("Pick color").next().unwrap().click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(armed(&harness));
+        let ctx = harness.ctx.clone();
+        texturecraft_ui_egui::menus::invoke(harness.state_mut(), &ctx, "ui.settings");
+        harness.run_steps(SETTLE_FRAMES);
+        let button = harness.get_by_role_and_label(Role::Button, label).rect();
+
+        click_at(&mut harness, button.center());
+        harness.run_steps(SETTLE_FRAMES);
+
+        assert!(!harness.state().ui.windows.settings, "{label} gets the first click");
+        assert!(!armed(&harness));
+        assert_eq!(base_color(&harness, layer), before);
+        assert_eq!(undo_depth(&harness), depth);
+    }
+}
+
+#[test]
+fn the_eyedropper_samples_a_panel_without_activating_the_control_underneath() {
+    let mut session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, crate::BAKE_RESOLUTION).unwrap();
+    let added = texturecraft_engine::execute(&mut session, "layer.add.fill", &json!({"color": [0.2, 0.2, 0.2]})).unwrap();
+    let layer = LayerId(added["layer"].as_u64().unwrap());
+    let mut harness = Harness::builder()
+        .with_size(WINDOW_SIZE)
+        // The test renderer otherwise paints its own cursor over the sampled pixel
+        .with_render_cursor(false)
+        .wgpu()
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(crate::STARTUP_FRAMES);
+    click(&mut harness, Role::Tab, "Material");
+    open_picker(&mut harness);
+    type_hex(&mut harness, "FF8000");
+    let orange = base_color(&harness, layer);
+    click_label(&mut harness, "Add swatch");
+    harness.state_mut().run("layer.fill.set", json!({"layer":layer.0,"channel":"baseColor","color":[0.2,0.2,0.2]})).unwrap();
+    harness.run_steps(SETTLE_FRAMES);
+    click_picker_eyedropper(&mut harness);
+    assert!(armed(&harness));
+    let chip = harness.get_by_role_and_label(Role::ColorWell, "#FF8000").rect();
+    click_at(&mut harness, chip.center());
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!armed(&harness));
+    let picked = base_color(&harness, layer);
+    assert!(picked.iter().zip(orange).all(|(a, b)| (a - b).abs() < 0.01), "{picked:?}");
+
+    click_picker_eyedropper(&mut harness);
+    click_label(&mut harness, "Add swatch");
+    assert_eq!(harness.state().session.doc.project.swatches.len(), 1);
+    assert!(!armed(&harness));
 }
