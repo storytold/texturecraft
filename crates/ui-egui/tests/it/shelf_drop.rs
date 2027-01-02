@@ -4,7 +4,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use texturecraft_engine::Tool;
-use texturecraft_engine::core::Channel;
+use texturecraft_engine::core::{Channel, EffectKind, LayerKind, ProceduralKind, Projection, Source};
 use texturecraft_engine::geom::glam::Vec2;
 use texturecraft_engine::materials::MATERIALS;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -57,12 +57,18 @@ fn drop_material(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
 
 /// Drag the shelf tile of `asset` to `position` and release it there, through the pointer events of a user
 pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asset, position: Pos2) {
+    drag_asset_over(harness, asset, position);
+    release_asset(harness, position);
+}
+
+fn drag_asset_over(harness: &mut Harness<'_, TextureCraftApp>, asset: Asset, position: Pos2) {
     let (tab, label) = match &asset {
         Asset::Material(id) => {
             let material = MATERIALS.iter().find(|material| material.id == *id).expect("a built-in material");
             (if material.smart { SMART_MATERIALS_TYPE } else { MATERIALS_TYPE }, material.label.to_string())
         }
         Asset::Texture(name) => (TEXTURES_TYPE, name.clone()),
+        Asset::Procedural(kind) => (TEXTURES_TYPE, kind.label().to_owned()),
         _ => panic!("the helper knows the tiles of materials and images only"),
     };
     // Only this tile shows, so it is in view whatever the grid holds
@@ -79,10 +85,60 @@ pub(crate) fn drop_asset(harness: &mut Harness<'_, TextureCraftApp>, asset: Asse
     harness.run_steps(1);
     harness.hover_at(position);
     harness.run_steps(2);
+}
 
+fn release_asset(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
     harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(2);
     harness.state_mut().ui.shelf_filter.clear();
+}
+
+/// Check the actual painted segments along one projected edge, combining overlapping halo and ink.
+fn has_visible_dashes(harness: &Harness<'_, TextureCraftApp>, a: Pos2, b: Pos2) -> bool {
+    let length = a.distance(b);
+    if length < 12.0 {
+        return false;
+    }
+    let direction = (b - a) / length;
+    let distance_on_edge = |point: Pos2| {
+        let offset = point - a;
+        let distance = offset.dot(direction);
+        ((-0.5..=length + 0.5).contains(&distance) && (offset - distance * direction).length() <= 0.5).then_some(distance)
+    };
+
+    let mut paint: Vec<_> = harness.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+    let mut intervals = Vec::new();
+    while let Some((shape, clip, transform)) = paint.pop() {
+        match shape {
+            egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
+            egui::Shape::PaintChunk(children) => {
+                paint.extend(
+                    children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+                );
+            }
+            egui::Shape::LineSegment { points, stroke } if stroke.width > 0.0 && stroke.color.a() > 0 => {
+                let [from, to] = points.map(|point| transform * point);
+                if clip.contains(from)
+                    && clip.contains(to)
+                    && let (Some(from), Some(to)) = (distance_on_edge(from), distance_on_edge(to))
+                {
+                    intervals.push((from.min(to), from.max(to)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    intervals.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let Some((_, first_end)) = intervals.first().copied() else { return false };
+    let mut end = first_end;
+    for (from, to) in intervals.into_iter().skip(1) {
+        if from > end + 1.0 {
+            return true;
+        }
+        end = end.max(to);
+    }
+    false
 }
 
 /// Top-level layer count of each texture set
@@ -154,6 +210,87 @@ fn an_image_dropped_on_another_set_asks_for_a_channel_then_goes_to_that_set() {
     assert_eq!(layer.channels.keys().copied().collect::<Vec<_>>(), [Channel::Roughness], "the image fills the picked channel");
 }
 
+#[test]
+fn a_procedural_drop_asks_for_a_channel_and_keeps_the_pattern_on_that_set() {
+    let mut harness = sample_app();
+    harness.state_mut().ui.prefs.language = "en".into();
+    let asset = Asset::Procedural(ProceduralKind::Checker);
+    let before = stack_sizes(&harness);
+
+    let background = point_over(&harness, None);
+    drop_asset(&mut harness, asset.clone(), background);
+    assert!(!menu_open(&harness, background));
+    assert_eq!(stack_sizes(&harness), before);
+
+    let position = point_over(&harness, Some(1));
+    drop_asset(&mut harness, asset, position);
+    harness.run_steps(2);
+    assert!(menu_open(&harness, position));
+    assert_eq!(stack_sizes(&harness), before, "opening the menu does not place the decal");
+
+    let distance = |node: &egui_kittest::Node<'_>| node.rect().center().distance(position);
+    harness.get_all_by_label("Roughness").min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap().click();
+    harness.run_steps(2);
+
+    let app = harness.state();
+    assert_eq!(app.session.ts(), 1);
+    assert_eq!(stack_sizes(&harness), vec![before[0], before[1] + 1]);
+    let layer = app.session.selected_layer().and_then(|id| app.session.doc.project.layer(id).ok()).unwrap();
+    let LayerKind::Fill(fill) = &layer.kind else { panic!("expected a fill layer") };
+    assert!(matches!(fill.sources.get(&Channel::Roughness), Some(Source::Procedural { pattern, .. }) if pattern.kind == ProceduralKind::Checker));
+    assert!(matches!(&fill.projection, Projection::Planar { placed: Some(frame), .. } if frame.size[0] == frame.size[1]));
+}
+
+#[test]
+fn a_procedural_mask_uses_the_preview_frame_in_a_non_square_view() {
+    let mut harness = sample_app();
+    harness.state_mut().ui.prefs.language = "en".into();
+    let position = point_over(&harness, Some(1));
+    let rect = harness.state().viewport_rect;
+    assert_ne!(rect.width(), rect.height(), "the preview and placement must agree with a non-unit viewport aspect ratio");
+    let point = position - rect.min;
+    let view = Vec2::new(rect.width(), rect.height());
+    let preview = texturecraft_engine::decal_cmds::preview_procedural_decal(&harness.state().session, Vec2::new(point.x, point.y), view).unwrap();
+    let before = stack_sizes(&harness);
+    let history_before = harness.state().session.history_labels().len();
+
+    let camera = harness.state().session.camera;
+    let [a, b, c, d] = texturecraft_engine::compose::pattern::decal_corners(&preview).unwrap().map(|point| {
+        let ndc = camera.project(point, view.x / view.y.max(1.0)).unwrap();
+        rect.min + egui::vec2((ndc.x + 1.0) * rect.width() * 0.5, (1.0 - ndc.y) * rect.height() * 0.5)
+    });
+    let edges = [(a, b), (b, c), (c, d), (d, a)];
+    let dashed_edges = |harness: &Harness<'_, TextureCraftApp>| edges.iter().filter(|&&(a, b)| has_visible_dashes(harness, a, b)).count();
+    assert_eq!(dashed_edges(&harness), 0, "the frame only paints during the drag");
+    drag_asset_over(&mut harness, Asset::Procedural(ProceduralKind::Checker), position);
+    assert!(dashed_edges(&harness) >= 2, "the held drag paints a dashed outline along the projected frame");
+    assert_eq!(stack_sizes(&harness), before, "the held drag only previews placement");
+    assert_eq!(harness.state().session.history_labels().len(), history_before);
+    release_asset(&mut harness, position);
+    assert_eq!(dashed_edges(&harness), 0, "releasing the drag removes its preview");
+
+    harness.run_steps(2);
+    assert!(menu_open(&harness, position));
+    assert_eq!(stack_sizes(&harness), before, "release waits for the user's choice");
+    assert_eq!(harness.state().session.history_labels().len(), history_before);
+    let distance = |node: &egui_kittest::Node<'_>| node.rect().distance_to_pos(position);
+    harness.get_all_by_label("Mask").min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap().click();
+    harness.run_steps(2);
+
+    let app = harness.state();
+    assert_eq!(app.session.ts(), 1);
+    assert_eq!(stack_sizes(&harness), [before[0], before[1] + 1]);
+    let layer = app.session.selected_layer().and_then(|id| app.session.doc.project.layer(id).ok()).unwrap();
+    let mask = layer.mask.as_ref().unwrap();
+    let [effect] = mask.effects.as_slice() else { panic!("expected one mask effect") };
+    let EffectKind::Fill { source: Source::Procedural { pattern, .. }, projection, .. } = &effect.kind else {
+        panic!("expected a procedural mask fill");
+    };
+    assert_eq!(pattern.kind, ProceduralKind::Checker);
+    assert_eq!(projection.frame(), Some(&preview), "the placed mask uses the frame shown under the pointer");
+    assert_eq!(app.session.history_labels().len(), history_before + 1, "placing the decal adds one undo step");
+}
+
 /// Whether the drop menu is open at `position` (its Mask item near there; the item spans the menu's width, so its
 /// edge, not its centre, is what sits by the drop point)
 fn menu_open(harness: &Harness<'_, TextureCraftApp>, position: Pos2) -> bool {
@@ -168,6 +305,76 @@ fn click(harness: &mut Harness<'_, TextureCraftApp>, position: Pos2) {
     harness.run_steps(1);
     harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(2);
+}
+
+#[test]
+fn a_decal_drop_menu_closes_when_a_project_with_the_same_view_replaces_it() {
+    let mut harness = sample_app();
+    harness.state_mut().ui.prefs.language = "en".into();
+    let position = point_over(&harness, Some(1));
+    drop_asset(&mut harness, Asset::Procedural(ProceduralKind::Checker), position);
+    harness.run_steps(2);
+    assert!(menu_open(&harness, position));
+
+    let app = harness.state_mut();
+    let old_project = app.session.project_id;
+    let camera = app.session.camera;
+    app.run("project.new", serde_json::json!({"mesh": "material_ball", "resolution": 256, "name": "Replacement"})).unwrap();
+    assert_ne!(app.session.project_id, old_project);
+    app.session.camera = camera;
+    harness.run_steps(2);
+
+    assert!(!menu_open(&harness, position), "the old drop cannot place a decal into the replacement project");
+}
+
+#[test]
+fn a_decal_drop_cannot_place_on_a_reimported_mesh_at_the_same_view_point() {
+    // Moving only the middle vertex keeps the bounds and material identical while changing the surface at the drop.
+    const SURFACE: &str = "v -1 -1 0\nv 1 -1 0\nv 1 1 1\nv -1 1 1\nv 0 0 DEPTH\n\
+                           vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvt 0.5 0.5\n\
+                           f 1/1 2/2 5/5\nf 2/2 3/3 5/5\nf 3/3 4/4 5/5\nf 4/4 1/1 5/5\n";
+    let mesh = |depth| SURFACE.replace("DEPTH", depth);
+    let session = texturecraft_engine::Session::from_mesh_bytes("surface.obj", mesh("0.35").as_bytes(), 128, "Surface").unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1600.0, 960.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(4);
+
+    let rect = harness.state().viewport_rect;
+    let position = rect.center();
+    let point = Vec2::new(rect.width() * 0.5, rect.height() * 0.5);
+    let view = Vec2::new(rect.width(), rect.height());
+    let session = &harness.state().session;
+    let (project, mesh_id, camera) = (session.project_id, session.mesh_id, session.camera);
+    let old_hit = session.pick(point, view).unwrap();
+    assert_eq!(session.texture_set_of_material(old_hit.material), Some(0));
+    drop_asset(&mut harness, Asset::Procedural(ProceduralKind::Checker), position);
+    harness.run_steps(2);
+    assert!(menu_open(&harness, position));
+
+    let file = texturecraft_engine::formats::MeshFile { name: "surface.obj".into(), bytes: mesh("0.65").into_bytes(), warnings: Vec::new() };
+    let session = &mut harness.state_mut().session;
+    session.reimport_mesh(Some(file), false).unwrap();
+    assert_eq!(session.project_id, project);
+    assert_ne!(session.mesh_id, mesh_id);
+    assert_eq!(session.camera, camera);
+    let new_hit = session.pick(point, view).unwrap();
+    assert_eq!(session.texture_set_of_material(new_hit.material), Some(0));
+    assert!(new_hit.pos.distance(old_hit.pos) > 0.05, "the saved pixel now picks a different surface");
+    let history = session.history_labels();
+    let stacks = stack_sizes(&harness);
+    harness.run_steps(2);
+
+    // Try the deferred Mask choice if it survived the reimport.
+    let stale_choice = harness.query_all_by_label("Mask").find(|node| node.rect().distance_to_pos(position) < MENU_REACH).map(|node| node.rect().center());
+    if let Some(choice) = stale_choice {
+        click(&mut harness, choice);
+    }
+    assert_eq!(stack_sizes(&harness), stacks, "the stale drop cannot add a layer to the reimported mesh");
+    assert_eq!(harness.state().session.history_labels(), history);
+    assert!(stale_choice.is_none(), "the old menu must close after the mesh changes");
 }
 
 #[test]

@@ -33,6 +33,7 @@ pub(crate) use view_3d::{orbit, project, view_ray};
 
 /// The texture set a shelf material or image dragged over the 3D view `response` would drop on, its edges drawn in the accent color
 fn drop_highlight(app: &TextureCraftApp, ui: &Ui, response: &egui::Response) -> Option<SetHighlight> {
+    crate::shelf_drop::show_decal_preview(app, ui, response);
     let set = crate::shelf_drop::set_under_drag(app, ui, response.rect)?;
 
     Some(set_highlight(ui, set))
