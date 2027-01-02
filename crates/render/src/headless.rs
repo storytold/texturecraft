@@ -47,15 +47,20 @@ pub fn adapter() -> Result<wgpu::Adapter, String> {
         adapters = pollster::block_on(native.enumerate_adapters(shared));
     }
 
+    let power = wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance);
+    let name = std::env::var("WGPU_ADAPTER_NAME").ok();
+    let mut infos: Vec<_> = adapters.iter().map(wgpu::Adapter::get_info).collect();
+
+    // Dropping a GL instance on Windows ends its window thread, which can deadlock in the NVIDIA
+    // driver with the Vulkan device the caller creates next: start GL only when it may be picked.
     // wgpu gives each GL adapter its own lock, but all adapters on one instance use the same EGL context
-    if enabled.contains(wgpu::Backends::GL) {
+    if enabled.contains(wgpu::Backends::GL) && needs_gl(&infos, name.as_deref().unwrap_or_default(), power) {
         let gl = instance(wgpu::Backends::GL);
         adapters.extend(pollster::block_on(gl.enumerate_adapters(wgpu::Backends::GL)));
+        infos = adapters.iter().map(wgpu::Adapter::get_info).collect();
     }
 
-    let infos: Vec<_> = adapters.iter().map(wgpu::Adapter::get_info).collect();
-    let power = wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance);
-    let named = std::env::var("WGPU_ADAPTER_NAME").ok().and_then(|name| {
+    let named = name.and_then(|name| {
         let chosen = pick_adapter(&infos, &name, power);
         if chosen.is_none() {
             log::warn!("no GPU adapter matches WGPU_ADAPTER_NAME `{name}`; choosing by power preference");
@@ -68,6 +73,12 @@ pub fn adapter() -> Result<wgpu::Adapter, String> {
         _ => pick_adapter(&infos, "", power),
     });
     chosen.and_then(|i| adapters.into_iter().nth(i)).ok_or_else(|| format!("no GPU adapter for {enabled:?}"))
+}
+
+/// Whether a GL adapter may be a better pick than the `native` ones: none of them is a hardware
+/// adapter that `name` matches.
+fn needs_gl(native: &[wgpu::AdapterInfo], name: &str, power: wgpu::PowerPreference) -> bool {
+    pick_adapter(native, name, power).is_none_or(|index| native[index].device_type == wgpu::DeviceType::Cpu)
 }
 
 /// Which of `infos` `WGPU_ADAPTER_NAME=name` picks. Several adapters may match (the same GPU on two
@@ -294,7 +305,7 @@ pub(crate) fn shares_test_device(info: &wgpu::AdapterInfo) -> bool {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use super::{Headless, Renderer, device, pick_adapter};
+    use super::{Headless, Renderer, device, needs_gl, pick_adapter};
 
     /// A run explicitly requesting Lavapipe must exercise the Vulkan software adapter.
     #[test]
@@ -336,6 +347,21 @@ mod tests {
 
     fn info(name: &str, device_type: wgpu::DeviceType, backend: wgpu::Backend) -> wgpu::AdapterInfo {
         wgpu::AdapterInfo { name: name.into(), ..wgpu::AdapterInfo::new(device_type, backend) }
+    }
+
+    /// GL starts only where one of its adapters could win: without a native hardware adapter, or
+    /// for a name no native one has.
+    #[test]
+    fn gl_starts_only_without_a_matching_native_gpu() {
+        use wgpu::{Backend::*, DeviceType::*, PowerPreference as P};
+        let gpu = info("NVIDIA GeForce RTX 3090", DiscreteGpu, Vulkan);
+        let software = info("llvmpipe (LLVM 15)", Cpu, Vulkan);
+
+        assert!(!needs_gl(&[software.clone(), gpu.clone()], "", P::HighPerformance));
+        assert!(!needs_gl(std::slice::from_ref(&gpu), "nvidia", P::HighPerformance));
+        assert!(needs_gl(&[gpu], "gl", P::HighPerformance), "a GL adapter asked for by name");
+        assert!(needs_gl(&[software], "", P::HighPerformance), "a hardware GL adapter beats a software one");
+        assert!(needs_gl(&[], "", P::HighPerformance));
     }
 
     /// A `WGPU_ADAPTER_NAME` that several adapters match still follows `WGPU_POWER_PREF`, and an
