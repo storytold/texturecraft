@@ -293,7 +293,7 @@ fn keep_file_copy(_file: &Path, _bytes: &[u8], _extension: &str) -> bool {
 }
 
 #[cfg(test)]
-mod memory_storage;
+pub(crate) mod memory_storage;
 
 #[cfg(test)]
 pub(crate) mod tests {

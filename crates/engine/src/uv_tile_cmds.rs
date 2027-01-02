@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use serde_json::{Value, json};
 use texturecraft_compose::BakedMaps;
-use texturecraft_core::{TextureSet, TileGrid, udim_at};
+use texturecraft_core::{TextureSet, TileDetails, TileGrid, udim_at};
 use texturecraft_texel::TileImage;
 
 use crate::commands::{CommandSpec, always, bad, boolp, u64p};
@@ -18,6 +18,15 @@ use crate::{Result, Session, cmd};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
+        cmd!(
+            "textureSet.tile.details",
+            "Edit UV tile details",
+            [],
+            None,
+            "{ts?, tile: UDIM number, name?: string, description?: string} -> {ts, tile, name, description} (empty strings clear fields)",
+            always,
+            tile_details
+        ),
         cmd!(
             "textureSet.tile.resolution",
             "UV tile resolution",
@@ -37,6 +46,50 @@ pub fn specs() -> Vec<CommandSpec> {
             uv_tiles
         ),
     ]
+}
+
+fn tile_details(session: &mut Session, params: &Value) -> Result<Value> {
+    const COMMAND: &str = "textureSet.tile.details";
+    let ts = ts_param(session, params, COMMAND)?;
+    let tile =
+        params.get("tile").and_then(Value::as_u64).and_then(|tile| u32::try_from(tile).ok()).ok_or_else(|| bad(COMMAND, "`tile` must be a UDIM integer"))?;
+    let set = session.doc.project.texture_set(ts)?;
+    if !set.uv_tiles.contains(&tile) {
+        return Err(bad(COMMAND, format!("texture set has no UV tile {tile}")));
+    }
+    if params.get("name").is_none() && params.get("description").is_none() {
+        return Err(bad(COMMAND, "give `name` or `description`"));
+    }
+
+    let current = set.tile_details.get(&tile).cloned().unwrap_or_default();
+    let mut next = current.clone();
+    for (field, text) in [("name", &mut next.name), ("description", &mut next.description)] {
+        if let Some(value) = params.get(field) {
+            let value = value.as_str().ok_or_else(|| bad(COMMAND, format!("`{field}` must be a string")))?;
+            *text = value.trim().to_owned();
+        }
+    }
+    if !next.valid() {
+        return Err(bad(COMMAND, "UV tile names can have up to 128 characters and descriptions up to 4096"));
+    }
+
+    let result = json!({"ts": ts, "tile": tile, "name": next.name, "description": next.description});
+    if current != next {
+        if session.stroke_active() {
+            session.end_stroke()?;
+        }
+
+        session.edit("Edit UV tile details", |session| {
+            let details = &mut session.doc.project.texture_set_mut(ts)?.tile_details;
+            if next == TileDetails::default() {
+                details.remove(&tile);
+            } else {
+                details.insert(tile, next);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(result)
 }
 
 fn tile_resolution(session: &mut Session, params: &Value) -> Result<Value> {
@@ -102,6 +155,7 @@ fn uv_tiles(session: &mut Session, params: &Value) -> Result<Value> {
     session.edit(if enabled { "Use UV tiles" } else { "Stop using UV tiles" }, |session| {
         let texture_set = session.doc.project.texture_set_mut(texture_set_index)?;
         let previous = texture_set.clone();
+        texture_set.tile_details.retain(|tile, _| tiles.contains(tile));
         texture_set.tile_resolutions.retain(|tile, _| tiles.contains(tile));
         texture_set.bake_excluded_tiles.retain(|tile| tiles.contains(tile));
         texture_set.uv_tiles = tiles.clone();

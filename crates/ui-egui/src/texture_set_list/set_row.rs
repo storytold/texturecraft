@@ -13,6 +13,7 @@ pub(crate) struct SetRow {
     pub(crate) include: bool,
     /// What each UV tile carries beyond its size, one per entry of `tiles`, in the same order
     pub(crate) tile_flags: Vec<TileFlags>,
+    pub(crate) tile_details: std::collections::BTreeMap<u32, texturecraft_engine::core::TileDetails>,
 }
 
 /// A UV tile's own size and bake choices

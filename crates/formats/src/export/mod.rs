@@ -66,12 +66,13 @@ pub(crate) const MAX_STEM: usize = 200;
 pub const MAX_PRESET_NAME: usize = 64;
 
 /// File name template variables with what they become (see [`list_outputs`]).
-pub const FILE_TOKENS: [(&str, &str); 6] = [
+pub const FILE_TOKENS: [(&str, &str); 7] = [
     ("$mesh", "Mesh file name"),
     ("$textureSet", "Texture set name"),
     ("$project", "Project name"),
     ("$channel", "Channel or map id"),
     ("$colorSpace", "Colour maps: sRGB, linear, ACEScg or ACES2065-1; data maps: linear"),
+    ("$uvTileName", "UV tile name or its number if unnamed"),
     ("$udim", "UV tile number (1001 for sets without UV tiles)"),
 ];
 
@@ -565,8 +566,7 @@ pub struct PlannedFile {
     pub dither: bool,
     /// UDIM number of the tile written (None: the whole set).
     pub tile: Option<u32>,
-    /// For a tiled file, `name` with the tile number written as `<UDIM>` (what a material that
-    /// covers every tile refers to); None when the file isn't tiled.
+    /// The shared name with the tile number written as `<UDIM>`, only when it matches every tile of the map
     pub udim_name: Option<String>,
     pub warnings: Vec<String>,
     /// A PSD's output maps, top layer first (`map` is the first); empty for a file of one map
@@ -914,17 +914,14 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
         let clamps = color_map && !format.holds_float(bit_depth) && matches!(space, ColorSpace::AcesCg | ColorSpace::Aces2065);
 
         // A PSD layer needs only explicit tile tokens because its document name already holds the tile number
-        let template = if format != FileFormat::Psd && tiles[0].is_some() && !map.file.contains("$udim") {
-            std::borrow::Cow::Owned(format!("{}.$udim", map.file))
-        } else {
-            std::borrow::Cow::Borrowed(map.file.as_str())
-        };
+        let auto_udim = format != FileFormat::Psd && tiles[0].is_some() && !map.file.contains("$udim");
         let channel = channel_label(map);
-        let expand_stem = |udim: &str| {
+        let expand_stem = |udim: &str, tile_name: &str| {
             let expanded = expand_file_template(
-                &template,
+                &map.file,
                 &[
                     ("$udim", udim),
+                    ("$uvTileName", tile_name),
                     ("$project", &project_stem),
                     ("$mesh", &mesh_stem),
                     ("$textureSet", &set_stem),
@@ -932,14 +929,20 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
                     ("$colorSpace", color_space),
                 ],
             );
-            sanitize_file_path(&expanded)
+            let stem = sanitize_file_path(&expanded);
+            if auto_udim { numbered_stem(&stem, &format!(".{udim}")) } else { stem }
         };
 
         // A tiled raster's name with a placeholder for its tile, the same for every tile
-        let udim_template = (format != FileFormat::Psd && tiles[0].is_some()).then(|| expand_stem("UDIMTOKEN"));
+        // A named tile can change more than the UDIM digits, so a shared <UDIM> pattern would point at missing files
+        let uses_names = map.file.contains("$uvTileName") && set.tile_details.values().any(|details| !details.name.is_empty());
+        let udim_template = (format != FileFormat::Psd && tiles[0].is_some() && !uses_names).then(|| expand_stem("UDIMTOKEN", "UDIMTOKEN"));
+        let map_start = out.len();
         for (tile_index, &tile) in tiles.iter().enumerate() {
             let tile_number = tile.unwrap_or(1001).to_string();
-            let stem = expand_stem(&tile_number);
+            let name = tile.and_then(|tile| set.tile_details.get(&tile)).map(|details| details.name.as_str()).filter(|name| !name.is_empty());
+            let tile_name = name.unwrap_or(&tile_number).replace(['/', '\\'], "_");
+            let stem = expand_stem(&tile_number, &tile_name);
             let ext = format.extension();
             let mut warnings = Vec::new();
             if color_map
@@ -976,7 +979,7 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
                 continue;
             }
 
-            let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, &mut warnings);
+            let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, auto_udim, &mut warnings);
             if !enabled {
                 continue;
             }
@@ -990,6 +993,14 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
                     .then(|| format!("{template}{suffix}.{ext}").replace("UDIMTOKEN", "<UDIM>"))
             });
             out.push(PlannedFile { name, map: map_index, format, bit_depth, dither, tile, udim_name, warnings, layers: Vec::new() });
+        }
+
+        // A collision may have numbered just one tile, so the first tile's pattern could read another map
+        let files = &mut out[map_start..];
+        if files.windows(2).any(|pair| pair[0].udim_name != pair[1].udim_name) {
+            for file in files {
+                file.udim_name = None;
+            }
         }
     }
 
@@ -1029,7 +1040,7 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
         } else {
             (untiled_psd_stem(project, mesh_name, ts, set, opts.atlas), None)
         };
-        let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, &mut warnings);
+        let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, tile.is_some(), &mut warnings);
         if let Some(reason) = &psd_too_large {
             psd_failures.push((name, FormatError::Invalid(reason.clone())));
             continue;
@@ -1067,14 +1078,18 @@ pub fn is_set_warning(warning: &str) -> bool {
 }
 
 /// Allocate a distinct name and return its suffix if numbering preserved the whole stem.
-fn unique_name(used: &mut BTreeSet<String>, stem: &str, ext: &str, warnings: &mut Vec<String>) -> (String, Option<String>) {
+fn unique_name(used: &mut BTreeSet<String>, stem: &str, ext: &str, auto_udim: bool, warnings: &mut Vec<String>) -> (String, Option<String>) {
     let mut name = format!("{stem}.{ext}");
     let mut uncut_suffix = Some(String::new());
     let mut suffix_number = 2;
 
     while !used.insert(file_name_key(&name)) {
         let suffix = format!("_{suffix_number}");
-        let numbered = numbered_stem(stem, &suffix);
+        let numbered = if auto_udim && let Some((base, tile)) = stem.rsplit_once('.') {
+            numbered_stem(base, &format!(".{tile}{suffix}"))
+        } else {
+            numbered_stem(stem, &suffix)
+        };
         name = format!("{numbered}.{ext}");
         uncut_suffix = (numbered.len() == stem.len() + suffix.len()).then_some(suffix);
         suffix_number += 1;
