@@ -258,4 +258,42 @@ mod tests {
 
         assert_eq!(layers(&h), before + 1, "the fired Paste pasted the layer once");
     }
+    #[test]
+    fn on_macos_a_drag_on_the_empty_status_bar_moves_the_window() {
+        use craft::ui::shell::{Frame, MacInset};
+        use craft::window::policy::{Desktop, DesktopKind};
+        use egui_kittest::kittest::Queryable;
+
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let setup = |ctx: &egui::Context| {
+            let desktop = Desktop { kind: DesktopKind::Other, ssd: None, gtk_theme: None, icon_theme: None };
+            let frame = Decision { frame: Frame::Inset(MacInset::default()), overridden: None, desktop };
+            install_with(ctx, ShellInfo::default(), Arc::new(craft::window::system::NoWindows), Windowing::None, Some(frame)).unwrap();
+        };
+        let session = texturecraft_engine::Session::closed().unwrap();
+        let mut harness =
+            Harness::builder().with_size(egui::vec2(1600.0, 960.0)).with_context_setup(setup).build_eframe(|cc| TextureCraftApp::new(cc, session));
+        harness.state_mut().ui.prefs.language = "en".into();
+        harness.run_steps(4);
+        let version = harness.query_by_label_contains("Version:").unwrap().rect();
+        let window = harness.ctx.content_rect();
+        // Left of the version label, in the bar's row: empty bar
+        let from = egui::pos2(window.center().x, version.center().y);
+        assert!(from.x < version.left() && from.y > window.center().y);
+
+        let to = from + egui::vec2(40.0, 0.0);
+        let mut sent = false;
+        for event in [
+            egui::Event::PointerMoved(from),
+            egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+            egui::Event::PointerMoved(to),
+            egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+        ] {
+            harness.event(event);
+            harness.step();
+            sent |= harness.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.contains(&egui::ViewportCommand::StartDrag));
+        }
+
+        assert!(sent, "the free status bar under a Mac inset frame moves the window");
+    }
 }
