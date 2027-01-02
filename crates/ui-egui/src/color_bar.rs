@@ -1,4 +1,4 @@
-//! The one colour bar: a wide well showing a colour the project stores linear, with its own eyedropper beside it, which
+//! The one colour bar: a wide well showing a colour the project stores linear, with an optional eyedropper beside it, which
 //! opens the colour picker (beside the panel or hanging from the bar), with the project's swatches under the picker and
 //! its eyedropper routed through the app's one screen pick
 
@@ -23,6 +23,8 @@ use crate::TextureCraftApp;
 use crate::edit_merge::merged;
 use crate::i18n::tr;
 
+mod hsv;
+
 /// The picker window's size, one for every bar, kept in this run and the next
 const PICKER_SIZE: SaveKey = SaveKey::new("texturecraft.color_picker_size");
 
@@ -30,6 +32,15 @@ const PICKER_SIZE: SaveKey = SaveKey::new("texturecraft.color_picker_size");
 #[derive(Clone, Default)]
 struct BarSession {
     open: bool,
+    /// The colour this bar opened on, shown beside the picker's live colour while a Window picker is open
+    compare: Option<PickedColor>,
+}
+
+/// How the host presents the colour well and its picker
+enum BarKind {
+    Standard(ColorPopoverKind),
+    Compact,
+    Material,
 }
 
 /// What the bar changed this pass
@@ -90,6 +101,25 @@ pub(crate) fn color_bar(
     linear: [f32; 3],
     kind: ColorPopoverKind,
 ) -> Option<ColorEdit> {
+    show_color_bar(app, ui, label, description, linear, BarKind::Standard(kind))
+}
+
+/// The colour well and picker for a compact caller that keeps screen picking inside the picker.
+pub(crate) fn color_swatch(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, description: Option<&str>, linear: [f32; 3]) -> Option<ColorEdit> {
+    show_color_bar(app, ui, label, description, linear, BarKind::Compact)
+}
+
+/// A floating Material picker uses TextureCraft's HSV labels
+pub(crate) fn material_color_bar(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, linear: [f32; 3]) -> Option<ColorEdit> {
+    show_color_bar(app, ui, label, None, linear, BarKind::Material)
+}
+
+fn show_color_bar(app: &mut TextureCraftApp, ui: &mut Ui, label: &str, description: Option<&str>, linear: [f32; 3], bar_kind: BarKind) -> Option<ColorEdit> {
+    let kind = match bar_kind {
+        BarKind::Standard(kind) => kind,
+        BarKind::Compact => ColorPopoverKind::Hanging,
+        BarKind::Material => ColorPopoverKind::Window,
+    };
     let shown = Srgba::from_linear_rgb(linear);
     let label = Label::from(label.to_owned());
     let description = description.map(|text| Label::from(text.to_owned()));
@@ -109,16 +139,26 @@ pub(crate) fn color_bar(
                 }
                 let bar = well.show(ui);
                 let waiting = armed == Some(ScreenPick::key(bar.response.id));
-                let pick = tr("Pick color");
-                let dropper = IconButton::new(IconId::new("eyedropper")).label(pick).tooltip(pick).selected(waiting).show(ui);
-                (bar, waiting, dropper.clicked())
+                let clicked = if matches!(bar_kind, BarKind::Compact) {
+                    false
+                } else {
+                    let pick = tr("Pick color");
+                    IconButton::new(IconId::new("eyedropper")).label(pick).tooltip(pick).selected(waiting).show(ui).clicked()
+                };
+                (bar, waiting, clicked)
             })
             .inner;
         let (bar, waiting, eyedropper) = line?;
         let owner = bar.response.id;
         let session = cx.keep::<BarSession>();
         if bar.clicked {
-            session.open = !session.open;
+            if session.open {
+                session.open = false;
+                session.compare = None;
+            } else {
+                session.open = true;
+                session.compare = matches!(&kind, ColorPopoverKind::Window).then(|| PickedColor::rgb(shown));
+            }
         }
         let was_open = session.open;
         let mut swatch = None;
@@ -130,7 +170,14 @@ pub(crate) fn color_bar(
             // the press on the model is the pick's
             .dismiss(Dismiss::new().outside(if waiting { Outside::Keep } else { Outside::Ask }))
             .remember(PICKER_SIZE)
-            .picker(|picker| setup(picker).eyedropper(true).eyedropper_busy(busy))
+            .picker(|picker| {
+                let picker = setup(picker).eyedropper(true).eyedropper_busy(busy);
+                let picker = if matches!(bar_kind, BarKind::Material) { hsv::label_models(picker) } else { picker };
+                match session.compare {
+                    Some(compare) => picker.compare(compare),
+                    None => picker,
+                }
+            })
             .below(|ui| {
                 if let Some(edit) = swatch_row(ui, &swatches, linear, space) {
                     swatch = Some(edit);
@@ -148,6 +195,9 @@ pub(crate) fn color_bar(
         let cancel_pick = closed && waiting;
         if cancel_pick && out.closed == Some(CloseReason::Escape) {
             session.open = true;
+        }
+        if !session.open {
+            session.compare = None;
         }
         Some(BarPass {
             owner,

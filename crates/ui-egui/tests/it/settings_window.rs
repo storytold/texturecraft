@@ -33,6 +33,11 @@ fn open_settings(h: &mut Harness<'_, TextureCraftApp>) {
 /// node; the control is the node that takes the click.
 fn control<'a>(h: &'a Harness<'_, TextureCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
     h.query_by(|node| !matches!(node.role(), Role::Group | Role::Label) && node.label().as_deref() == Some(label))
+        .or_else(|| {
+            // A custom checkbox's Field owns the accessible name; the checkbox itself is the unnamed child control.
+            let field = h.get_by_role_and_label(Role::Group, label).rect();
+            h.query_all_by_role(Role::CheckBox).find(|checkbox| field.contains_rect(checkbox.rect()))
+        })
         .unwrap_or_else(|| panic!("no control labelled {label}"))
 }
 
@@ -213,7 +218,7 @@ fn cancel_drops_the_changes_and_ok_applies_and_keeps_them() {
     );
 
     h.get_by_role_and_label(Role::SpinButton, "Autosave every").set_value_accesskit(25.0);
-    h.get_by_role_and_label(Role::SpinButton, "Max CPU threads for work").set_value_accesskit(1.0);
+    h.get_by_role_and_label(Role::Slider, "Max CPU threads for work").set_value_accesskit(1.0);
     h.get_by_role_and_label(Role::SpinButton, "Max project size on open").set_value_accesskit(12.0);
     h.run_steps(2);
     // Two check boxes say "Inverse direction" (each in a field group of that name); the first is zoom's
@@ -227,7 +232,7 @@ fn cancel_drops_the_changes_and_ok_applies_and_keeps_them() {
     let prefs = h.state().ui.prefs.clone();
     assert!(!h.state().ui.windows.settings, "OK closes the window");
 
-    // The slider's end stores 0, which is the only step on a one-core machine
+    // The slider's end stores 0, which means every available thread.
     let (cores, _) = texturecraft_engine::formats::available_save_resources();
     let expected_work_threads = if cores <= 1 { 0 } else { 1 };
     assert_eq!((prefs.autosave_minutes, prefs.work_threads, prefs.project_open_limit_gib), (25, expected_work_threads, 12));
@@ -241,12 +246,61 @@ fn cancel_drops_the_changes_and_ok_applies_and_keeps_them() {
 }
 
 #[test]
+fn resource_cpu_preferences_have_sliders_integer_editors_and_separate_core_notes() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    let cores = texturecraft_engine::formats::available_save_resources().0.max(1);
+    let selected_threads = cores.min(3) as u32;
+    let selected_reserved = cores.min(2) as u32;
+    h.state_mut().ui.prefs.work_threads = selected_threads;
+    h.state_mut().ui.prefs.reserved_cores = selected_reserved;
+    open_settings(&mut h);
+    let cores = cores as f64;
+    let total_note = format!("{cores:.0} cores in total");
+    for (label, value) in [("Max CPU threads for work", selected_threads), ("Cores kept for the UI", selected_reserved)] {
+        h.get_by_role_and_label(Role::Slider, label).scroll_to_me();
+        h.run_steps(3);
+        let slider = h.get_by_role_and_label(Role::Slider, label);
+        assert_eq!(slider.accesskit_node().numeric_value(), Some(f64::from(value)));
+        let row = slider.rect();
+        let editor = h.get_by_role_and_label(Role::SpinButton, label);
+        assert_eq!(editor.accesskit_node().numeric_value(), Some(f64::from(value)));
+        let value = editor.rect();
+        assert!(row.y_range().intersects(value.y_range()) && value.left() >= row.right(), "the CPU editor has its own box beside the slider");
+        assert!(
+            h.query_all_by_label(&total_note).any(|node| {
+                let note = node.rect();
+                row.y_range().intersects(note.y_range()) && note.left() >= value.right()
+            }),
+            "{label} has a separate machine-total note after its value"
+        );
+    }
+
+    h.get_by_role_and_label(Role::SpinButton, "Cores kept for the UI").set_value_accesskit(2.0_f64.min(cores));
+    h.run_steps(2);
+    assert_eq!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.reserved_cores, 2_u32.min(cores as u32));
+
+    if cores > 1.0 {
+        h.get_by_role_and_label(Role::SpinButton, "Max CPU threads for work").set_value_accesskit(1.0);
+        h.run_steps(2);
+        assert_eq!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.work_threads, 1);
+        h.get_by_role_and_label(Role::SpinButton, "Max CPU threads for work").set_value_accesskit(cores);
+        h.run_steps(2);
+        assert_eq!(h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.work_threads, 0, "typing the maximum keeps the all-threads sentinel");
+    }
+}
+
+#[test]
 fn a_shortcut_edited_on_the_shortcuts_page_applies_on_ok() {
     let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
     open_settings(&mut h);
     click(&mut h, "Shortcuts");
     let settings_ok = h.get_by_role_and_label(Role::Button, "OK").rect();
     click(&mut h, "Edit Shortcuts...");
+
+    // Narrow the virtualized command table to the row whose shortcut is being edited.
+    h.get_by_label("Search:").click();
+    h.get_by_label("Search:").type_text("Save project");
+    h.run_steps(3);
 
     // The dialog's chip for Save project's shortcut starts recording a replacement; F7 is free
     let save = texturecraft_ui_egui::keymap::bindings().iter().find(|b| b.id == "file.save").unwrap();
@@ -274,6 +328,37 @@ fn a_shortcut_edited_on_the_shortcuts_page_applies_on_ok() {
     click(&mut h, "OK");
     assert_eq!(h.state().ui.keymap.get("file.save").map(String::as_str), Some("F7"));
     assert_eq!(h.state().ui.keymap.get("ui.about").map(String::as_str), Some("F9"), "OK keeps a shortcut changed elsewhere");
+}
+
+#[test]
+fn inline_shortcuts_replace_and_add_keys_then_persist_on_settings_ok() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    let bindings = texturecraft_ui_egui::keymap::bindings();
+    let save = bindings.iter().find(|binding| binding.id == "file.save").unwrap();
+    let about = bindings.iter().find(|binding| binding.id == "ui.about").unwrap();
+    h.state_mut().ui.keymap.insert(about.id.into(), String::new());
+
+    open_settings(&mut h);
+    open_page(&mut h, "Shortcuts");
+    click(&mut h, &format!("Edit shortcut for {}", save.label));
+    press(&mut h, Modifiers::NONE, Key::F7);
+    h.event(Event::Key { key: Key::F7, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    assert!(h.query_by_label("Keyboard Shortcuts").is_none(), "the edit stays on the Settings page");
+    let draft = h.state().ui.windows.settings_draft.as_ref().unwrap();
+    assert_eq!(draft.keymap.get(save.id).map(String::as_str), Some("F7"));
+    assert!(!h.state().ui.keymap.contains_key(save.id), "an inline edit is staged until Settings OK");
+
+    click(&mut h, &format!("Add shortcut for {}", about.label));
+    press(&mut h, Modifiers::SHIFT, Key::F7);
+    let draft = h.state().ui.windows.settings_draft.as_ref().unwrap();
+    assert_eq!(draft.keymap.get(about.id).map(String::as_str), Some("Shift+F7"));
+
+    click(&mut h, "OK");
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(h.state_mut(), &mut storage);
+    let restored: UiState = serde_json::from_str(&storage.values["ui.json"]).unwrap();
+    assert_eq!(restored.keymap.get(save.id).map(String::as_str), Some("F7"));
+    assert_eq!(restored.keymap.get(about.id).map(String::as_str), Some("Shift+F7"));
 }
 
 #[test]
@@ -306,10 +391,13 @@ fn a_library_location_is_added_removed_and_kept() {
     let folder = std::env::temp_dir().join(format!("tc-settings-library-{}", std::process::id()));
     open_settings(&mut h);
     open_page(&mut h, "Libraries");
+    assert_eq!(h.query_all_by_role_and_label(Role::Group, "Locations:").count(), 1, "the locations remain in one named boxed table");
     for name in ["your_assets", "starter_assets"] {
         assert!(h.query_by_label(name).is_some(), "{name} is listed");
         assert!(h.get_by_label(&format!("Remove {name}")).accesskit_node().is_disabled(), "{name} is built in");
     }
+    let remove_positions: Vec<_> = ["your_assets", "starter_assets"].into_iter().map(|name| h.get_by_label(&format!("Remove {name}")).rect().left()).collect();
+    assert_eq!(remove_positions[0], remove_positions[1], "the remove column is aligned across location rows");
 
     type_into(&mut h, "Name", "my_assets");
     type_into(&mut h, "Path", &folder.display().to_string());
@@ -317,7 +405,7 @@ fn a_library_location_is_added_removed_and_kept() {
     assert!(h.query_by_label("my_assets").is_some(), "the new location is listed");
     click(&mut h, "OK");
     let added = LibraryLocation { name: "my_assets".into(), path: folder.display().to_string() };
-    assert_eq!(h.state().ui.prefs.libraries, vec![added]);
+    assert_eq!(h.state().ui.prefs.libraries, vec![added.clone()]);
 
     let mut storage = MemoryStorage::default();
     eframe::App::save(h.state_mut(), &mut storage);
@@ -327,8 +415,39 @@ fn a_library_location_is_added_removed_and_kept() {
     open_settings(&mut h);
     open_page(&mut h, "Libraries");
     click(&mut h, "Remove my_assets");
+    let draft_libraries = &h.state().ui.windows.settings_draft.as_ref().unwrap().prefs.libraries;
+    assert!(draft_libraries.is_empty(), "removal updates the working copy; remaining locations: {draft_libraries:?}");
+    assert_eq!(h.state().ui.prefs.libraries, vec![added.clone()], "removal waits for OK");
     click(&mut h, "OK");
     assert!(h.state().ui.prefs.libraries.is_empty());
+}
+
+#[test]
+fn general_settings_keep_the_searchable_camera_and_uv_sliders_and_inverse_controls() {
+    let mut h = harness(Session::closed().unwrap());
+    open_settings(&mut h);
+
+    for label in ["Rotation speed", "Zoom speed", "Wheel speed", "Default UV scale for materials"] {
+        assert!(h.query_by_role_and_label(Role::Slider, label).is_some(), "{label} is a slider");
+    }
+    assert!(h.query_by_label("The keyboard helper and selected-material view preferences are saved for future use.").is_some());
+    assert_eq!(h.query_all_by_role_and_label(Role::CheckBox, "Inverse direction").count(), 2);
+    let axes_label = h.get_by_role_and_label(Role::Label, "Show world axes").rect();
+    let axes_checkbox = control(&h, "Show world axes").rect();
+    assert!(axes_checkbox.left() > axes_label.left(), "the control follows its left-column label");
+
+    let zoom_y = h.get_by_role_and_label(Role::Slider, "Zoom speed").rect().center().y;
+    let wheel_y = h.get_by_role_and_label(Role::Slider, "Wheel speed").rect().center().y;
+    let inverse_y: Vec<_> = h.query_all_by_role_and_label(Role::CheckBox, "Inverse direction").map(|checkbox| checkbox.rect().center().y).collect();
+    assert!(inverse_y.iter().any(|y| (y - zoom_y).abs() < 8.0), "Zoom's inverse control shares its row");
+    assert!(inverse_y.iter().any(|y| (y - wheel_y).abs() < 8.0), "Wheel's inverse control shares its row");
+
+    let search = h.get_by_role_and_label(Role::TextInput, "Search settings");
+    assert!(search.rect().width() > 0.0, "the preferences search remains available");
+    search.type_text("Wheel speed");
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::Slider, "Wheel speed").is_some());
+    assert!(h.query_by_role_and_label(Role::Slider, "Rotation speed").is_none());
 }
 
 #[test]
@@ -377,9 +496,12 @@ fn the_libraries_page_hides_the_add_row_with_a_project_open_and_explains_the_def
     open_page(&mut h, "Libraries");
     assert!(h.query_by_label(PROJECT_OPEN_NOTE).is_none());
     assert!(h.query_by_role_and_label(Role::TextInput, "Name").is_some());
+    h.get_by_label("Remove your_assets").scroll_to_me();
+    h.run_steps(3);
     h.get_by_label("Remove your_assets").hover();
-    h.run_steps(6);
-    assert!(h.query_by_label(DEFAULT_LIBRARY_NOTE).is_some(), "the default library's minus says why it is off");
+    h.run_steps(60);
+    let reason = h.get_by_label("Remove your_assets").accesskit_node().description();
+    assert_eq!(reason.as_deref(), Some(DEFAULT_LIBRARY_NOTE), "the disabled default-library button exposes its reason");
 }
 
 #[test]
@@ -395,7 +517,7 @@ fn gpu_raytracing_is_on_and_checkable_with_a_gpu_and_off_and_disabled_without() 
     open_settings(&mut h);
     let supported = texturecraft_render::gpu_bake::raytracing_available();
 
-    let check = h.get_by_role_and_label(Role::CheckBox, "Enable GPU raytracing");
+    let check = control(&h, "Enable GPU raytracing");
     assert_eq!(!check.accesskit_node().is_disabled(), supported, "it can be changed exactly when there is a GPU");
     assert_eq!(toggled(&h, "Enable GPU raytracing"), supported, "it is on exactly when there is a GPU");
     assert_eq!(h.query_by_label(GPU_RAYTRACING_UNAVAILABLE).is_some(), !supported, "the note shows with no GPU and only then");

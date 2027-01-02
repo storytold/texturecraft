@@ -48,6 +48,26 @@ fn shown(h: &Harness<'_, TextureCraftApp>, label: &str) -> usize {
 }
 
 #[test]
+fn split_export_fields_use_the_control_column_and_the_footer_ends_with_export() {
+    let h = harness();
+    let size = list_named(&h, "Size").rect();
+    let fields = [
+        (list_named(&h, "File type").rect(), list_named(&h, "Bit depth").rect()),
+        (list_named(&h, "Padding").rect(), h.get_by_role_and_label(egui::Role::SpinButton, "Dilation (pixels)").rect()),
+    ];
+    for (primary, companion) in fields {
+        assert!((primary.left() - size.left()).abs() < 3.0, "the first control starts at the shared column");
+        assert!(primary.right() <= companion.left(), "the controls stay separate within the row");
+        assert!(primary.right() > size.center().x, "the primary dropdown uses most of the control column");
+        assert!(companion.right() <= size.right() + 3.0, "the companion fits within the column");
+    }
+
+    let [cancel, save, export] =
+        ["Cancel", "Save settings", "Export"].map(|label| h.get_all_by_role_and_label(egui::Role::Button, label).next_back().unwrap().rect());
+    assert!(cancel.right() <= save.left() && save.right() <= export.left(), "the primary action comes after Cancel and Save settings");
+}
+
+#[test]
 fn cancel_undoes_the_changes_and_the_window_reopens_on_settings() {
     let mut h = harness();
     let before = h.state().ui.export.clone();
@@ -79,7 +99,7 @@ fn closing_or_escape_is_cancel() {
     for escape in [false, true] {
         let mut h = harness();
         let folder = std::path::PathBuf::from(r"\\studio\projects\textures");
-        click(&mut h, "Choose the output folder");
+        click(&mut h, "Browse output directory");
         // The folder pick is answered through the control channel, as a script does
         let ctx = h.ctx.clone();
         let reply = texturecraft_ui_egui::control::handle(h.state_mut(), &ctx, "ui.pick", &serde_json::json!({"folder": folder}));
@@ -145,6 +165,18 @@ fn the_resets_put_the_parameters_back() {
 }
 
 #[test]
+fn reset_all_sits_at_the_start_of_the_settings_footer() {
+    let h = harness();
+    let reset = h.get_by_role_and_label(egui::Role::Button, "Reset all").rect();
+    // The window title also has an Export button. Select the one in the footer with Reset all.
+    let mut exports =
+        h.query_all_by_role_and_label(egui::Role::Button, "Export").map(|node| node.rect()).filter(|rect| rect.y_range().intersects(reset.y_range()));
+    let export = exports.next().expect("Export in the settings footer");
+    assert!(exports.next().is_none(), "one Export button in the footer");
+    assert!(reset.left() < export.left(), "Reset all is at the left of the footer: {reset:?} / {export:?}");
+}
+
+#[test]
 fn escape_in_an_open_list_closes_only_the_list() {
     let mut h = harness();
     let closed = shown(&h, "png");
@@ -156,6 +188,41 @@ fn escape_in_an_open_list_closes_only_the_list() {
 
     assert_eq!(shown(&h, "png"), closed, "the list closed");
     assert!(h.state().ui.windows.export, "the window stays open");
+}
+
+/// The light-edged boxes painted round `widget`, the tightest first
+fn boxes(h: &Harness<'_, TextureCraftApp>, widget: egui::Rect) -> Vec<egui::epaint::RectShape> {
+    fn collect(shape: &egui::Shape, widget: egui::Rect, found: &mut Vec<egui::epaint::RectShape>) {
+        match shape {
+            egui::Shape::Rect(rect) if rect.stroke.width > 0.0 && rect.stroke.color.a() > 0 && rect.rect.expand(1.0).contains_rect(widget) => {
+                found.push(rect.clone());
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, widget, found)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().for_each(|clipped| collect(&clipped.shape, widget, found)),
+            _ => {}
+        }
+    }
+
+    let mut found = Vec::new();
+    h.output().shapes.iter().for_each(|clipped| collect(&clipped.shape, widget, &mut found));
+    found.sort_by(|left, right| left.rect.area().total_cmp(&right.rect.area()));
+    found
+}
+
+#[test]
+fn an_open_template_list_stands_under_its_field_in_the_same_box() {
+    let mut h = harness();
+    let field = list_named(&h, "Output template").rect();
+    list_named(&h, "Output template").click();
+    h.run_steps(crate::REDRAW_FRAMES);
+
+    let list = h.get_by_role_and_label(egui::Role::ListBox, "Output template").rect();
+    let (field_box, list_box) = (boxes(&h, field).remove(0), boxes(&h, list).remove(0));
+    assert_eq!(field_box.stroke.color, list_box.stroke.color, "the list has the edge of its field");
+    assert_eq!(field_box.corner_radius, list_box.corner_radius, "and its corners");
+    assert!((list_box.rect.top() - field_box.rect.bottom()).abs() < 1.0, "the list touches its field: {:?} / {:?}", field_box.rect, list_box.rect);
+    assert!((list_box.rect.left() - field_box.rect.left()).abs() < 1.0, "and starts where it does");
+    assert!((list_box.rect.right() - field_box.rect.right()).abs() < 1.0, "and ends where it does");
 }
 
 #[test]

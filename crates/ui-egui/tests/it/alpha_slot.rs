@@ -17,6 +17,9 @@ const SLOT_CLICK_FRAMES: usize = 6;
 /// Frames for the jump tab's animated scroll to settle
 const SCROLL_FRAMES: usize = 60;
 
+/// How far into a group title a press lands, in points: where the arrow that folds a group would stand
+const TITLE_INSET: f32 = 6.0;
+
 /// The app showing the Alpha section of Properties, with `brush`
 fn app_with_brush(brush: BrushSettings) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(TEXTURE_RESOLUTION, BAKE_RESOLUTION).unwrap();
@@ -96,6 +99,22 @@ fn the_slot_picks_a_shape_and_its_clear_goes_back_to_round() {
 }
 
 #[test]
+fn the_picker_fits_three_rows_of_tiles() {
+    let mut harness = app_with_brush(BrushSettings::default());
+    harness.set_size(crate::PROPERTIES_WINDOW);
+    harness.run_steps(SCROLL_FRAMES);
+    click(&mut harness, Role::ComboBox, SLOT);
+
+    let list = harness.get_by_role_and_label(Role::ListBox, SLOT).rect();
+    let mut tops: Vec<f32> =
+        harness.query_all_by_role(Role::ListItem).map(|tile| tile.rect()).filter(|tile| list.contains(tile.center())).map(|tile| tile.top()).collect();
+    tops.sort_by(f32::total_cmp);
+    tops.dedup();
+    let row = tops.windows(2).map(|pair| pair[1] - pair[0]).min_by(f32::total_cmp).expect("two rows of tiles");
+    assert!(list.height() > 3.0 * row, "the list {list:?} fits three rows of {row}");
+}
+
+#[test]
 fn the_picker_offers_the_library_alphas() {
     // Any library alpha
     let alpha = &alphas::library()[0];
@@ -118,7 +137,85 @@ fn roundness_shows_only_for_the_round_shape() {
     let round = app_with_brush(BrushSettings::default());
     assert_eq!(roundness(&round), 1, "the Round shape has a roundness");
 
+    for name in ["Hardness", "Roundness", "Size X", "Size Y"] {
+        for role in [Role::Slider, Role::SpinButton] {
+            let rect = round.get_by_role_and_label(role, name).rect();
+            assert!(rect.right() < WINDOW_SIZE.x, "{name} {role:?} runs off the right of Properties: {rect:?}");
+        }
+    }
+
     let star = app_with_brush(BrushSettings { alpha: BrushAlpha::Star, ..BrushSettings::default() });
     assert_eq!(roundness(&star), 0, "other alphas have none");
     assert_eq!(star.query_all_by_role_and_label(Role::Slider, "Hardness").count(), 1, "the rest of the Parameters stay");
+}
+
+#[test]
+fn the_picker_opens_above_its_slot_with_every_group_open() {
+    let mut harness = app_with_brush(BrushSettings::default());
+    harness.run_steps(SCROLL_FRAMES);
+    let slot = harness.get_by_role_and_label(Role::ComboBox, SLOT).rect();
+    click(&mut harness, Role::ComboBox, SLOT);
+
+    let list = harness.get_by_role_and_label(Role::ListBox, SLOT).rect();
+    assert!(slot.top() > harness.ctx.content_rect().center().y, "the slot {slot:?} has more room above it than below");
+    assert!(list.bottom() <= slot.top(), "the list {list:?} opens over its slot {slot:?}");
+    let title = harness.get_by_role_and_label(Role::Heading, "Shapes").rect();
+    let title_start = title.left_center() + egui::vec2(TITLE_INSET, 0.0);
+    harness.hover_at(title_start);
+    let shapes = harness.query_all_by_role(Role::ListItem).count();
+    crate::click_at(&mut harness, title_start);
+    assert_eq!(harness.query_all_by_role(Role::ListItem).count(), shapes, "a press on a group's title folds nothing away");
+}
+
+#[test]
+fn letters_typed_in_the_pickers_search_run_no_shortcut() {
+    let mut harness = app_with_brush(BrushSettings::default());
+    let tool = harness.state().session.tool.tool;
+    click(&mut harness, Role::ComboBox, SLOT);
+
+    harness.event(egui::Event::Text("2".into()));
+    harness.key_press(egui::Key::Num2);
+    harness.run_steps(SLOT_CLICK_FRAMES);
+    assert_eq!(harness.state().session.tool.tool, tool, "the eraser's key types into the search");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(SLOT_CLICK_FRAMES);
+    harness.key_press(egui::Key::Num2);
+    harness.run_steps(SLOT_CLICK_FRAMES);
+    assert_ne!(harness.state().session.tool.tool, tool, "with the picker closed, the key picks the eraser");
+}
+
+/// Bounds of the last frame's non-text shapes in the same coordinates as the accessible tiles
+fn painted_bounds(harness: &Harness<'_, TextureCraftApp>) -> Vec<egui::Rect> {
+    let mut pending: Vec<_> = harness.output().shapes.iter().map(|item| (&item.shape, item.clip_rect, item.transform_after_tessellation)).collect();
+    let mut out = Vec::new();
+    while let Some((shape, clip, transform)) = pending.pop() {
+        match shape {
+            egui::Shape::Vec(children) => pending.extend(children.iter().map(|shape| (shape, clip, transform))),
+            egui::Shape::PaintChunk(children) => pending.extend(
+                children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+            ),
+            egui::Shape::Text(_) => {}
+            shape => {
+                let bounds = transform * shape.visual_bounding_rect();
+                if clip.contains_rect(bounds) {
+                    out.push(bounds);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_import_tile_shows_its_plus() {
+    let mut harness = app_with_brush(BrushSettings::default());
+    click(&mut harness, Role::ComboBox, SLOT);
+    harness.event(egui::Event::Text("Import".to_owned()));
+    harness.run_steps(SLOT_CLICK_FRAMES);
+    let tile = harness.get_by_role_and_label(Role::ListItem, "Import...").rect();
+
+    // The frame and well span the tile, while the glyph is a small mark inside
+    let glyph = painted_bounds(&harness).into_iter().any(|bounds| tile.contains_rect(bounds) && bounds.width() < tile.width() / 2.0 && bounds.area() > 0.0);
+    assert!(glyph, "the Import... tile paints a + inside it, not an empty square");
 }

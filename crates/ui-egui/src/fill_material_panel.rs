@@ -7,23 +7,25 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use craft::behavior::{EditEvent, IconId, Mixed};
-// PLAN: `craft` (the facade) is not yet a dependency of texturecraft-ui-egui; chrome-w19 adds the colour crates (ct.A6) and owns Cargo.toml
-use craft::color_ui::ui::ColorPopoverKind;
+use craft::color_ui::ui::TrackRamp;
+use craft::theme::Srgba;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::buttons::Button;
 use craft::ui::buttons::IconButton;
 use craft::ui::choice::{Segmented, Switch};
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft::ui::form::{FieldDecimals, SliderField};
+use craft::ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
+use craft::ui::display::PictureSize;
+use craft::ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::layout_components::Row;
+use craft::ui::list::ThumbSize;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::patterns::presets::PickerField;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::FacePaint;
 use craft::ui::runtime::env::Label;
-use craft::ui::sections::{DropAction, JumpTabs, Section};
+use craft::ui::sections::{DropAction, HeaderStrength, JumpTabs, Section};
 use craft::ui::text::TextField;
-use craft::ui::value_drag::SliderFill;
+use craft::ui::value_drag::{SliderFill, TrackFace};
 use egui::{Color32, Ui};
 use serde_json::{Value, json};
 use texturecraft_engine::Session;
@@ -39,9 +41,9 @@ use texturecraft_engine::texel::linear_to_srgb;
 
 use crate::TextureCraftApp;
 use crate::channel_pills::{channel_pills, pill_name};
-use crate::color_bar::{ColorEdit, color_bar};
+use crate::color_bar::{ColorEdit, material_color_bar};
 use crate::dock::{anchors_below, project_effect_anchors_below, with};
-use crate::edit_merge::merged;
+use crate::edit_merge::{last_edit, merged};
 use crate::fill_panel::fill_key;
 use crate::filter_rows::slider_row;
 use crate::i18n::tr;
@@ -111,9 +113,9 @@ pub(crate) fn material_section(
     reader: LayerId,
     jumped: Option<&'static str>,
 ) {
-    // PLAN: assumed `JumpTabs::section(ui, key, jumped, estimate: Option<f32>, body)` (decision 14: `None` takes the section's last measured size)
     let _ = JumpTabs::section(ui, &tr("Material"), jumped.as_ref(), None, |ui| {
-        let _ = Section::new(tr("Material")).show(ui, |ui, _| material_rows(app, ui, fill, base, on, reader));
+        let _ =
+            Section::fixed(tr("Material")).strength(HeaderStrength::Capitals).ruled_header().show(ui, |ui, _| material_rows(app, ui, fill, base, on, reader));
     });
 }
 
@@ -143,7 +145,7 @@ fn material_rows(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Val
     let thumbs = &app.thumbs;
     let picked = Row::new()
         .show(ui, |ui, _| {
-            let _ = orb_picture(tr("Material preview"), shown, (salt, "orb"), thumbs).show(ui);
+            let _ = orb_picture(tr("Material preview"), shown, (salt, "orb"), thumbs).extent(PictureSize::Sample(ThumbSize::Large)).show(ui);
             Segmented::new(tr("Material mode"), Bind::given(mode), &modes).show(ui).events.committed().copied()
         })
         .inner
@@ -174,7 +176,9 @@ fn material_rows(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Val
         (None, FillMaterialMode::Material) => whole_material_card(app, ui, fill, base),
         _ => {
             for channel in channels.into_iter().filter(|channel| on.contains(channel)) {
-                source_card(app, ui, &fill.source(channel), base, SourceSlot::Channel(channel), reader, false);
+                egui::Frame::group(ui.style()).fill(ui.visuals().extreme_bg_color).show(ui, |ui| {
+                    source_card(app, ui, &fill.source(channel), base, SourceSlot::Channel(channel), reader, false);
+                });
             }
         }
     }
@@ -228,11 +232,13 @@ pub(crate) fn source_line(app: &TextureCraftApp, source: &Source) -> String {
 pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Source, base: &Value, slot_of: SourceSlot, reader: LayerId, in_card: bool) {
     let set = |extra: Value| with(base, with(&slot_of.fields(), extra));
     let line = source_line(app, source);
+    let mask_anchor = matches!((slot_of, source), (SourceSlot::Grayscale, Source::Anchor { anchor, .. }) if crate::dock::anchor_in_mask(app, *anchor));
     let uniform = matches!(source, Source::Uniform(_));
     let reset = match source {
         Source::Procedural { pattern, .. } => Some(differs_from_defaults(pattern)),
         _ => None,
     };
+    let full_width = matches!(slot_of, SourceSlot::Channel(_)) && !in_card;
     let current = source_choice(&app.session, source);
     let uniform_value = match source {
         Source::Uniform(value) => *value,
@@ -246,11 +252,19 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
     };
     let tabs = source_tabs(&app.session, &anchors, shown_color(uniform_value), true);
 
-    // PLAN: `DropAction::new` needs an accept test that is `Send + Sync + 'static`; as.A14 gives `slot_takes` a plain `impl Fn(&ShelfDrag) -> bool`, so its return type takes those bounds
+    // `DropAction::new` needs an accept test that is `Send + Sync + 'static`, so `slot_takes`' return type carries those bounds
     let thumbs = &app.thumbs;
-    let shown = DropAction::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
+    let drop_action = DropAction::new(slot_takes(AssetZone::ImageSlot));
+    let drop_action = if full_width { drop_action.sizing(Sizing::FillWidth) } else { drop_action };
+    let shown = drop_action.show(ui, |ui, _| {
         resource_picker::show(ui, slot_of.name(), Bind::given(Some(current.clone())), &tabs, thumbs, |picker| {
-            let picker = picker.field(PickerField::Card).detail(line.clone()).reveal_current(current != SourceChoice::Uniform);
+            let picker = picker.field(PickerField::Card).reveal_current(current != SourceChoice::Uniform);
+            let picker = if full_width { picker.face_sizing(Sizing::FillWidth).face_thumb_size(ThumbSize::Medium) } else { picker };
+            let picker = if mask_anchor {
+                picker.display_name(line.clone()).placeholder(line.clone())
+            } else {
+                picker.display_name(slot_of.name()).placeholder(slot_of.name()).detail(line.clone())
+            };
             let picker = if uniform { picker } else { picker.clear_part(tr("Clear")) };
             match reset {
                 Some(changed) => picker.reset_part(changed),
@@ -303,6 +317,7 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
             let directx = *normal_format == NormalFormat::DirectX;
             let formats = [Entry::new(false, tr("OpenGL")), Entry::new(true, tr("DirectX"))];
             let picked = Section::new(tr("Attributes"))
+                .strength(HeaderStrength::Plain)
                 .initially_open(false)
                 .show(ui, |ui, _| Segmented::new(tr("Normal format"), Bind::given(directx), &formats).show(ui).events.committed().copied())
                 .inner
@@ -439,21 +454,51 @@ fn tile(id: SourceChoice, label: &str, caption: Option<&'static str>, picture: T
 fn uniform_rows(app: &mut TextureCraftApp, ui: &mut Ui, slot_of: SourceSlot, value: [f32; 3], set: &impl Fn(Value) -> Value) {
     let label = slot_of.name();
     if slot_of.kind() == ChannelKind::Color {
-        if let Some(changed) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
+        if let Some(changed) = material_color_bar(app, ui, label, value) {
             app.run("layer.fill.set", set(json!({"color": changed.color, "merge": changed.merge})));
         }
         return;
     }
 
     let gray = value[0];
-    // PLAN: assumed pp.A12 `slider_row(ui, label, value, range, decimals, fill: SliderFill)` (decision 22)
-    if let Some((edited, merge)) = slider_row(ui, label, gray, slot_of.range(), PATTERN_DECIMALS, range_fill(&slot_of.range())) {
+    let range = slot_of.range();
+    let fill = range_fill(&range);
+    let channel = matches!(slot_of, SourceSlot::Channel(_));
+    let mut invert = false;
+    let edited = if channel {
+        let field = Field::new(label)
+            .side(SideLabel::new().kind(LabelKind::Hidden))
+            .trailing(|ui, _| invert |= IconButton::new(INVERT_ICON).label(tr("Invert")).show(ui).clicked());
+        channel_gray_ramp(ui, field, gray, range, fill)
+    } else {
+        slider_row(ui, label, gray, range, PATTERN_DECIMALS, fill)
+    };
+    if let Some((edited, merge)) = edited {
         app.run("layer.fill.set", set(json!({"value": edited, "merge": merge})));
     }
-    if IconButton::new(INVERT_ICON).label(tr("Invert")).show(ui).clicked() {
+    if !channel {
+        invert = IconButton::new(INVERT_ICON).label(tr("Invert")).show(ui).clicked();
+    }
+    if invert {
         let inverted = if slot_of.kind() == ChannelKind::Signed { -gray } else { 1.0 - gray };
         app.run("layer.fill.set", set(json!({"value": inverted})));
     }
+}
+
+/// A channel's scalar source track, showing its full black-to-white value range within the channel card
+fn channel_gray_ramp(ui: &mut Ui, field: Field<'_>, value: f32, range: RangeInclusive<f32>, fill: SliderFill) -> Option<(f32, bool)> {
+    let shown = field.show(ui, |ui, _| {
+        let ramp = TrackFace::new(TrackRamp::new(vec![Srgba::rgb(0.0, 0.0, 0.0), Srgba::rgb(1.0, 1.0, 1.0)], false));
+        let shown = SliderField::new(Label::Empty, Bind::given(f64::from(value)), f64::from(*range.start())..=f64::from(*range.end()))
+            .layout(SliderFieldLayout::Inline)
+            .step(0.01)
+            .field_decimals(FieldDecimals::Fixed(PATTERN_DECIMALS))
+            .fill(fill)
+            .track_face(ramp)
+            .show(ui);
+        shown.edit.events
+    });
+    shown.inner.as_ref().and_then(|events| last_edit(ui.ctx(), events)).map(|(value, merge)| (value as f32, merge))
 }
 
 /// The fill of a slider over `range`: a track that crosses zero fills from its centre, the others from the start
@@ -511,7 +556,7 @@ fn procedural_rows(
     if gray {
         edits.extend(balance_and_seed(ui, pattern));
     }
-    let attributes = Section::new(tr("Attributes")).initially_open(false).show(ui, |ui, _| {
+    let attributes = Section::new(tr("Attributes")).strength(HeaderStrength::Plain).initially_open(false).show(ui, |ui, _| {
         let mut edits = Vec::new();
         if !gray {
             edits.extend(balance_and_seed(ui, pattern));
@@ -522,11 +567,20 @@ fn procedural_rows(
         let ends = [("low", tr("Low"), low), ("high", tr("High"), high)];
         for (key, label, value) in ends {
             if slot_of.kind() == ChannelKind::Color {
-                if let Some(changed) = color_bar(app, ui, label, None, value, ColorPopoverKind::Window) {
+                if let Some(changed) = material_color_bar(app, ui, label, value) {
                     edits.push((key, json!(changed.color), changed.merge));
                 }
-            } else if let Some((gray, merge)) = slider_row(ui, label, value[0], slot_of.range(), PATTERN_DECIMALS, range_fill(&slot_of.range())) {
-                edits.push((key, json!([gray, gray, gray]), merge));
+            } else {
+                let range = slot_of.range();
+                let fill = range_fill(&range);
+                let edited = if matches!(slot_of, SourceSlot::Channel(_)) {
+                    channel_gray_ramp(ui, Field::new(label), value[0], range, fill)
+                } else {
+                    slider_row(ui, label, value[0], range, PATTERN_DECIMALS, fill)
+                };
+                if let Some((gray, merge)) = edited {
+                    edits.push((key, json!([gray, gray, gray]), merge));
+                }
             }
         }
         edits
@@ -547,6 +601,7 @@ fn procedural_rows(
         app.run("layer.fill.set", set(with(&json!({"procedural": kind}), size)));
         return;
     }
+
     send_pattern_edits(app, set, kind, edits);
 
     // The Tile Generator's own parameters and image inputs follow the rows every pattern has
@@ -652,7 +707,7 @@ fn material_tabs() -> Vec<PickerTab<&'static str>> {
 fn mapping_band(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, shown: &[Channel], layer: LayerId) {
     let Some(link) = &fill.link else { return };
     let entries: Vec<Entry<String>> = fill.link_outputs().into_keys().map(|output| Entry::new(output.clone(), output)).collect();
-    let picks = Section::new(tr("Channels mapping")).show(ui, |ui, _| {
+    let picks = Section::new(tr("Channels mapping")).strength(HeaderStrength::Sheet).show(ui, |ui, _| {
         let mut picks = Vec::new();
         for channel in shown {
             let reads = link.output_of(*channel).to_owned();
@@ -700,7 +755,7 @@ fn link_input(app: &mut TextureCraftApp, ui: &mut Ui, param: &LinkParam) -> Link
             let alpha = components.get(3).copied().unwrap_or(1.0);
 
             // The link's colour is linear, as the bar stores it; the maps cook when the gesture ends
-            match color_bar(app, ui, &param.label, None, rgb, ColorPopoverKind::Window) {
+            match material_color_bar(app, ui, &param.label, rgb) {
                 Some(ColorEdit { color: [r, g, b], merge, end }) => LinkEdit { values: vec![(json!([r, g, b, alpha]), merge)], ended: end },
                 None => LinkEdit::default(),
             }
@@ -762,6 +817,21 @@ fn slider_events(ui: &mut Ui, label: String, value: f32, range: RangeInclusive<f
 #[cfg(test)]
 mod tests {
     use super::*;
+    use texturecraft_engine::core::LayerKind;
+
+    fn visible_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        let mut pending: Vec<_> = shapes.iter().map(|clipped| &clipped.shape).collect();
+        let mut text = Vec::new();
+        while let Some(shape) = pending.pop() {
+            match shape {
+                egui::Shape::Text(shape) => text.push(shape.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => pending.extend(shapes),
+                egui::Shape::PaintChunk(children) => pending.extend(children.iter().map(|child| &child.shape)),
+                _ => {}
+            }
+        }
+        text
+    }
 
     #[test]
     fn the_orb_shows_the_channel_the_layers_panel_shows_and_the_whole_material_on_material() {
@@ -788,5 +858,31 @@ mod tests {
 
         assert!(replaces_source(&tiles, &first, &first), "the tiles' first image picked alone replaces the tiles");
         assert!(!replaces_source(&single, &first, &first), "the image already shown stays");
+    }
+
+    #[test]
+    fn a_uniform_fill_channel_card_shows_its_channel_name_and_value_detail() {
+        let ctx = egui::Context::default();
+        let geometry = texturecraft_engine::geom::primitives::material_ball().unwrap();
+        let session = texturecraft_engine::Session::new_project("Fill channel label", geometry, "builtin:material_ball", None, 128).unwrap();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = TextureCraftApp::new(&cc, session);
+        let layer = app.run("layer.add.fill", json!({})).unwrap()["layer"].as_u64().unwrap();
+        let id = LayerId(layer);
+        let (base_color, roughness) = match &app.session.doc.project.layer(id).unwrap().kind {
+            LayerKind::Fill(fill) => (fill.source(Channel::BaseColor), fill.source(Channel::Roughness)),
+            _ => panic!("the added layer is a fill"),
+        };
+
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            source_card(&mut app, ui, &base_color, &json!({"layer": layer}), SourceSlot::Channel(Channel::BaseColor), id, false);
+            source_card(&mut app, ui, &roughness, &json!({"layer": layer}), SourceSlot::Channel(Channel::Roughness), id, false);
+        });
+        let text = visible_text(&output.shapes);
+        output.textures_delta.clear();
+
+        assert!(text.iter().any(|shown| shown == tr("Base color")), "the visible card title names its channel");
+        assert!(text.iter().any(|shown| shown == tr("Roughness")), "other channels keep their own visible title");
+        assert!(text.iter().any(|shown| shown == tr("Uniform")), "the source remains identified in the detail");
     }
 }

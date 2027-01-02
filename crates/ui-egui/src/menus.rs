@@ -7,7 +7,9 @@
 // in place of a direct `craft-menu` dependency; the owner of the manifest (hub-lib) adds it.
 use craft::menu::{ItemState, Menu, MenuBar, MenuBarUi, Node, apply_keymap, apply_state};
 use craft::ui::contract::BodyCx;
+use craft::ui::list::CommandHighlight;
 use craft::ui::runtime::commands::{self, ChromeCommand, CommandRef, CommandSet, CommandState, CommandStates, FirePhase, FireSource, Fired};
+use craft::ui::runtime::env::with_env;
 use craft::ui::runtime::windows::{WindowAction, WindowHost};
 use serde_json::{Value, json};
 use texturecraft_engine::Tool;
@@ -102,8 +104,8 @@ pub const CATALOG: &[Item] = &[
     it("File", "Remove Unused Resources", "file.removeUnused", None),
     sep("File"),
     it("File", "Import Resources", "resource.import", None),
-    it("File", "Export Textures...", "ui.export", Some("Ctrl+Shift+E")),
-    it("File", "Export Mesh...", "file.exportMesh", None),
+    it("File", "Export Textures", "ui.export", Some("Ctrl+Shift+E")),
+    it("File", "Export Mesh", "file.exportMesh", None),
     sep("File"),
     it("File", "Quit", "ui.quit", Some(crate::keymap::quit_shortcut(cfg!(target_os = "macos")))),
     it("Edit", "Undo", "edit.undo", Some("Ctrl+Z")),
@@ -187,14 +189,14 @@ fn ui_needs_project(id: &str) -> bool {
 /// hint "Not available yet", never run, and not listed as implemented
 pub const UNAVAILABLE: [&str; 4] = ["ui.saveReduced", "ui.view.pythonConsole", "ui.view.onlineAssets", "ui.toolbar.plugins"];
 
-/// The text of a menu item: the Properties view names the tool, as "Properties - Paint", while a
-/// project is open
+/// The text of a menu item; with a project open the Properties view names the tool, as "Properties - Paint"
 fn item_label(app: &TextureCraftApp, item: &Item) -> String {
     if item.id == "ui.view.properties" && app.session.project_open {
         return format!("{} - {}", tr(item.label), tr(app.session.tool.tool.label()));
     }
 
-    tr(item.label).to_string()
+    // Only the menu leaves out a label's closing dots: buttons and the shortcut list keep them
+    tr(item.label).trim_end_matches(['.', '…']).to_string()
 }
 
 /// The tooltip the reference shows on a menu item
@@ -417,9 +419,6 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.help.shortcuts" => {
             app.ui.windows.settings = true;
             app.ui.windows.settings_state.selected = crate::settings_window::SettingsPage::Shortcuts.id().into();
-            if let Some(draft) = &mut app.ui.windows.settings_draft {
-                crate::settings_window::shortcuts_page::open_on(draft);
-            }
         }
         "ui.about" => crate::windows::open_about(app, ctx),
         #[cfg(not(target_arch = "wasm32"))]
@@ -452,6 +451,9 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
 pub fn checked(app: &TextureCraftApp, id: &str) -> Option<bool> {
     match id {
         "viewport.quickMask" => Some(!app.session.project_open || app.session.quick_mask.enabled),
+        "ui.mode.bake" => Some(app.ui.mode == Mode::Baking),
+        "ui.mode.paint" => Some(app.ui.mode == Mode::Painting),
+        "ui.mode.render" => Some(app.ui.mode == Mode::Rendering),
         "ui.navButtons" => Some(app.ui.nav_buttons),
         "ui.toolbar.docks" => Some(app.ui.toolbar_docks),
         "ui.toolbar.tools" => Some(app.ui.toolbar_tools),
@@ -595,7 +597,13 @@ pub(crate) fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui, _cx: &mut B
     if app.native_menu.is_some() {
         return;
     }
-    let _ = MenuBarUi::new(&app.menu_bar).show(ui);
+    let _ = with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(CommandHighlight::Hover);
+        },
+        |ui| MenuBarUi::new(&app.menu_bar).icons(false).show(ui),
+    );
 }
 
 /// Runs the app's catalog commands the runtime fired this frame: menu rows, keys in any of the app's windows, the palette.
@@ -695,7 +703,7 @@ pub(crate) fn window_intents(app: &mut TextureCraftApp, ctx: &egui::Context) {
         EscapeRung::PointPick
     } else if app.picking_id_color.is_some() {
         EscapeRung::IdColorPick
-    } else if app.picking_symmetry_plane {
+    } else if crate::symmetry::plane_pick::active(app) {
         EscapeRung::SymmetryPick
     } else if app.ui.mode == Mode::Painting {
         EscapeRung::Stroke
@@ -741,4 +749,17 @@ fn run_shortcut(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
     }
 
     invoke(app, ctx, effect_command(app, id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CATALOG;
+
+    #[test]
+    fn classic_file_menu_labels_are_kept() {
+        let labels: Vec<&str> = CATALOG.iter().filter(|item| item.menu == "File").map(|item| item.label).collect();
+        assert!(labels.contains(&"Export Textures"));
+        assert!(labels.contains(&"Export Mesh"));
+        assert!(!labels.iter().any(|label| label.ends_with("...")));
+    }
 }

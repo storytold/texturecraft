@@ -3,16 +3,15 @@
 use std::ops::RangeInclusive;
 
 use craft::behavior::cursor::IconId;
-use craft::ui::buttons::{Button, IconButton};
-use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft::ui::display::PictureSize;
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::ThumbSize;
-use craft::ui::patterns::presets::PickerField;
+use craft::ui::patterns::presets::{GroupHeads, PickerField};
 use craft::ui::pickers::Select;
-use craft::ui::runtime::env::UnitKind;
+use craft::ui::runtime::env::{Env, UnitKind};
 use craft::ui::sections::{DropAction, HeaderStrength, Section};
 use craft::ui::text::TextField;
 use egui::Ui;
@@ -44,6 +43,12 @@ const ALPHA_SIZE_PERCENT_RANGE: RangeInclusive<f64> = 5.0..=100.0;
 /// Turn of the alpha inside the stamp, in degrees
 const ALPHA_ROTATION_RANGE: RangeInclusive<f64> = -360.0..=360.0;
 
+/// Height of the alpha picker's popup inside its edges, in points: the search field and four rows of named tiles
+const ALPHA_PICKER_HEIGHT: f32 = 368.0;
+
+/// Grid rows the alpha picker may take inside that height, more than fit, so the height alone decides
+const ALPHA_PICKER_ROWS: u16 = 12;
+
 /// Rows the text box shows before it scrolls
 const TEXT_ROWS: usize = 2;
 
@@ -71,10 +76,16 @@ fn alpha_slot(app: &mut TextureCraftApp, ui: &mut Ui) {
     let (brush_zone, image_zone) = (slot_takes(AssetZone::Brush), slot_takes(AssetZone::ImageSlot));
     let mut picked = None;
     let mut cleared = false;
-    let shown = DropAction::<ShelfDrag>::new(move |drag| brush_zone(drag) || image_zone(drag)).show(ui, |ui, _| {
-        // PLAN: assumed as.A15 `show(ui, id, Bind<Option<K>>, &tabs, &thumbs, configure)` (assets-w8)
+    let shown = DropAction::<ShelfDrag>::new(move |drag| brush_zone(drag) || image_zone(drag)).sizing(Sizing::FillWidth).show(ui, |ui, _| {
         let output = resource_picker::show(ui, tr("Alpha source").to_owned(), Bind::given(Some(current.clone())), &tabs, &app.thumbs, |picker| {
-            let picker = picker.field(PickerField::Card).detail(detail.clone());
+            let picker = picker
+                .field(PickerField::Card)
+                .face_sizing(Sizing::FillWidth)
+                .browser_height(ALPHA_PICKER_HEIGHT)
+                .max_rows(ALPHA_PICKER_ROWS)
+                .group_heads(GroupHeads::Plain)
+                .opens_up(true)
+                .detail(detail.clone());
             if clearable { picker.clear_part(tr("Clear").to_owned()) } else { picker }
         });
         picked = output.picked;
@@ -180,10 +191,9 @@ fn parameters_band(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mut reset = false;
     let mut edits = Map::new();
     Section::new(tr("Parameters").to_owned())
-        .strength(HeaderStrength::Band)
+        .strength(HeaderStrength::Sheet)
         .controls(|ui, _| {
-            let button = IconButton::new(IconId::new("reset")).label(tr("Restore defaults").to_owned()).enabled(changed).show(ui);
-            reset = clicked(&button);
+            reset = crate::control_look::reset_button(ui, tr("Restore defaults"), changed);
         })
         .show(ui, |ui, _| parameter_rows(ui, app, &mut edits));
 
@@ -198,7 +208,8 @@ fn parameters_band(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// One slider field over `value`; the edit it made this pass, none when the value stayed. `decimals` is the field's places and its step
 fn number(ui: &mut Ui, label: &'static str, value: f64, range: RangeInclusive<f64>, unit: Option<UnitKind>, decimals: usize) -> Option<f64> {
     let step = 10f64.powi(-(decimals as i32));
-    let mut field = SliderField::new(tr(label).to_owned(), Bind::given(value), range).step(step).field_decimals(FieldDecimals::Fixed(decimals));
+    let mut field =
+        SliderField::new(tr(label).to_owned(), Bind::given(value), range).sizing(Sizing::FillWidth).step(step).field_decimals(FieldDecimals::Fixed(decimals));
     if let Some(unit) = unit {
         field = field.unit_kind(unit);
     }
@@ -210,7 +221,7 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
     let brush = &app.session.tool.brush;
     let image = brush.alpha_image.as_ref().and_then(|name| app.session.images.get(name));
     // The shape is drawn in the text ink on a well, so it reads in every theme
-    let ink = ui.visuals().text_color();
+    let ink = craft::ui::style::rgba_color(Env::of(ui).tokens.color.text.normal);
     let tint = [ink.r(), ink.g(), ink.b()];
 
     // Only the procedural Round shape has a roundness
@@ -218,13 +229,13 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
     let percent = |fraction: f32| f64::from(fraction) * 100.0;
     let params = brush.alpha_params;
     let mut moved = Vec::new();
-    Row::new().show(ui, |ui, _| {
-        // PLAN: assumed `Stack::surface(SurfaceKind)` (ContainerProps::surface) for the well under the picture
+    Row::new().fill_width().show(ui, |ui, _| {
         Stack::new().surface(craft::ui::style::SurfaceKind::Well).show(ui, |ui, _| {
             let picture = app.thumbs.picture(tr("Alpha shape").to_owned(), AppThumbKey::brush(BrushPicture::alpha(brush, image, tint), "alpha-sheet"));
-            picture.checker(false).extent(PictureSize::Thumb(ThumbSize::Large)).show(ui);
+            // As large as v0.7.4's picture beside Hardness, Roundness and Size, not an icon
+            picture.checker(false).extent(PictureSize::Sample(ThumbSize::Large)).show(ui);
         });
-        Stack::new().show(ui, |ui, _| {
+        Stack::new().fill_width().show(ui, |ui, _| {
             moved.push(("hardness", number(ui, n_("Hardness"), percent(brush.hardness), HARDNESS_PERCENT_RANGE, None, 0)));
             if round {
                 moved.push(("alphaRoundness", number(ui, n_("Roundness"), percent(params.roundness), ROUNDNESS_PERCENT_RANGE, None, 0)));
@@ -242,8 +253,8 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
         }
     }
 
-    let invert = Checkbox::new(Bind::given(params.invert)).label(tr("Invert").to_owned()).show(ui).events.landed().copied();
-    if let Some(invert) = invert.filter(|invert| *invert != params.invert) {
+    // An on/off switch, as Invert always was
+    if let Some(invert) = crate::filter_rows::toggle_row(ui, tr("Invert"), params.invert) {
         edits.insert("alphaInvert".into(), json!(invert));
     }
 
@@ -263,7 +274,7 @@ fn parameter_rows(ui: &mut Ui, app: &TextureCraftApp, edits: &mut Map<String, Va
 
 /// Text drawn in a font, as the brush alpha or a decal (`resource.text`); closed at first, and the installed fonts are read when it first opens
 fn text_band(app: &mut TextureCraftApp, ui: &mut Ui) {
-    Section::new(tr("Text").to_owned()).strength(HeaderStrength::Band).initially_open(false).show(ui, |ui, _| text_rows(app, ui));
+    Section::new(tr("Text").to_owned()).strength(HeaderStrength::Sheet).initially_open(false).show(ui, |ui, _| text_rows(app, ui));
 }
 
 /// The text box, its font and style, and the two buttons that make an alpha or a decal of it

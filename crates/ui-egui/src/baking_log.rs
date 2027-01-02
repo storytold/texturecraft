@@ -13,7 +13,7 @@ use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::Label;
 use craft::ui::sections::Panel;
 use craft::ui::style::Ink;
-use craft::ui::tabs::{Tab, TabKind, TabStrip};
+use craft::ui::tabs::{PanelTabLook, Tab, TabKind, TabStrip};
 use egui::Ui;
 use serde_json::json;
 use texturecraft_engine::bake::{BakeLog, BakeLogMap, BakeLogMatching, BakeMapState};
@@ -49,12 +49,12 @@ pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui) {
         .collection_body()
         .strip(|ui, _| {
             Row::new().show(ui, |ui, _| {
-                let strip = TabStrip::new(tr("Baking Log Tabs").to_owned()).kind(TabKind::Panel).shown(tab.get()).show_items(
+                let strip = TabStrip::new(tr("Baking Log Tabs").to_owned()).kind(TabKind::Panel).panel_look(PanelTabLook::Block).shown(tab.get()).show_items(
                     ui,
                     &keyed(&BakingLogTab::ALL, |tab: &BakingLogTab| *tab),
                     &mut |key, _| {
                         // A tab whose work runs swaps its icon for the accent dots
-                        let icon = if running(log, *key) { IconSpec::svg(IconId::new("dots_three")).ink(Ink::Accent) } else { key.icon() };
+                        let icon = if running(log, *key) { IconSpec::svg(IconId::new("more")).ink(Ink::Accent) } else { key.icon() };
                         Tab::new(tr(key.name()).to_owned()).icon(icon)
                     },
                 );
@@ -209,7 +209,6 @@ impl StateLook {
             Some(reason) => format!("{}: {reason}", self.word),
             None => self.word.to_owned(),
         };
-        // PLAN: assumed icon ids circle_dashed, dots_three, check, x_circle and warning in the craft icon set
         row.icon(IconSpec::svg(IconId::new(self.icon))).tone(self.tone).ink(self.ink).strong(self.strong).description(description)
     }
 }
@@ -218,8 +217,8 @@ impl StateLook {
 fn map_look(state: &BakeMapState) -> StateLook {
     let look = |icon, tone, word, reason: Option<String>, ink, strong| StateLook { icon, tone, word, reason, ink, strong };
     match state {
-        BakeMapState::Waiting => look("circle_dashed", Tone::Neutral, tr("Waiting"), None, RowInk::Dimmed, false),
-        BakeMapState::Baking => look("dots_three", Tone::Accent, tr("Baking"), None, RowInk::Normal, true),
+        BakeMapState::Waiting => look("ellipse_dashed", Tone::Neutral, tr("Waiting"), None, RowInk::Dimmed, false),
+        BakeMapState::Baking => look("more", Tone::Accent, tr("Baking"), None, RowInk::Normal, true),
         BakeMapState::Baked => look("check", Tone::Neutral, tr("Baked"), None, RowInk::Normal, false),
         BakeMapState::Failed(reason) => look("x_circle", Tone::Bad, tr("Not baked"), Some(reason.clone()), RowInk::Normal, false),
         BakeMapState::Canceled => {

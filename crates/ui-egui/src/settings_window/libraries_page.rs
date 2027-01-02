@@ -3,14 +3,15 @@
 
 use std::cell::Cell;
 
-use craft::behavior::{IconId, keyed};
+use craft::behavior::{ColumnKey, ColumnWidth, IconId, keyed};
 use craft::ui::buttons::IconButton;
 use craft::ui::choice::{Radio, RadioGroup};
-use craft::ui::contract::{Bind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, clicked};
-use craft::ui::display::{Elide, Text};
+use craft::ui::contract::{Bind, ColumnSpec, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, clicked};
+use craft::ui::display::Text;
 use craft::ui::form::{Field, FieldGroup};
 use craft::ui::list::{List, ListRow};
 use craft::ui::patterns::form_dialogs::{BrowseLook, PathRow};
+use craft::ui::sections::GroupBox;
 use craft::ui::text::TextField;
 use egui::Ui;
 
@@ -26,6 +27,9 @@ enum Change {
     /// Remove the added location of this name (names are unique: `SettingsDraft::can_add_library`).
     Remove(String),
 }
+
+/// The path column in the boxed locations list.
+const PATH: ColumnKey = ColumnKey::new("path");
 
 /// What the Libraries page reports to the Settings window.
 pub(crate) struct LibrariesOutput {
@@ -44,7 +48,7 @@ pub(crate) fn show(ui: &mut Ui, draft: &mut SettingsDraft, project_open: bool) -
     let can_change = !project_open && !cfg!(target_arch = "wasm32");
 
     let mut browse = false;
-    let mut group = FieldGroup::new(tr("LIBRARY LOCATIONS")).show(ui, |ui, _| {
+    let mut group = FieldGroup::new(tr("Add a location")).show(ui, |ui, _| {
         // With a project open the locations cannot change: the add rows are gone and the note says why
         if project_open {
             Text::new(tr(PROJECT_OPEN_NOTE)).show(ui);
@@ -108,34 +112,44 @@ fn locations(ui: &mut Ui, added: &[LibraryLocation], can_change: bool) -> Option
     // New assets are saved to the user's assets, which is always the default: another default needs the asset model
     // to choose, so the group holds row 0 and its one radio is inert.
     let mut default_row = 0_usize;
-    RadioGroup::new(tr("Default library"), Bind::bound(&mut default_row)).show(ui, |ui, _| {
-        List::<usize>::new(tr("Locations")).select(SelectMode::None).sizing(Sizing::Content).natural_height(true).show_items(ui, &source, &mut |at, _| {
-            let at = *at;
-            let (name, path) = rows.get(at).cloned().unwrap_or_default();
-            let is_built_in = at < built_in.len();
-            let removed = &removed;
-            // A cut path shows whole in the text's own tooltip
-            let mut row = ListRow::new(name.clone()).trailing_field(Text::new(path).elide(Elide::Path).italic(), |_| {});
-            // Every row has the radio; only row 0 (the user's assets) is the default and enabled, and it is inert
-            if !cfg!(target_arch = "wasm32") {
-                let default = Radio::new(at).label(tr("Default")).enabled(at == 0).tooltip(TooltipSpec::new(tr("Default")).disabled_text(tr(NOT_AVAILABLE)));
-                row = row.trailing_field(default, |_| {});
-            }
-            let reason = match (is_built_in, at) {
-                (true, 0) => Some(tr(DEFAULT_LIBRARY_NOTE)),
-                (true, _) => Some(tr(NOT_AVAILABLE)),
-                (false, _) => None,
-            };
-            let label = trf("Remove {name}", &[("name", &name)]);
-            let mut remove = IconButton::new(IconId::new("minus")).label(label.clone()).id_salt(("remove", at)).enabled(can_change && !is_built_in);
-            if let Some(reason) = reason {
-                remove = remove.tooltip(TooltipSpec::new(label).disabled_text(reason));
-            }
-            row.trailing_field(remove, move |pressed| {
-                if clicked(&pressed) {
-                    removed.set(Some(at));
-                }
-            })
+    GroupBox::new(tr("Locations:"), None).show(ui, |ui, _| {
+        RadioGroup::new(tr("Default library"), Bind::bound(&mut default_row)).show(ui, |ui, _| {
+            let columns = vec![ColumnSpec::new(PATH, tr("Path"), ColumnWidth::fill(1.0))];
+            List::<usize>::new(tr("Library locations"))
+                .select(SelectMode::None)
+                .sizing(Sizing::Content)
+                .natural_height(true)
+                .header(false)
+                .columns(columns)
+                .show_items(ui, &source, &mut |at, item| {
+                    let at = *at;
+                    let (name, path) = rows.get(at).cloned().unwrap_or_default();
+                    let is_built_in = at < built_in.len();
+                    let removed = &removed;
+                    // The path cell and the trailing controls use the same columns on every row.
+                    let mut row = ListRow::new(name.clone()).cells(item.cells()).cell(PATH, path.clone()).cell_tip(PATH, path);
+                    // New assets are saved to the user's assets; another default needs the asset model to choose.
+                    if !cfg!(target_arch = "wasm32") {
+                        let default =
+                            Radio::new(at).label(tr("Default")).enabled(at == 0).tooltip(TooltipSpec::new(tr("Default")).disabled_text(tr(NOT_AVAILABLE)));
+                        row = row.trailing_field(default, |_| {});
+                    }
+                    let reason = match (is_built_in, at) {
+                        (true, 0) => Some(tr(DEFAULT_LIBRARY_NOTE)),
+                        (true, _) => Some(tr(NOT_AVAILABLE)),
+                        (false, _) => None,
+                    };
+                    let label = trf("Remove {name}", &[("name", &name)]);
+                    let mut remove = IconButton::new(IconId::new("minus")).label(label.clone()).id_salt(("remove", at)).enabled(can_change && !is_built_in);
+                    if let Some(reason) = reason {
+                        remove = remove.tooltip(TooltipSpec::new(reason).disabled_text(reason));
+                    }
+                    row.trailing_field(remove, move |pressed| {
+                        if pressed.clicked() {
+                            removed.set(Some(at));
+                        }
+                    })
+                });
         });
     });
     removed.get().filter(|at| *at >= built_in.len()).and_then(|at| rows.get(at)).map(|(name, _)| Change::Remove(name.clone()))

@@ -2,8 +2,8 @@
 
 use craft::ui::buttons::Button;
 use craft::ui::choice::Switch;
-use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
-use craft::ui::form::{Field, Help};
+use craft::ui::contract::{Bind, FieldLayout, LeastWidth, Props as _, Show as _, ShowContainer as _, SideLabel};
+use craft::ui::form::Field;
 use craft::ui::popover::Popover;
 use craft::ui::runtime::frame;
 use craft::ui::sections::Section;
@@ -143,25 +143,28 @@ fn text(value: &serde_json::Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
+/// Keep the settings beside the shelf even when a translation is long.
+const REFRESH_POPOVER_WIDTH: u16 = 280;
+
 /// The update settings and the two manual updates, in a popover hanging from `opener` while `open`
 pub(crate) fn popover(app: &mut TextureCraftApp, ui: &mut Ui, opener: &Response, open: &mut bool) {
     let mut updates = app.ui.shelf_updates;
     let (mut assets_now, mut resources_now) = (false, false);
-    Popover::new(tr("Refresh"), Bind::bound(open)).opened_by(opener).show(ui, |ui, _| {
+    Popover::new(tr("Refresh"), Bind::bound(open)).opened_by(opener).overlay(|layer| layer.most_width(LeastWidth::Points(REFRESH_POPOVER_WIDTH))).show(ui, |ui, _| {
         Section::fixed(tr("Automatic updates")).show(ui, |ui, _| {
             Field::new(tr("Assets panel"))
-                .help(Help::Text(tr("Reads your saved assets from disk again every few minutes, so new and changed ones show here.").into()))
+                .side(SideLabel::new().info(tr("Reads your saved assets from disk again every few minutes, so new and changed ones show here.")))
                 .show(ui, |ui, _| {
                     Switch::new(Bind::bound(&mut updates.assets)).show(ui);
                 });
             Field::new(tr("Resources used in project"))
-                .help(Help::Text(
-                    tr("Every few minutes, reads again the images whose files changed since this project imported them. Each update is one undo step.").into(),
+                .side(SideLabel::new().info(
+                    tr("Every few minutes, reads again the images whose files changed since this project imported them. Each update is one undo step."),
                 ))
                 .show(ui, |ui, _| {
                     Switch::new(Bind::bound(&mut updates.resources)).show(ui);
                 });
-            Field::new(tr("Update every")).help(Help::Text(tr("How often the automatic updates above run.").into())).show(ui, |ui, _| {
+            Field::new(tr("Update every")).side(SideLabel::new().info(tr("How often the automatic updates above run."))).show(ui, |ui, _| {
                 let mut minutes = Some(f64::from(updates.minutes));
                 NumberField::new(tr("Update every"), Bind::bound(&mut minutes))
                     .range(f64::from(MIN_MINUTES)..=f64::from(MAX_MINUTES))
@@ -175,8 +178,9 @@ pub(crate) fn popover(app: &mut TextureCraftApp, ui: &mut Ui, opener: &Response,
         });
         Section::fixed(tr("Advanced settings")).show(ui, |ui, _| {
             Field::new(tr(SKIP_MISMATCH))
-                .help(Help::Text(
-                    tr("For assets with parameters: an update whose parameters were renamed or removed would change your texturing, so it is skipped. TextureCraft doesn't update assets with parameters from their files yet, so there is nothing to skip.").into(),
+                .layout(FieldLayout::After)
+                .side(SideLabel::new().info(
+                    tr("For assets with parameters: an update whose parameters were renamed or removed would change your texturing, so it is skipped. TextureCraft doesn't update assets with parameters from their files yet, so there is nothing to skip."),
                 ))
                 .show(ui, |ui, _| {
                     Switch::new(Bind::given(false)).enabled(false).description(tr(NOT_AVAILABLE)).show(ui);

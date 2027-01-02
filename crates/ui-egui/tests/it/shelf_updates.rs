@@ -1,7 +1,8 @@
 //! The Assets panel's refresh popover: automatic updates of the panel and of the project's images
 
+use egui::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
 use texturecraft_engine::brush_preset_cmds::UserBrush;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -17,9 +18,52 @@ fn refresh_popup() -> Harness<'static, TextureCraftApp> {
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
     harness.run_steps(2);
-    harness.get_all_by_label("Refresh").next().unwrap().click();
+    harness.get_by_role_and_label(Role::Button, "Refresh").click();
     harness.run_steps(2);
     harness
+}
+
+#[test]
+fn refresh_settings_open_in_a_compact_popover_without_inline_help_paragraphs() {
+    const MAX_COMPACT_WIDTH: f32 = 300.0;
+
+    let harness = refresh_popup();
+    let popover = harness.get_by_role_and_label(Role::Dialog, "Refresh");
+    let frame = popover.rect();
+    assert!(frame.is_positive() && frame.width() <= MAX_COMPACT_WIDTH, "the Refresh popover stays compact: {frame:?}");
+
+    for (role, label) in [
+        (Role::Heading, "Automatic updates"),
+        (Role::Label, "Assets panel"),
+        (Role::Switch, "Assets panel"),
+        (Role::Label, "Resources used in project"),
+        (Role::Switch, "Resources used in project"),
+        (Role::Label, "Update every"),
+        (Role::SpinButton, "Update every"),
+        (Role::Label, "Skip assets when their parameters mismatch"),
+        (Role::Switch, "Skip assets when their parameters mismatch"),
+        (Role::Button, "Update Assets panel"),
+        (Role::Button, "Update resources used in project"),
+    ] {
+        let bounds = popover.get_by_role_and_label(role, label).rect();
+        assert!(bounds.is_positive() && frame.contains_rect(bounds), "{role:?} {label} stays inside Refresh: {bounds:?}");
+    }
+
+    let mismatch = "Skip assets when their parameters mismatch";
+    let caption = popover.get_by_role_and_label(Role::Label, mismatch).rect();
+    let unavailable = popover.get_by_role_and_label(Role::Switch, mismatch);
+    let switch = unavailable.rect();
+    assert!(unavailable.accesskit_node().is_disabled());
+    assert!(switch.right() <= caption.left() && switch.top() < caption.bottom() && caption.top() < switch.bottom());
+
+    for help in [
+        "Reads your saved assets from disk again every few minutes, so new and changed ones show here.",
+        "Every few minutes, reads again the images whose files changed since this project imported them. Each update is one undo step.",
+        "How often the automatic updates above run.",
+        "For assets with parameters: an update whose parameters were renamed or removed would change your texturing, so it is skipped. TextureCraft doesn't update assets with parameters from their files yet, so there is nothing to skip.",
+    ] {
+        assert!(popover.query_by_label(help).is_none(), "help stays behind its info control: {help}");
+    }
 }
 
 /// Moves the app's clock on by more than a minute in one frame, then lets the frames after it settle
@@ -52,7 +96,7 @@ fn turning_on_project_resources_reads_a_changed_image_file_again_every_minute() 
 
     pass_a_minute(&mut harness);
     let while_off = harness.state().session.images[&name].rgba.clone();
-    harness.get_by_label("Resources used in project").click();
+    harness.get_by_role_and_label(Role::Switch, "Resources used in project").click();
     harness.run_steps(2);
     pass_a_minute(&mut harness);
     let after = harness.state().session.images[&name].rgba.clone();
@@ -69,7 +113,7 @@ fn turning_on_the_assets_panel_reads_the_saved_brushes_again_every_minute() {
     let stale = UserBrush { name: "Stale brush marker".into(), brush: Default::default(), channels: None, file: None };
     harness.state_mut().session.brush_presets.list.push(stale);
 
-    harness.get_by_label("Assets panel").click();
+    harness.get_by_role_and_label(Role::Switch, "Assets panel").click();
     harness.run_steps(2);
     pass_a_minute(&mut harness);
 
@@ -83,7 +127,7 @@ fn an_automatic_update_waits_for_the_stroke_under_way_to_end() {
     std::fs::write(&path, grey_png(0.2)).unwrap();
     let name = harness.state_mut().run("resource.import", json!({"path": path.to_str().unwrap()})).unwrap()["name"].as_str().unwrap().to_string();
     let before = harness.state().session.images[&name].rgba.clone();
-    harness.get_by_label("Resources used in project").click();
+    harness.get_by_role_and_label(Role::Switch, "Resources used in project").click();
     harness.run_steps(2);
     rewrite(&path, &grey_png(0.8));
 
@@ -109,7 +153,7 @@ fn an_automatic_update_waits_for_the_stroke_under_way_to_end() {
 #[test]
 fn a_file_that_fails_to_read_is_reported_again_in_the_next_project() {
     let mut harness = refresh_popup();
-    harness.get_by_label("Resources used in project").click();
+    harness.get_by_role_and_label(Role::Switch, "Resources used in project").click();
     harness.run_steps(2);
 
     let mut reported = Vec::new();

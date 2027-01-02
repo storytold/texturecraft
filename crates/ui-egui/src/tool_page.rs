@@ -8,6 +8,7 @@ use craft::ui::display::{Picture, PictureSize};
 use craft::ui::layout_components::Stack;
 use craft::ui::list::ThumbAspect;
 use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::env::Env;
 use craft::ui::sections::{HeaderStrength, JumpSection, JumpTabs, Section};
 use craft::ui::style::SurfaceKind;
 use egui::{Rect, Ui, pos2, vec2};
@@ -97,10 +98,12 @@ pub(crate) fn tool_page(app: &mut TextureCraftApp, ui: &mut Ui, jumped: Option<&
 
     let sections = paint_sections(app);
     let app = RefCell::new(app);
-    for section in sections {
+    for (index, section) in sections.into_iter().enumerate() {
         let key = section.title();
         JumpTabs::section(ui, &key, jumped.as_ref(), None, |ui| {
-            let header = Section::new(key).id_salt(key).strength(HeaderStrength::Band);
+            let header = Section::fixed(key).id_salt(key).strength(HeaderStrength::Capitals);
+            // A rule parts a later group from the one above it
+            let header = if index > 0 { header.ruled_header() } else { header };
             let header = match section {
                 PaintSection::Brush => header.controls(|ui, _| with_app(&app, |app| crate::brush_sheet::presets_button(app, ui))),
                 PaintSection::Stencil => header.controls(|ui, _| with_app(&app, |app| crate::stencil_sheet::reset_button(app, ui))),
@@ -128,8 +131,7 @@ fn section_body(section: PaintSection, app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
-/// The brush's stroke in its target's tint on the left half of a band, with the material sphere in the middle of
-/// the right half while the layer content is painted
+/// The brush's stroke on the left half of a band, with the material sphere on the right while layer content is painted
 pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
     let look = PreviewLook::of(&app.session, crate::layers_panel::targets_content(app));
     let brush = &app.session.tool.brush;
@@ -141,7 +143,8 @@ pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
         Picture::painter(tr("Brush preview"), ThumbAspect::SQUARE, |cx, rect| {
             let half_width = rect.width() * 0.5;
             // The store fits the stroke picture inside its cell at the picture's own aspect
-            app.thumbs.paint(cx, Rect::from_min_size(rect.min, vec2(half_width, rect.height())), &stroke);
+            // Solid on the band's dark fill, as v0.7.4 drew it: a white stroke over the light transparency grid hardly reads
+            app.thumbs.paint_on_surface(cx, Rect::from_min_size(rect.min, vec2(half_width, rect.height())), &stroke);
             if let Some(sphere) = look.sphere {
                 let center = pos2(rect.left() + half_width * 1.5, rect.center().y);
                 paint_material_sphere(&cx.painter, center, rect.height() * SPHERE_HEIGHT_SHARE, sphere.base_color, sphere.metallic, sphere.roughness);
@@ -150,6 +153,9 @@ pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
         .extent(PictureSize::Band)
         .show(ui);
     });
+
+    // Keeps the rows that scroll under the band clear of its pictures
+    ui.add_space(Env::of(ui).tokens.space.gap.section);
 }
 
 #[cfg(test)]

@@ -72,6 +72,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     let mut remove = false;
     let shown = Bar::new(tr("Layer toolbar"), BarKind::Options)
+        .wrap()
         .trailing(|ui, _| {
             // Remove stays at the bar's trailing edge at every width
             if IconButton::new(IconId::new("trash")).label(tr("Remove layer")).tooltip(remove_tip.clone()).show(ui).response.clicked() {
@@ -79,28 +80,38 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
             }
         })
         .show(ui, |ui, _| {
-            let mut action = None;
-            if let Some(view) = Select::new(tr("Channel"), Bind::given(current), &views).show(ui).value().copied() {
-                action = Some(ToolbarAction::View(view));
-            }
-            for (icon, label, entries) in [("wand", tr("Add effect"), &effect_entries), ("layer_mask", tr("Add mask"), &mask_entries)] {
-                let button =
-                    IconButton::new(IconId::new(icon)).label(label).tooltip(label).popup(PopupKind::Menu).popup_mark(PopupMark::Menu).show(ui).response;
-                if let Some(command) = Menu::new(label).opened_by(&button, Trigger::Press).pick(ui, entries).picked {
-                    action = Some(ToolbarAction::Add { command });
-                }
-            }
-            // The add-layer group leaves a short bar before the channel list and the menus narrow
-            let layers = Row::new().fit_rank(1).show(ui, |ui, _| layer_buttons(ui, smart_open));
-            if let Some(picked) = layers.inner.flatten() {
-                action = Some(picked);
-            }
+            let (action, _) = crate::toolbar_overflow::show(ui, "layer_toolbar", |scroll| {
+                scroll
+                    .horizontal_centered(|ui| {
+                        let mut action = None;
+                        if let Some(view) = Select::new(tr("Channel"), Bind::given(current), &views).show(ui).value().copied() {
+                            action = Some(ToolbarAction::View(view));
+                        }
+                        for (icon, label, entries) in
+                            [(crate::app_icons::ADD_EFFECT, tr("Add effect"), &effect_entries), (crate::app_icons::ADD_MASK, tr("Add mask"), &mask_entries)]
+                        {
+                            let button = IconButton::new(IconId::new(icon)).label(label).tooltip(label).popup(PopupKind::Menu).popup_mark(PopupMark::Beside);
+                            let button = crate::menu_look::menu_button(ui, |ui| button.show(ui)).response;
+                            if let Some(command) = crate::menu_look::small_menus(ui, |ui| {
+                                Menu::new(label).opened_by(&button, Trigger::Press).tab_of(&button).pick(ui, entries).picked
+                            }) {
+                                action = Some(ToolbarAction::Add { command });
+                            }
+                        }
+                        // The add-layer group leaves a short bar before the channel list and the menus narrow
+                        let layers = Row::new().fit_rank(1).show(ui, |ui, _| layer_buttons(ui, smart_open));
+                        if let Some(picked) = layers.inner.flatten() {
+                            action = Some(picked);
+                        }
+                        action
+                    })
+                    .inner
+            });
             action
         });
 
-    // PLAN: assumed the output of `Bar::show` carries the bar's `Response` as `response`, as `BarOutput` does
     let bar: Rect = shown.response.rect;
-    let action = shown.inner.flatten().or(remove.then_some(ToolbarAction::Run("layer.remove")));
+    let action = shown.inner.flatten().flatten().or(remove.then_some(ToolbarAction::Run("layer.remove")));
     match action {
         Some(ToolbarAction::View(LayerView::Material)) => app.ui.layer_material_view = true,
         Some(ToolbarAction::View(LayerView::Channel(channel))) => {

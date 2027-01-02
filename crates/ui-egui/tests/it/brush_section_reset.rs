@@ -5,8 +5,13 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::paint::{Alignment, BrushAlpha, BrushSettings, Symmetry};
 use texturecraft_ui_egui::TextureCraftApp;
 
+use crate::tooltip_support::{TOOLTIP_FRAMES, painted_at, paints, rest_until_tooltip};
+
 /// The default window; Properties shows only the top of the brush there, so lower bands are scrolled to
 const WINDOW_SIZE: egui::Vec2 = egui::vec2(1600.0, 960.0);
+
+/// Close to the smallest window the panels are laid out for
+const SMALL_WINDOW_SIZE: egui::Vec2 = egui::vec2(1024.0, 640.0);
 
 /// Frames for the first layout and fonts to settle
 const STARTUP_FRAMES: usize = 4;
@@ -64,9 +69,13 @@ fn changed_brush() -> BrushSettings {
 
 /// The app showing the brush in Properties, set to `brush`
 fn app_with_brush(brush: BrushSettings) -> Harness<'static, TextureCraftApp> {
+    app_in_window(WINDOW_SIZE, brush)
+}
+
+fn app_in_window(size: egui::Vec2, brush: BrushSettings) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
     let mut harness = Harness::builder()
-        .with_size(WINDOW_SIZE)
+        .with_size(size)
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|cc| TextureCraftApp::new(cc, session));
 
@@ -141,4 +150,49 @@ fn at_the_defaults_the_reset_icons_are_inert() {
 
         assert_eq!(harness.state().session.tool.brush, BrushSettings::default(), "the {title} reset is inert");
     }
+}
+
+#[test]
+fn the_reset_tooltip_stays_over_the_panel_and_off_the_values() {
+    const TIP: &str = "Restore defaults";
+
+    for size in [WINDOW_SIZE, SMALL_WINDOW_SIZE] {
+        let mut harness = app_in_window(size, changed_brush());
+        show_band(&mut harness, "Opacity");
+        let icon = reset_icon(&harness, "Opacity").rect();
+
+        rest_until_tooltip(&mut harness, icon.center(), TIP);
+
+        let tips = painted_at(&harness, TIP);
+        let [tip] = tips[..] else { panic!("one tooltip shows: {tips:?}") };
+        assert!(tip.right() <= icon.right(), "it grows back over the panel: {tip:?} {icon:?}");
+        assert!(tip.bottom() <= icon.top() || tip.right() <= icon.left(), "above the icon or left of it, off the values below: {tip:?} {icon:?}");
+        assert!(harness.ctx.content_rect().contains_rect(tip), "inside the window: {tip:?}");
+    }
+}
+
+#[test]
+fn a_reset_with_nothing_to_restore_has_no_tooltip() {
+    let mut harness = app_with_brush(BrushSettings::default());
+    show_band(&mut harness, "Opacity");
+    let icon = reset_icon(&harness, "Opacity").rect();
+
+    harness.hover_at(icon.center());
+    harness.run_steps(TOOLTIP_FRAMES);
+
+    assert!(!paints(&harness, "Restore defaults"));
+}
+
+#[test]
+fn a_tooltip_is_set_larger_than_the_panel_it_explains() {
+    const TIP: &str = "Restore defaults";
+    let mut harness = app_with_brush(changed_brush());
+    show_band(&mut harness, "Opacity");
+    let icon = reset_icon(&harness, "Opacity").rect();
+
+    rest_until_tooltip(&mut harness, icon.center(), TIP);
+
+    let (tips, labels) = (painted_at(&harness, TIP), painted_at(&harness, "Flow"));
+    let [tip] = tips[..] else { panic!("one tooltip shows: {tips:?}") };
+    assert!(!labels.is_empty() && labels.iter().all(|label| tip.height() > label.height()), "{tip:?} {labels:?}");
 }

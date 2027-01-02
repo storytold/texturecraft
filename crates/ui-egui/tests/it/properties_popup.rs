@@ -224,3 +224,26 @@ fn an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour() {
     assert!(harness.state().screen_pick.armed().is_none(), "the click on the model picks");
     assert!(is_open(&harness), "and leaves the popup open for the picked colour");
 }
+
+#[test]
+fn its_bands_fold_by_the_chevron_at_their_end() {
+    /// How far inside the rows' end edge a click lands on the chevron
+    const CHEVRON_INSET: f32 = 6.0;
+
+    let mut harness = harness();
+    let at = view_center(&harness);
+    click(&mut harness, PointerButton::Secondary, at);
+    let popup = popup_rect(&harness);
+    let inside = |harness: &Harness<'_, TextureCraftApp>, role: Role, label: &str| {
+        harness.query_all_by_role_and_label(role, label).map(|node| node.rect()).find(|rect| popup.contains_rect(*rect))
+    };
+    let band = inside(&harness, Role::Button, "Size").expect("the popup's Size band");
+    let value = inside(&harness, Role::SpinButton, "Spacing").expect("the popup's Spacing value");
+
+    // The pen button stands at the rows' end, past the value, and the chevron over it
+    let pen = harness.query_all_by_label("Pen pressure").map(|node| node.rect()).find(|rect| popup.contains_rect(*rect));
+    let end = pen.expect("the popup's pen button").right();
+    assert!(value.right() < end, "the value {value:?} ends before the rows' end at {end}");
+    click(&mut harness, PointerButton::Primary, Pos2::new(end - CHEVRON_INSET, band.center().y));
+    assert!(inside(&harness, Role::SpinButton, "Spacing").is_none(), "the chevron folds the popup's band");
+}

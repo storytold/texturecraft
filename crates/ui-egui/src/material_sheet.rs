@@ -20,10 +20,18 @@ use texturecraft_engine::Tool;
 use texturecraft_engine::core::{Channel, ChannelKind};
 
 use crate::TextureCraftApp;
+use crate::app_icons::RESTORE_DEFAULTS;
+use crate::color_bar::{color_bar, material_color_bar};
 use crate::edit_merge::merged;
 use crate::fill_material_panel::shown_color;
 use crate::i18n::tr;
+use crate::reset_tip;
 use crate::source_slot::SourceSlot;
+
+/// The side of a channel card's reset, in points: its tooltip lines up with it
+const CARD_RESET: f32 = 18.0;
+/// The side of the cell it stands in, in points
+const RESET_CELL: f32 = 24.0;
 
 /// The channel strip (the tool's pills), then a card per channel that is on; the eraser only picks channels
 pub(crate) fn material_section(app: &mut TextureCraftApp, ui: &mut Ui) {
@@ -45,33 +53,53 @@ fn channel_card(app: &mut TextureCraftApp, ui: &mut Ui, channel: Channel) {
     let line = if channel.kind() == ChannelKind::NormalMap { tr("Flat") } else { tr("Uniform") };
 
     let mut reset = false;
-    Row::new().fill_width().show(ui, |ui, _| {
-        Picture::painter("", ThumbAspect::new(1, 1), |cx, rect| {
-            cx.data_shapes(vec![Shape::rect_filled(rect, CornerRadius::ZERO, shown_color(value))]);
-        })
-        .show(ui);
-        Stack::new().fill_width().show(ui, |ui, _| {
-            Text::new(slot.name()).show(ui);
-            Text::new(line).shade(Shade::Muted).show(ui);
+    egui::Frame::group(ui.style()).fill(ui.visuals().extreme_bg_color).show(ui, |ui| {
+        Row::new().fill_width().show(ui, |ui, _| {
+            Picture::painter("", ThumbAspect::new(1, 1), |cx, rect| {
+                cx.data_shapes(vec![Shape::rect_filled(rect, CornerRadius::ZERO, shown_color(value))]);
+            })
+            .show(ui);
+            Stack::new().fill_width().show(ui, |ui, _| {
+                Text::new(slot.name()).show(ui);
+                Text::new(line).shade(Shade::Muted).show(ui);
+            });
+
+            // Leave space around the smaller reset button and align the tooltip with its edge
+            let changed = value != default;
+            let (_, cell) = ui.allocate_space(egui::Vec2::splat(RESET_CELL));
+            let button = IconButton::new(RESTORE_DEFAULTS)
+                .label(tr("Restore defaults"))
+                .tooltip(reset_tip::on_band(changed))
+                .enabled(changed)
+                .show_at(ui, egui::Rect::from_center_size(cell.center(), egui::Vec2::splat(CARD_RESET)));
+            reset |= clicked(&button);
         });
-        let button = IconButton::new(IconId::new("reset")).label(tr("Restore defaults")).enabled(value != default).show(ui);
-        reset |= clicked(&button);
+        channel_value_with_picker(app, ui, channel, ColorPopoverKind::Window);
     });
     if reset {
         app.run("tool.material", json!({"channel": channel.id(), "value": default}));
     }
-    channel_value(app, ui, channel);
+}
+
+/// A polygon fill channel's value, with a picker anchored to the colour bar
+pub(crate) fn channel_value(app: &mut TextureCraftApp, ui: &mut Ui, channel: Channel) {
+    channel_value_with_picker(app, ui, channel, ColorPopoverKind::Hanging);
 }
 
 /// The control of one channel's value: a colour bar for a colour, a gray ramp with an invert button for a scalar; a normal paints flat and has none
-pub(crate) fn channel_value(app: &mut TextureCraftApp, ui: &mut Ui, channel: Channel) {
+fn channel_value_with_picker(app: &mut TextureCraftApp, ui: &mut Ui, channel: Channel, picker_kind: ColorPopoverKind) {
     let slot = SourceSlot::Channel(channel);
     let kind = channel.kind();
     let default = channel.default_value();
     let value = app.session.tool.values.get(&channel).copied().unwrap_or(default);
     match kind {
         ChannelKind::Color => {
-            if let Some(changed) = crate::color_bar::color_bar(app, ui, slot.name(), None, value, ColorPopoverKind::Hanging) {
+            let changed = if matches!(picker_kind, ColorPopoverKind::Window) {
+                material_color_bar(app, ui, slot.name(), value)
+            } else {
+                color_bar(app, ui, slot.name(), None, value, picker_kind)
+            };
+            if let Some(changed) = changed {
                 app.run("tool.material", json!({"channel": channel.id(), "color": changed.color, "merge": changed.merge}));
             }
         }
@@ -84,6 +112,17 @@ pub(crate) fn channel_value(app: &mut TextureCraftApp, ui: &mut Ui, channel: Cha
             Text::new(tr("Normal: painting uses the flat normal")).shade(Shade::Muted).show(ui);
         }
     }
+}
+
+/// A channel value with its name shown beside the control, for callers without a channel-card heading
+pub(crate) fn labeled_channel_value(app: &mut TextureCraftApp, ui: &mut Ui, channel: Channel) {
+    if channel.kind() != ChannelKind::Color {
+        channel_value(app, ui, channel);
+        return;
+    }
+
+    let slot = SourceSlot::Channel(channel);
+    Field::new(slot.name()).show(ui, |ui, _| channel_value(app, ui, channel));
 }
 
 /// A black-to-white slider over `range` with an invert button at its end; the value an edit or the invert gives, if either happened, with whether it continues the undo step its gesture opened (the invert is a step of its own). The invert mirrors the value inside the range: `1 - v` over 0..1, `-v` over -1..1.

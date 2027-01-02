@@ -6,12 +6,13 @@ use std::collections::HashMap;
 
 use craft::behavior::{ColumnKey, ColumnWidth, EditEvent, IconId, keyed};
 use craft::theme::variant::Tone;
-use craft::ui::buttons::{Button, IconButton};
+use craft::ui::buttons::{Button, ButtonFrame, IconButton};
 use craft::ui::contract::{
-    Bind, BodyCx, CollectionEvent, ColumnSpec, DragScope, Entry, Inner, Props as _, ReorderKeys, ReorderRule, SelectMode, Show as _, ShowCollection as _,
-    ShowContainer as _, Sizing, TooltipSpec, Trigger,
+    Bind, BodyCx, CollectionEvent, ColumnSpec, DragScope, Entry, Gap, Inner, Props as _, ReorderKeys, ReorderRule, SelectMode, Show as _, ShowCollection as _,
+    ShowContainer as _, Sizing, TooltipSpec, Trigger, WrapWidth,
 };
 use craft::ui::display::{Elide, Icon, Shade, Text};
+use craft::ui::layout::RowAlign;
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::{List, ListRow};
 use craft::ui::menu::{Menu, MenuItem};
@@ -189,17 +190,21 @@ fn header(app: &TextureCraftApp, ui: &mut Ui, editable: bool) {
     });
 }
 
-/// The "Output maps" title, then "Create:" and a button per layout; the pressed one's new map
+/// The output map layouts. The lock marks a built-in template as read-only, so its disabled buttons keep their full look.
 fn create_buttons(ui: &mut Ui, editable: bool) -> Option<MapAction> {
     let mut action = None;
-    let _ = Row::new().show(ui, |ui, _| {
+
+    // Move the Create group below the title before wrapping individual buttons
+    let _ = Row::new().fill_width().wrap(true).wrap_width(WrapWidth::Room).align(RowAlign::SpaceBetween).show(ui, |ui, _| {
         let _ = Text::new(tr("Output maps")).role(TypeRole::BodyStrong).show(ui);
-        let _ = Text::new(tr("Create:")).show(ui);
-        for (label, layout, split, file) in CREATE {
-            if Button::new(tr(label)).enabled(editable).show(ui).clicked() {
-                action = Some(MapAction::Add(layout, split, file));
+        let _ = Row::new().gap(Gap::Stack).wrap(true).show(ui, |ui, _| {
+            let _ = Text::new(tr("Create:")).show(ui);
+            for (label, layout, split, file) in CREATE {
+                if Button::new(tr(label)).frame(ButtonFrame::Outlined).enabled(editable).read_only_look().show(ui).clicked() {
+                    action = Some(MapAction::Add(layout, split, file));
+                }
             }
-        }
+        });
     });
     action
 }
@@ -261,6 +266,7 @@ fn cards(
             // Each card's accessible name starts with its file name, as it shows
             let tip = format!("{}\n{}", tr("File name without extension; variables insert names"), planned_text(planned));
             let name_field = TextField::new(trf("File name of output {number}", &[("number", &number)]), Bind::given(file.clone()))
+                .sizing(Sizing::FillWidth)
                 .elide(Elide::Start)
                 .tooltip(TooltipSpec::new(tip));
             let name_edit = move |shown: craft::ui::contract::EditResponse<String>| {

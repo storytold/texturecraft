@@ -8,12 +8,14 @@ use craft::host::PickRequest;
 use craft::theme::Srgba;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::{Button, IconButton};
+use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec, clicked};
+use craft::ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeLayout};
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::patterns::form_dialogs::{BrowseLook, PathRow};
-use craft::ui::patterns::preferences::{GroupSpec, PrefValue, PreferencesMode, PreferencesWindow, RowKind, RowSpec};
+use craft::ui::patterns::preferences::{GroupSpec, PrefValue, PreferencesLayout, PreferencesMode, PreferencesWindow, RowKind, RowSpec};
 use craft::ui::runtime::env::Label;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::ui::runtime::env::UnitKind;
@@ -117,6 +119,19 @@ mod key {
 /// A frame can run two passes: the window applies only its own pass's input, and a screen pick's answer is taken from
 /// the app once, by the pass that finds it, into the working copy both passes share.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
+    use craft::ui::dialog::DialogTitleAlign;
+    use craft::ui::runtime::env::with_env;
+
+    with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(DialogTitleAlign::Centre);
+        },
+        |ui| show_settings(app, ui),
+    );
+}
+
+fn show_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
     if !app.ui.windows.settings {
         app.ui.windows.settings_draft = None;
         return;
@@ -154,11 +169,19 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
     host.follow();
     // In-app like production, with OK and Cancel only.
     // PLAN: assumed `PreferencesWindow::hide_apply()` flag (chrome-w2, ruling #34)
-    let output =
-        PreferencesWindow::new(Bind::bound(&mut state)).mode(PreferencesMode::Staged).embedded().hide_apply().title(tr("Settings")).show(ui, &mut host);
+    let output = PreferencesWindow::new(Bind::bound(&mut state))
+        .mode(PreferencesMode::Staged)
+        .layout(PreferencesLayout::Classic)
+        .embedded()
+        .hide_apply()
+        .title(tr("Settings"))
+        .show(ui, &mut host);
     #[cfg(not(target_arch = "wasm32"))]
     let (ask_data_folder, ask_library_folder) = (host.ask_data_folder, host.ask_library_folder);
 
+    if state.selected != SettingsPage::Shortcuts.id() {
+        draft.inline_shortcuts.target = None;
+    }
     app.ui.windows.settings_state = state;
     if output.closed.is_some() {
         // OK has applied the working copy already (the window's apply); Cancel and the window's close drop it.
@@ -373,6 +396,30 @@ fn cores_in_total(cores: u32) -> String {
     trf("{count} cores in total", &[("count", &cores)])
 }
 
+/// Edit a whole CPU count while keeping the total outside the value box.
+#[cfg(not(target_arch = "wasm32"))]
+fn cpu_count_row(ui: &mut Ui, label: &'static str, value: u32, range: std::ops::RangeInclusive<u32>, total: &str) -> Option<u32> {
+    use craft::ui::display::{Shade, Text};
+    use craft::ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
+
+    let range = f64::from(*range.start())..=f64::from(*range.end());
+    Row::new()
+        .show(ui, |ui, _| {
+            let field = SliderField::new(label, Bind::given(f64::from(value)), range.clone())
+                .layout(SliderFieldLayout::Inline)
+                .short(true)
+                .step(1.0)
+                .field_decimals(FieldDecimals::Fixed(0))
+                .whole_steps()
+                .select_on_focus()
+                .show(ui);
+            Text::new(total.to_owned()).shade(Shade::Muted).show(ui);
+            field.edit.events.landed().map(|count| count.round() as u32)
+        })
+        .inner
+        .flatten()
+}
+
 /// A budget in MiB as a whole-number field gives it: empty is Auto (`None`), a typed size is held to
 /// `1..=u32::MAX`.
 fn budget_mib(value: Option<f64>) -> Option<u32> {
@@ -406,7 +453,11 @@ struct GeneralShown {
     /// For each of [`LANGUAGES`], whether a font on this system draws it.
     drawable: Vec<bool>,
     gpu_raytracing_supported: bool,
-    gpu_budget_help: &'static str,
+    gpu_budget_tip: &'static str,
+    gpu_budget_search: String,
+    start_preview_search: String,
+    gpu_raytracing_search: String,
+    camera_inverse_search: String,
     /// The folder the reference's (unavailable) Cache directory row shows.
     cache_directory: String,
     #[cfg(not(target_arch = "wasm32"))]
@@ -430,9 +481,20 @@ struct GeneralShown {
 impl GeneralShown {
     fn of(app: &TextureCraftApp, prefs: &Prefs, ctx: &egui::Context) -> Self {
         let drawable = LANGUAGES.iter().map(|language| app.fonts.covers_language(language.code)).collect();
-        let gpu_budget_help = tr(
+        let gpu_budget_tip = tr(
             "This session uses the graphics driver's allocation limits. Auto frees cached layer inputs and retries when a GPU allocation fails. When the layer cache exceeds the selected budget, TextureCraft frees inputs from other texture sets, least recently used first. The active texture set keeps its inputs even if they exceed the budget. Compatible desktop texture exports use the CPU when their GPU working buffers exceed the selected budget.",
         );
+        let gpu_budget_search = format!("gpu memory budget auto megabytes {gpu_budget_tip}");
+        let start_preview_search = format!(
+            "low-resolution material preview {} {}",
+            tr("Low-resolution material preview"),
+            tr(
+                "Show a quick preview after opening or resizing until the detailed CPU tiles or the first GPU composite are ready. Turn off to see the finished result as it arrives."
+            )
+        );
+        let gpu_raytracing_search =
+            format!("{} {}", tr("Enable GPU raytracing"), tr("Bakes cast their rays on the graphics card when one is available. Off, they run on the CPU."));
+        let camera_inverse_search = format!("camera speed slider inverse direction {}", tr("Inverse direction"));
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -443,7 +505,11 @@ impl GeneralShown {
             GeneralShown {
                 drawable,
                 gpu_raytracing_supported: texturecraft_render::gpu_bake::raytracing_available(),
-                gpu_budget_help,
+                gpu_budget_tip,
+                gpu_budget_search,
+                start_preview_search,
+                gpu_raytracing_search,
+                camera_inverse_search,
                 cache_directory: std::env::temp_dir().display().to_string(),
                 cores,
                 cores_note: cores_in_total(cores),
@@ -457,7 +523,16 @@ impl GeneralShown {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (prefs, ctx);
-            GeneralShown { drawable, gpu_raytracing_supported: false, gpu_budget_help, cache_directory: String::new() }
+            GeneralShown {
+                drawable,
+                gpu_raytracing_supported: false,
+                gpu_budget_tip,
+                gpu_budget_search,
+                start_preview_search,
+                gpu_raytracing_search,
+                camera_inverse_search,
+                cache_directory: String::new(),
+            }
         }
     }
 }
@@ -478,11 +553,11 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     let language = if LANGUAGES.iter().any(|language| language.code == prefs.language) { prefs.language.as_str() } else { SYSTEM_LANGUAGE };
     let interface = vec![
         RowSpec::new(key::LANGUAGE, tr("Language"), RowKind::choice(language, languages)).keywords("language locale"),
-        RowSpec::new(key::KEYBOARD_HELPER, tr("Show keyboard helper"), RowKind::Bool(prefs.show_keyboard_helper)),
+        RowSpec::new(key::KEYBOARD_HELPER, tr("Show keyboard helper"), RowKind::Custom),
         RowSpec::new(key::WORLD_AXES, tr("Show world axes"), RowKind::Bool(prefs.show_world_axes)),
         RowSpec::new(key::BACKGROUND, tr("Background color"), RowKind::Custom).keywords("top bottom background colour eyedropper"),
-        RowSpec::new(key::ONLY_SELECTED, tr("Only display the selected material when painting"), RowKind::Bool(prefs.only_selected_material_when_painting))
-            .tooltip(tr("The keyboard helper and selected-material view preferences are saved for future use.")),
+        RowSpec::new(key::ONLY_SELECTED, tr("Only display the selected material when painting"), RowKind::Custom)
+            .help(tr("The keyboard helper and selected-material view preferences are saved for future use.")),
         RowSpec::new(
             key::VIEWPORT_SCALING,
             tr("Viewport Scaling"),
@@ -496,39 +571,38 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
         RowSpec::new(key::COMPOSITING, tr("Layer compositing"), RowKind::choice(compositing, compositors))
             // PLAN: assumed `RowSpec::tooltip(&str)` (chrome-w2, ruling #5): production's hover texts stay hover texts
             .tooltip(tr("GPU uses the CPU on unsupported devices or layer stacks. CPU forces software composition.")),
-        RowSpec::new(key::GPU_BUDGET, tr("GPU memory budget"), RowKind::Custom).tooltip(shown.gpu_budget_help).keywords("gpu memory budget auto megabytes"),
-        RowSpec::new(key::START_PREVIEW, tr("Low-resolution material preview"), RowKind::Bool(prefs.material_start_preview)).tooltip(tr(
-            "Show a quick preview after opening or resizing until the detailed CPU tiles or the first GPU composite are ready. Turn off to see the finished result as it arrives.",
-        )),
-        RowSpec::new(key::UV_SCALE, tr("Default UV scale for materials"), RowKind::float(1.0, 0.0..=10.0, 0)).enabled(false).tooltip(not_available),
-        RowSpec::new(key::SIMPLIFIED_THUMBNAILS, tr("Use simplified thumbnails (improves performance)"), RowKind::Bool(true))
-            .enabled(false)
-            .tooltip(not_available),
+        RowSpec::new(key::GPU_BUDGET, tr("GPU memory budget"), RowKind::Custom).keywords(&shown.gpu_budget_search),
+        RowSpec::new(key::START_PREVIEW, tr("Low-resolution material preview"), RowKind::Custom).keywords(&shown.start_preview_search),
+        RowSpec::new(key::UV_SCALE, tr("Default UV scale for materials"), RowKind::Custom).enabled(false),
+        RowSpec::new(key::SIMPLIFIED_THUMBNAILS, tr("Use simplified thumbnails (improves performance)"), RowKind::Custom).enabled(false),
     ];
 
-    let speeds = f64::from(*CAMERA_SPEED_RANGE.start())..=f64::from(*CAMERA_SPEED_RANGE.end());
-    let speed = |key: &'a str, label: &'a str, value: f32| RowSpec::new(key, label, RowKind::float(f64::from(value), speeds.clone(), 1)).step(0.1);
+    let speed = |key: &'a str, label: &'a str, keywords: &'a str| RowSpec::new(key, label, RowKind::Custom).keywords(keywords);
+    let inverse_speed = |key: &'a str, label: &'a str| camera_speed_spec(key, label, &shown.camera_inverse_search);
     let zoom_axes: Vec<_> = ZoomAxis::ALL.into_iter().map(|axis| Entry::new(axis.label(), tr(axis.label()))).collect();
     let camera = vec![
-        speed(key::ROTATION_SPEED, tr("Rotation speed"), prefs.rotation_speed),
-        speed(key::ZOOM_SPEED, tr("Zoom speed"), prefs.zoom_speed),
-        RowSpec::new(key::ZOOM_INVERSE, tr("Inverse direction"), RowKind::Bool(prefs.zoom_inverse)),
-        speed(key::WHEEL_SPEED, tr("Wheel speed"), prefs.wheel_speed),
-        RowSpec::new(key::WHEEL_INVERSE, tr("Inverse direction"), RowKind::Bool(prefs.wheel_inverse)),
+        speed(key::ROTATION_SPEED, tr("Rotation speed"), "camera speed slider"),
+        inverse_speed(key::ZOOM_SPEED, tr("Zoom speed")),
+        inverse_speed(key::WHEEL_SPEED, tr("Wheel speed")),
         RowSpec::new(key::ZOOM_AXIS, tr("Zoom axis"), RowKind::choice(prefs.zoom_axis.label(), zoom_axes))
             .tooltip(tr("Choose the drag axis for the 3D view and the Zoom buttons in both views.")),
     ];
 
-    let (gpu_raytracing_enabled, gpu_raytracing_ticked) = gpu_raytracing_check(shown.gpu_raytracing_supported, prefs.gpu_raytracing);
+    let (gpu_raytracing_enabled, _) = gpu_raytracing_check(shown.gpu_raytracing_supported, prefs.gpu_raytracing);
     let baking = vec![
         // The browser has no local cache directory to keep them in
-        RowSpec::new(key::SAVE_PREPROCESSED, tr("Save preprocessed scene files"), RowKind::Bool(prefs.save_preprocessed_scene_files))
+        RowSpec::new(key::SAVE_PREPROCESSED, tr("Save preprocessed scene files"), RowKind::Custom)
             .visible(cfg!(not(target_arch = "wasm32")))
             .tooltip(tr("Keeps the prepared high poly meshes in the local cache directory, so loading the same files again starts sooner.")),
-        RowSpec::new(key::LIVE_PREVIEW_BAKING, tr("Enable live preview baking process"), RowKind::Bool(prefs.live_preview_baking)),
-        RowSpec::new(key::GPU_RAYTRACING, tr("Enable GPU raytracing"), RowKind::Bool(gpu_raytracing_ticked))
+        RowSpec::new(key::LIVE_PREVIEW_BAKING, tr("Enable live preview baking process"), RowKind::Custom),
+        RowSpec::new(key::GPU_RAYTRACING, tr("Enable GPU raytracing"), RowKind::Bool(prefs.gpu_raytracing && gpu_raytracing_enabled))
+            .keywords(&shown.gpu_raytracing_search)
             .enabled(gpu_raytracing_enabled)
-            .tooltip(tr("Bakes cast their rays on the graphics card when one is available. Off, they run on the CPU.")),
+            .tooltip(if gpu_raytracing_enabled {
+                tr("Bakes cast their rays on the graphics card when one is available. Off, they run on the CPU.")
+            } else {
+                tr(GPU_RAYTRACING_UNAVAILABLE)
+            }),
         RowSpec::new(key::GPU_RAYTRACING_NOTE, tr(GPU_RAYTRACING_UNAVAILABLE), RowKind::CustomRows).visible(!gpu_raytracing_enabled),
     ];
 
@@ -560,22 +634,16 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
         RowSpec::new(key::CACHE_DIRECTORY, tr("Cache directory"), RowKind::Text(&shown.cache_directory)).enabled(false).tooltip(not_available);
     let files = std::iter::once(cache_directory).chain(data_folder).collect();
 
-    let sparse = vec![RowSpec::new(key::HARDWARE_ACCELERATION, tr("Hardware support acceleration"), RowKind::Bool(true)).enabled(false).tooltip(not_available)];
+    let sparse = vec![RowSpec::new(key::HARDWARE_ACCELERATION, tr("Hardware support acceleration"), RowKind::Custom).enabled(false)];
 
     // The browser does no file work on threads of its own
     #[cfg(not(target_arch = "wasm32"))]
     let machine = {
-        let cores = i64::from(shown.cores.max(1));
-        let threads = i64::from(work_threads_shown(prefs.work_threads, shown.cores));
         vec![
-            RowSpec::new(key::WORK_THREADS, tr("Max CPU threads for work"), RowKind::int(threads, 1..=cores).unit_text(&shown.cores_note))
+            RowSpec::new(key::WORK_THREADS, tr("Max CPU threads for work"), RowKind::Custom)
                 .tooltip(tr("Threads that paint, bake and export. Applies on restart.")),
-            RowSpec::new(
-                key::RESERVED_CORES,
-                tr("Cores kept for the UI"),
-                RowKind::int(i64::from(prefs.reserved_cores), 0..=cores).unit_text(&shown.cores_note),
-            )
-            .tooltip(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive.")),
+            RowSpec::new(key::RESERVED_CORES, tr("Cores kept for the UI"), RowKind::Custom)
+                .tooltip(tr("Cores that saving, export, import, baking and previews leave free so the window stays responsive.")),
             RowSpec::new(key::SAVE_RAM, tr("Max RAM for file work"), RowKind::int(i64::from(prefs.save_ram_percent), 0..=100).counting(UnitKind::Percent))
                 .help(&shown.save_ram_estimate)
                 .tooltip(&shown.save_ram_help),
@@ -626,6 +694,10 @@ fn general_groups<'a>(prefs: &'a Prefs, shown: &'a GeneralShown) -> Vec<GroupSpe
     .collect()
 }
 
+fn camera_speed_spec<'a>(key: &'a str, label: &'a str, keywords: &'a str) -> RowSpec<'a> {
+    RowSpec::new(key, label, RowKind::Custom).keywords(keywords)
+}
+
 /// A General page row's edit, written into the working copy.
 fn set_general(prefs: &mut Prefs, shown: &GeneralShown, key: &str, value: PrefValue) {
     #[cfg(target_arch = "wasm32")]
@@ -665,9 +737,89 @@ fn set_general(prefs: &mut Prefs, shown: &GeneralShown, key: &str, value: PrefVa
 /// Draws the General page's custom row `key`; returns whether it changed the working copy.
 fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
     match key {
+        #[cfg(not(target_arch = "wasm32"))]
+        key::WORK_THREADS => {
+            let cores = host.shown.cores.max(1);
+            let shown = work_threads_shown(host.draft.prefs.work_threads, cores);
+            let Some(threads) = cpu_count_row(ui, tr("Max CPU threads for work"), shown, 1..=cores, &host.shown.cores_note) else { return false };
+            host.draft.prefs.work_threads = work_threads_stored(threads, cores);
+            true
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        key::RESERVED_CORES => {
+            let cores = host.shown.cores.max(1);
+            let shown = host.draft.prefs.reserved_cores.min(cores);
+            let Some(reserved) = cpu_count_row(ui, tr("Cores kept for the UI"), shown, 0..=cores, &host.shown.cores_note) else { return false };
+            host.draft.prefs.reserved_cores = reserved;
+            true
+        }
         key::BACKGROUND => background_row(host, ui),
+        key::KEYBOARD_HELPER => set_checkbox(ui, &mut host.draft.prefs.show_keyboard_helper, None),
+        key::ONLY_SELECTED => set_checkbox(ui, &mut host.draft.prefs.only_selected_material_when_painting, None),
+        key::START_PREVIEW => set_checkbox(
+            ui,
+            &mut host.draft.prefs.material_start_preview,
+            Some(TooltipSpec::new(tr(
+                "Show a quick preview after opening or resizing until the detailed CPU tiles or the first GPU composite are ready. Turn off to see the finished result as it arrives.",
+            ))),
+        ),
+        key::SIMPLIFIED_THUMBNAILS => {
+            let _ = Checkbox::new(Bind::given(true)).enabled(false).tooltip(TooltipSpec::new(tr(NOT_AVAILABLE))).show(ui);
+            false
+        }
+        key::ROTATION_SPEED => {
+            if let Some(value) = camera_speed_row(ui, tr("Rotation speed"), host.draft.prefs.rotation_speed, None).0 {
+                let next = camera_speed(value.into());
+                let changed = next != host.draft.prefs.rotation_speed;
+                host.draft.prefs.rotation_speed = next;
+                changed
+            } else {
+                false
+            }
+        }
+        key::ZOOM_SPEED => {
+            let (speed, inverse) = camera_speed_row(ui, tr("Zoom speed"), host.draft.prefs.zoom_speed, Some(host.draft.prefs.zoom_inverse));
+            let next_speed = speed.map(|value| camera_speed(f64::from(value)));
+            let changed =
+                next_speed.is_some_and(|value| value != host.draft.prefs.zoom_speed) || inverse.is_some_and(|value| value != host.draft.prefs.zoom_inverse);
+            if let Some(value) = next_speed {
+                host.draft.prefs.zoom_speed = value;
+            }
+            if let Some(value) = inverse {
+                host.draft.prefs.zoom_inverse = value;
+            }
+            changed
+        }
+        key::WHEEL_SPEED => {
+            let (speed, inverse) = camera_speed_row(ui, tr("Wheel speed"), host.draft.prefs.wheel_speed, Some(host.draft.prefs.wheel_inverse));
+            let next_speed = speed.map(|value| camera_speed(f64::from(value)));
+            let changed =
+                next_speed.is_some_and(|value| value != host.draft.prefs.wheel_speed) || inverse.is_some_and(|value| value != host.draft.prefs.wheel_inverse);
+            if let Some(value) = next_speed {
+                host.draft.prefs.wheel_speed = value;
+            }
+            if let Some(value) = inverse {
+                host.draft.prefs.wheel_inverse = value;
+            }
+            changed
+        }
+        key::UV_SCALE => {
+            SliderField::new(tr("Default UV scale for materials"), Bind::given(1.0), 0.0..=10.0)
+                .layout(SliderFieldLayout::Inline)
+                .step(1.0)
+                .field_decimals(FieldDecimals::Fixed(0))
+                .enabled(false)
+                .tooltip(TooltipSpec::new(tr(NOT_AVAILABLE)))
+                .show(ui);
+            false
+        }
+        key::SAVE_PREPROCESSED => set_checkbox(ui, &mut host.draft.prefs.save_preprocessed_scene_files, None),
+        key::LIVE_PREVIEW_BAKING => set_checkbox(ui, &mut host.draft.prefs.live_preview_baking, None),
+        key::HARDWARE_ACCELERATION => {
+            let _ = Checkbox::new(Bind::given(true)).enabled(false).tooltip(TooltipSpec::new(tr(NOT_AVAILABLE))).show(ui);
+            false
+        }
         key::GPU_BUDGET => {
-            use craft::ui::choice::Checkbox;
             use craft::ui::contract::FieldLayout;
             use craft::ui::form::Field;
 
@@ -677,7 +829,14 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
             let mut next = None;
             Row::new().show(ui, |ui, _| {
                 Field::new(tr("Auto GPU memory budget")).id_salt("gpu_auto").layout(FieldLayout::After).show(ui, |ui, _| {
-                    if let Some(on) = Checkbox::new(Bind::given(auto)).show(ui).events.landed().copied() {
+                    if let Some(on) = Checkbox::new(Bind::given(auto))
+                        .label(tr("Auto"))
+                        .tooltip(TooltipSpec::new(host.shown.gpu_budget_tip))
+                        .show(ui)
+                        .events
+                        .landed()
+                        .copied()
+                    {
                         next = Some(if on { 0 } else { CHOSEN_GPU_MEMORY_START_MB });
                     }
                 });
@@ -722,6 +881,41 @@ fn general_row(host: &mut SettingsHost<'_>, ui: &mut Ui, key: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// The Boolean control of a labelled preference row; the outer preference field supplies its one visible and accessible name.
+fn set_checkbox(ui: &mut Ui, value: &mut bool, tooltip: Option<TooltipSpec>) -> bool {
+    let mut checkbox = Checkbox::new(Bind::given(*value));
+    if let Some(tooltip) = tooltip {
+        checkbox = checkbox.tooltip(tooltip);
+    }
+    if let Some(next) = checkbox.show(ui).events.landed().copied() {
+        let changed = next != *value;
+        *value = next;
+        changed
+    } else {
+        false
+    }
+}
+
+/// A camera speed slider and, for Zoom and Wheel, their inverse-direction checkbox on the same row.
+fn camera_speed_row(ui: &mut Ui, label: &'static str, value: f32, inverse: Option<bool>) -> (Option<f32>, Option<bool>) {
+    let mut shown = f64::from(value);
+    let range = f64::from(*CAMERA_SPEED_RANGE.start())..=f64::from(*CAMERA_SPEED_RANGE.end());
+    let mut edited = None;
+    let mut direction = None;
+    Row::new().show(ui, |ui, _| {
+        let slider = SliderField::new(tr(label), Bind::bound(&mut shown), range.clone())
+            .layout(SliderFieldLayout::Inline)
+            .step(0.1)
+            .field_decimals(FieldDecimals::Fixed(1))
+            .show(ui);
+        edited = slider.value().map(|next| *next as f32);
+        if let Some(inverse) = inverse {
+            direction = Checkbox::new(Bind::given(inverse)).label(tr("Inverse direction")).show(ui).events.landed().copied();
+        }
+    });
+    (edited, direction)
 }
 
 /// The Background color row: for the top then the bottom side, a colour well and an eyedropper that picks the side's
@@ -831,6 +1025,18 @@ fn settings_resources(ctx: &egui::Context) -> (u32, u64) {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translated_inverse_label_is_searchable_on_camera_speed_rows() {
+        let keywords = "camera speed slider inverse direction Sens inversé";
+        let row = camera_speed_spec("general.zoomSpeed", "Zoom speed", keywords);
+        let folder = craft::i18n::Folder::new("fr");
+        let matcher = craft::i18n::matcher::Matcher::new(&folder, "sens inversé");
+
+        assert!(row.tooltip.is_none(), "the inverse label remains on the checkbox without duplicate row help");
+        assert!(matcher.score(row.keywords).is_some(), "the translated inverse label is searchable in row metadata");
+        assert!(row.keywords.contains("camera speed slider"), "existing English searches remain available");
+    }
 
     #[test]
     fn feedback_control_preferences_survive_confirming_an_open_draft() {

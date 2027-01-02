@@ -4,12 +4,11 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
 use craft::color_ui::ui::ColorPopoverKind;
-use craft::ui::buttons::Button;
+use craft::ui::buttons::{Button, FILLED};
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, BodyCx, Entry, LabelScheme, Props as _, RowAlign, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, RowAlign, Show as _, ShowContainer as _, Sizing, TooltipSpec};
 use craft::ui::form::{Field, FieldDecimals, SliderField};
-use craft::ui::layout_components::{Row, Stack};
-use craft::ui::patterns::presets::{PickerField, PresetPicker, PresetRow, PresetSource};
+use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::IconSpec;
 use craft::ui::sections::{JumpSection, JumpTabs, Section};
@@ -20,6 +19,7 @@ use texturecraft_engine::core::project::{DisplaySettings, MAX_INDEX_OF_REFRACTIO
 
 use crate::TextureCraftApp;
 use crate::color_bar::color_bar;
+use crate::control_look::{edged_ticks, folding_group};
 use crate::i18n::tr;
 use crate::project_form::NOT_AVAILABLE;
 
@@ -50,22 +50,20 @@ fn sections() -> [JumpSection<&'static str>; 2] {
 
 /// The Shader Settings panel's strip, pinned above its body: the header and the section tabs. `cx` is the dock group's
 /// context, whose scroll is the body's; the result is the section a tab click asked for, which the body reveals.
-pub(crate) fn strip(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> Option<&'static str> {
-    let mut jumped = None;
-    let _ = Stack::new().fill_width().labels(LabelScheme::Inspector).show(ui, |ui, _| {
-        header(app, ui);
-        jumped = JumpTabs::new(&sections()).shows(craft::ui::tabs::TabShows::Icon).show_in_strip(ui, cx).jumped;
-    });
-    jumped
+pub(crate) fn strip(_app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> Option<&'static str> {
+    header(ui);
+    JumpTabs::new(&sections()).shows(craft::ui::tabs::TabShows::Icon).show_in_strip(ui, cx).jumped
 }
 
 /// The Shader Settings panel body (a dock tab or flyout). The dock group is the body's panel and scrolls it, so the body
 /// is measured at its content's height and a flyout opens as tall as the page; `jumped` is the section the strip's tab
 /// click asked for in this pass.
 pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui, jumped: Option<&&'static str>) {
-    let _ = Stack::new().fill_width().labels(LabelScheme::Inspector).show(ui, |ui, _| {
-        let _ = JumpTabs::section(ui, &PARAMETERS, jumped, None, |ui| shader_parameters(app, ui));
-        let _ = JumpTabs::section(ui, &DISPLACEMENT, jumped, None, |ui| displacement(app, ui));
+    let _ = JumpTabs::section(ui, &PARAMETERS, jumped, None, |ui| {
+        let _ = Section::fixed(tr("Shader parameters").to_uppercase()).show(ui, |ui, _| shader_parameters(app, ui));
+    });
+    let _ = JumpTabs::section(ui, &DISPLACEMENT, jumped, None, |ui| {
+        let _ = Section::fixed(tr("Displacement & tessellation").to_uppercase()).show(ui, |ui, _| displacement(app, ui));
     });
 }
 
@@ -129,37 +127,35 @@ fn display_checkbox(app: &mut TextureCraftApp, ui: &mut Ui, key: &str, label: &s
     }
 }
 
-/// Undo and Redo of the shader's settings, the shader picker and the instance name
-fn header(app: &mut TextureCraftApp, ui: &mut Ui) {
+/// Undo and Redo of shader settings, the only supported shader, and the instance name
+fn header(ui: &mut Ui) {
     // Undo and Redo share the row's width in equal halves
     let _ = Row::new().fill_width().show(ui, |ui, _| {
         for label in ["Undo", "Redo"] {
-            let _ = Button::new(tr(label)).fill_weight(1.0).enabled(false).tooltip(unavailable()).show(ui);
+            let _ = Button::new(tr(label)).sizing(Sizing::FillWidth).fill_weight(1.0).enabled(false).tooltip(unavailable()).show(ui);
         }
     });
 
-    // The one shader TextureCraft draws with; the picker's own search filters it
-    let rows = [PresetRow::item(CURRENT_SHADER.to_string(), CURRENT_SHADER, 0)];
-    let source = PresetSource::listed(&rows);
+    // TextureCraft currently draws with only this shader, so show it as a full-width read-only bar.
+    let _ = Row::new().fill_width().show(ui, |ui, _| {
+        let _ = Button::new(CURRENT_SHADER).variant(FILLED).sizing(Sizing::FillWidth).fill_weight(1.0).enabled(false).tooltip(unavailable()).show(ui);
+    });
 
-    let _ = PresetPicker::new(tr("Shader"), Bind::given(Some(CURRENT_SHADER.to_string())), &source, Bind::bound(&mut app.ui.shader_picker))
-        .field(PickerField::Name)
-        .show(ui);
-
-    let _ = Field::new(tr("Instance name"))
-        .show(ui, |ui, _| TextField::new(tr("Instance name"), Bind::given(tr(INSTANCE_NAME).to_string())).enabled(false).tooltip(unavailable()).show(ui));
+    let _ = Field::new(tr("Instance name")).show(ui, |ui, _| {
+        TextField::new(tr("Instance name"), Bind::given(tr(INSTANCE_NAME).to_string())).sizing(Sizing::FillWidth).enabled(false).tooltip(unavailable()).show(ui)
+    });
 }
 
 /// Base Surface, Specular, Transmission and Subsurface
 fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
     let display = app.session.doc.project.display.clone();
 
-    let _ = Section::new(tr("Base Surface")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Base Surface")), |ui| {
         shader_model(app, ui, &display);
         let look = SliderLook { label: tr("AO Intensity"), range: 0.0..=1.0, decimals: 2, hint: None };
         display_slider(app, ui, "aoIntensity", display.ao_intensity, look);
     });
-    let _ = Section::new(tr("Specular")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Specular")), |ui| {
         checkbox_off(ui, tr("Enable anisotropy"), false);
         let look = SliderLook {
             label: tr("Index of refraction"),
@@ -171,7 +167,7 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
 
         // The value stays shown while Specular Glossiness, which reads the Specular color channel, disables it
         let mut on = display.ior_specular;
-        let shown = Checkbox::new(Bind::bound(&mut on))
+        let ior_box = Checkbox::new(Bind::bound(&mut on))
             .label(tr("Use IOR for specular reflection"))
             .tooltip(
                 TooltipSpec::new(tr(
@@ -179,16 +175,16 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
                 ))
                 .disabled_text(tr("Specular Glossiness uses the Specular color channel for reflectance.")),
             )
-            .enabled(!display.spec_gloss)
-            .show(ui);
+            .enabled(!display.spec_gloss);
+        let shown = edged_ticks(ui, |ui| ior_box.show(ui));
         if let Some(&on) = shown.events.committed() {
             app.run("display.set", json!({"iorSpecular": on}));
         }
 
         checkbox_off(ui, tr("Enable specular color"), false);
     });
-    let _ = Section::new(tr("Transmission")).show(ui, |ui, _| checkbox_off(ui, tr("Enable transmission"), false));
-    let _ = Section::new(tr("Subsurface")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Transmission")), |ui| checkbox_off(ui, tr("Enable transmission"), false));
+    folding_group(ui, Section::new(tr("Subsurface")), |ui| {
         checkbox_off(ui, tr("Enable"), true);
         let look = SliderLook {
             label: tr("Subsurface radius"),
@@ -201,7 +197,11 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
         checkbox_off(ui, tr("Use thickness map"), false);
 
         let description = tr("Color of the light that travels under the surface (each channel goes as far as its value)");
-        if let Some(edit) = color_bar(app, ui, tr("Scatter color"), Some(description), display.scatter_color, ColorPopoverKind::Hanging) {
+        let mut picked = None;
+        let _ = Field::new(tr("Scatter color")).show(ui, |ui, _| {
+            picked = color_bar(app, ui, tr("Scatter color"), Some(description), display.scatter_color, ColorPopoverKind::Hanging);
+        });
+        if let Some(edit) = picked {
             app.run("display.set", json!({"scatterColor": edit.color}));
         }
     });
@@ -223,8 +223,16 @@ fn shader_model(app: &mut TextureCraftApp, ui: &mut Ui, display: &DisplaySetting
     );
 
     let entries = [Entry::new(false, model_name(false)), Entry::new(true, model_name(true))];
-    let shown = Select::new(tr("Shader model"), Bind::given(display.spec_gloss), &entries).tooltip(format!("{model_text} {channels} {optional}")).show(ui);
-    if let Some(&spec_gloss) = shown.events.committed() {
+    let mut shown = None;
+    let _ = Field::new(tr("Shader model")).show(ui, |ui, _| {
+        shown = Select::new(tr("Shader model"), Bind::given(display.spec_gloss), &entries)
+            .tooltip(format!("{model_text} {channels} {optional}"))
+            .show(ui)
+            .events
+            .committed()
+            .copied();
+    });
+    if let Some(spec_gloss) = shown {
         app.run("display.set", json!({"specGloss": spec_gloss}));
     }
 }
@@ -252,14 +260,14 @@ fn displacement(app: &mut TextureCraftApp, ui: &mut Ui) {
         tr("Offsets the textures by the height channel, at the height to normal strength"),
     );
 
-    let _ = Section::new(tr("Displacement")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Displacement")), |ui| {
         // The height channel is the only source TextureCraft displaces by
         let entries = [Entry::new(0u8, tr("Height"))];
         let _ = Field::new(tr("Source Channel")).show(ui, |ui, _| Select::new(tr("Source Channel"), Bind::given(0u8), &entries).show(ui));
         select_off(ui, tr("Scale unit"), tr("Normalized"));
         slider_off(ui, tr("Scale amount"), 0.0, -1.0..=1.0, 0);
     });
-    let _ = Section::new(tr("Tessellation")).show(ui, |ui, _| {
+    folding_group(ui, Section::new(tr("Tessellation")), |ui| {
         select_off(ui, tr("Subdivision Mode"), tr("Uniform"));
         slider_off(ui, tr("Subdivision Count"), SUBDIVISION_COUNT_SHOWN, 1.0..=6.0, 0);
     });

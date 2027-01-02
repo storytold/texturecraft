@@ -102,6 +102,41 @@ mod tests {
     const TOOLTIP_STEPS: usize = 6;
 
     #[test]
+    fn short_stroke_and_fill_composites_leave_the_message_in_place_until_completion() {
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let session = texturecraft_engine::Session::closed().unwrap();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1600.0, 960.0))
+            .with_step_dt(0.05)
+            .with_context_setup(crate::framework::install_headless)
+            .build_eframe(|context| TextureCraftApp::new(context, session));
+        harness.state_mut().gpu = Some(crate::gpu::tests::link());
+        harness.state_mut().ui.prefs.language = "en".into();
+        let brush = "Brush: GPU (stroke coverage and live paint)";
+        harness.state_mut().session.log.performance(brush);
+        harness.run_steps(2);
+
+        // Two short bursts from a stroke followed by the longer fill, with an idle frame between each
+        for frames in [2, 2, 4] {
+            crate::gpu::tests::set_gpu_composite_pending(harness.state().gpu.as_ref().unwrap(), true);
+            for _ in 0..frames {
+                harness.step();
+                assert!(harness.query_by_label(brush).is_some());
+                assert!(harness.query_by_label("GPU compositing").is_none());
+            }
+
+            crate::gpu::tests::set_gpu_composite_pending(harness.state().gpu.as_ref().unwrap(), false);
+            harness.step();
+        }
+
+        let finished = "GPU layer work completed in 160 ms";
+        harness.state_mut().session.log.performance(finished);
+        harness.step();
+        assert!(harness.query_by_label(finished).is_some());
+        assert!(harness.query_by_label(brush).is_none());
+    }
+
+    #[test]
     fn the_status_uses_the_configured_gpu_cap_and_switches_to_size_on_auto() {
         const MIN_FOCUS_CONTRAST: f64 = 3.0;
 
@@ -111,6 +146,7 @@ mod tests {
         let session = texturecraft_engine::Session::closed().unwrap();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1600.0, 960.0))
+            .with_step_dt(0.1)
             .with_context_setup(crate::framework::install_headless)
             .build_eframe(|context| TextureCraftApp::new(context, session));
         let used = 3 * BYTES_PER_GIB / 2;
@@ -139,7 +175,7 @@ mod tests {
         // A running task in the bar's body leaves the readout in place; nothing shows its details unasked
         harness.state_mut().session.log.info("test", "Compositing finished");
         crate::gpu::tests::set_gpu_composite_pending(harness.state().gpu.as_ref().unwrap(), true);
-        harness.run_steps(2);
+        harness.run_steps(6);
 
         assert!(harness.query_by_role_and_label(egui::accesskit::Role::ProgressIndicator, "GPU compositing").is_some());
         assert!(harness.query_by_label_contains("Viewport GPU input cache:").is_none());

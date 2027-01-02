@@ -2,7 +2,7 @@
 //! (templates, file types, bit depths, sizes, paddings, normal map formats) and the controls that
 //! edit a file type with its bit depth and a padding with its dilation width.
 
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec};
 use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::Label;
@@ -220,7 +220,8 @@ pub(super) fn normal_entries() -> Vec<Entry<String>> {
 pub(super) fn template_select(app: &TextureCraftApp, ui: &mut Ui, label: impl Into<Label>, current: &str, leave_out: &[&str]) -> Option<String> {
     let entries = template_entries(app, leave_out);
     let shown = super::template_label(&app.session, current).to_owned();
-    let out = Select::new(label, Bind::given(current.to_owned()), &entries).unlisted_label(shown).show(ui);
+    // The list opens tall enough for every template, as it always did
+    let out = Select::new(label, Bind::given(current.to_owned()), &entries).unlisted_label(shown).lists_every_option().show(ui);
     out.events.committed().filter(|picked| picked.as_str() != current).cloned()
 }
 
@@ -242,8 +243,8 @@ pub(super) fn file_type_field(ui: &mut Ui, format: &mut String, bit_depth: &mut 
     let depth = (*bit_depth, *dithering);
     let mut picked_type = None;
     let mut picked_depth = None;
-    Row::new().show(ui, |ui, _| {
-        let out = Select::new(tr("File type"), Bind::given(shown_type.clone()), &types).show(ui);
+    Row::new().fill_width().show(ui, |ui, _| {
+        let out = Select::new(tr("File type"), Bind::given(shown_type.clone()), &types).sizing(Sizing::FillWidth).show(ui);
         picked_type = out.events.committed().filter(|picked| **picked != shown_type).cloned();
         let out = Select::new(tr("Bit depth"), Bind::given(depth), &depths).enabled(depths.len() >= 2).show(ui);
         picked_depth = out.events.committed().filter(|picked| **picked != depth).copied();
@@ -273,8 +274,8 @@ pub(super) fn padding_field(ui: &mut Ui, padding: &mut String, dilation: &mut u3
     let cap = f64::from(MAX_DILATION_PIXELS);
     let mut picked = None;
     let mut typed = None;
-    Row::new().show(ui, |ui, _| {
-        let out = Select::new(tr("Padding"), Bind::given(current.clone()), &entries).show(ui);
+    Row::new().fill_width().show(ui, |ui, _| {
+        let out = Select::new(tr("Padding"), Bind::given(current.clone()), &entries).sizing(Sizing::FillWidth).show(ui);
         picked = out.events.committed().filter(|value| **value != current).cloned();
         let tip = TooltipSpec::new(tr("Dilation in pixels")).disabled_text(tr("This padding mode does not use a dilation width"));
         let out = NumberField::new(tr("Dilation (pixels)"), Bind::given(Some(f64::from(width))))

@@ -5,11 +5,12 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use craft::behavior::overlay::Align;
 use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::{IconButton, ToggleButton};
+use craft::ui::buttons::{IconButton, PopupMark, ToggleButton};
 use craft::ui::contract::{
-    Bind, CollectionEvent, CollectionResponse, ColumnSpec, Entry, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
+    Bind, CollectionEvent, CollectionResponse, ColumnSpec, Entry, Gap, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
     ToggleColumn, TooltipSpec, Trigger, request_rename,
 };
 use craft::ui::display::{Elide, Shade, Text};
@@ -18,7 +19,8 @@ use craft::ui::menu::Menu;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::primitives::IconSpec;
-use craft::ui::runtime::env::Label;
+use craft::ui::runtime::env::{Env, Label};
+use craft::ui::style::{StyleColor, rgba_color};
 
 use craft::theme::variant::Tone;
 use craft::ui::contract::Politeness;
@@ -28,6 +30,7 @@ use egui::Ui;
 use serde_json::json;
 
 use crate::TextureCraftApp;
+use crate::app_icons;
 use crate::bake_mode::BakeSetSelection;
 use crate::i18n::{tr, trf};
 use crate::shader_settings::INSTANCE_NAME;
@@ -250,12 +253,12 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode) {
     {
         let visibility = if row.visible { tr("Hide Texture Set") } else { tr("Show Texture Set") };
         let entries = [
-            Entry::new(RowMenu::ToggleVisible, visibility).icon(IconSpec::svg(IconId::new(if row.visible { "eye_off" } else { "eye" }))),
+            Entry::new(RowMenu::ToggleVisible, visibility).icon(IconSpec::svg(IconId::new(if row.visible { app_icons::HIDE } else { app_icons::SHOW }))),
             Entry::new(RowMenu::EditName, tr("Edit Name")).icon(IconSpec::svg(IconId::new("pencil"))),
             Entry::new(RowMenu::ResetName, tr("Reset Name to Original")).icon(IconSpec::svg(IconId::new("undo"))).enabled(row.renamed),
             Entry::new(RowMenu::EditDescription, tr("Edit Description")).icon(IconSpec::svg(IconId::new("note"))),
         ];
-        match Menu::context(tr("Texture set"), &out.response).pick(ui, &entries).picked {
+        match crate::menu_look::small_menus(ui, |ui| Menu::context(tr("Texture set"), &out.response).pick(ui, &entries).picked) {
             Some(RowMenu::ToggleVisible) => {
                 app.run("textureSet.visible", json!({"ts": ts}));
             }
@@ -316,14 +319,13 @@ fn forget_gone(view: &mut TextureSetView, rows: &[SetRow], active: usize) {
     }
 }
 
-/// The list's bar in both modes: the visibility menu and solo, then at the far end the descriptions menu in Painting
-/// mode and the menu that checks sets for the bake in Baking mode
+/// The list's bar: the visibility menu and solo, then the descriptions menu in Painting mode or the bake's checks in Baking mode
 fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[SetRow], active: usize) {
     let visibility = [
         Entry::heading(tr("Visibility")),
-        Entry::new("showAll", tr("Show All")).icon(IconSpec::svg(IconId::new("eye"))),
-        Entry::new("hideAll", tr("Hide All")).icon(IconSpec::svg(IconId::new("eye_off"))),
-        Entry::new("invert", tr("Invert Show/Hide")).icon(IconSpec::svg(IconId::new("swap_horizontal"))),
+        Entry::new("showAll", tr("Show All")).icon(IconSpec::svg(IconId::new(app_icons::SHOW))),
+        Entry::new("hideAll", tr("Hide All")).icon(IconSpec::svg(IconId::new(app_icons::HIDE))),
+        Entry::new("invert", tr("Invert Show/Hide")).icon(IconSpec::svg(IconId::new(app_icons::INVERT))),
     ];
     let current = app.ui.texture_sets.descriptions;
     let mut descriptions = vec![Entry::heading(tr("Descriptions"))];
@@ -341,7 +343,7 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
         Entry::heading(tr("Bake")),
         Entry::new("check", tr("Check All Texture Sets")).icon(IconSpec::svg(IconId::new("check"))).enabled(checked < rows.len()),
         Entry::new("uncheck", tr("Uncheck All Texture Sets")).icon(IconSpec::svg(IconId::new("square"))).enabled(checked > 0),
-        Entry::new("invert", tr("Invert Checked Texture Sets")).icon(IconSpec::svg(IconId::new("swap_horizontal"))).enabled(!rows.is_empty()),
+        Entry::new("invert", tr("Invert Checked Texture Sets")).icon(IconSpec::svg(IconId::new(app_icons::INVERT))).enabled(!rows.is_empty()),
     ];
     let solo = rows.len() > 1 && rows.iter().enumerate().all(|(index, row)| row.visible == (index == active));
     let can_solo = rows.len() > 1;
@@ -350,30 +352,55 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
     let mut picked_mode = None;
     let mut picked_check = None;
     let mut run_solo = false;
-    let bar = Bar::new(tr("Texture set tools"), BarKind::Tool).trailing(|ui, _| match mode {
+    let bar = Bar::new(tr("Texture set tools"), BarKind::Tool).gap(Gap::Stack).trailing(|ui, _| match mode {
         // The descriptions choice is the list's own look, so it stays in the UI, at the bar's far end
         SetListMode::Painting => {
-            let button = IconButton::new(IconSpec::svg(IconId::new("list"))).label(tr("Texture set list settings")).popup(PopupKind::Menu).show(ui);
-            if let Some(mode) = Menu::new(tr("Descriptions")).opened_by(&button.response, Trigger::Press).pick(ui, &descriptions).picked {
+            let button = IconButton::new(IconSpec::svg(IconId::new(app_icons::LIST_SETTINGS)))
+                .label(tr("Texture set list settings"))
+                .popup(PopupKind::Menu)
+                .popup_mark(PopupMark::Beside);
+            let button = crate::menu_look::list_menu_button(ui, |ui| button.show(ui));
+            if let Some(mode) = crate::menu_look::small_menus(ui, |ui| {
+                Menu::new(tr("Descriptions"))
+                    .opened_by(&button.response, Trigger::Press)
+                    .tab_of(&button.response)
+                    .align(Align::End)
+                    .pick(ui, &descriptions)
+                    .picked
+            }) {
                 picked_mode = Some(mode);
             }
         }
         SetListMode::Baking => {
-            let button = IconButton::new(IconSpec::svg(IconId::new("list"))).label(tr("Texture sets to bake")).popup(PopupKind::Menu).show(ui);
-            if let Some(check) = Menu::new(tr("Bake")).opened_by(&button.response, Trigger::Press).pick(ui, &bake_checks).picked {
+            let button = IconButton::new(IconSpec::svg(IconId::new(app_icons::LIST_SETTINGS)))
+                .label(tr("Texture sets to bake"))
+                .popup(PopupKind::Menu)
+                .popup_mark(PopupMark::Beside);
+            let button = crate::menu_look::list_menu_button(ui, |ui| button.show(ui));
+            if let Some(check) = crate::menu_look::small_menus(ui, |ui| {
+                Menu::new(tr("Bake")).opened_by(&button.response, Trigger::Press).tab_of(&button.response).align(Align::End).pick(ui, &bake_checks).picked
+            }) {
                 picked_check = Some(check);
             }
         }
     });
     bar.show(ui, |ui, _| {
-        let button = IconButton::new(IconSpec::svg(IconId::new("eye"))).label(tr("Show or hide texture sets")).popup(PopupKind::Menu).show(ui);
-        if let Some(mode) = Menu::new(tr("Visibility")).opened_by(&button.response, Trigger::Press).pick(ui, &visibility).picked {
+        let button = IconButton::new(IconSpec::svg(IconId::new(app_icons::SHOW)))
+            .label(tr("Show or hide texture sets"))
+            .popup(PopupKind::Menu)
+            .popup_mark(PopupMark::Beside);
+        let button = crate::menu_look::list_menu_button(ui, |ui| button.show(ui));
+        if let Some(mode) = crate::menu_look::small_menus(ui, |ui| {
+            Menu::new(tr("Visibility")).opened_by(&button.response, Trigger::Press).tab_of(&button.response).pick(ui, &visibility).picked
+        }) {
             shown_mode = Some(mode);
         }
 
-        // PLAN: production's glyph is number-circle-one, which the icon set lacks; the icon owner adds it and this takes its id
+        // Quiet until it is on, so the eye beside it leads
+        let solo_icon = IconSpec::svg(IconId::new(app_icons::SOLO));
+        let solo_icon = if can_solo && !solo { solo_icon.color(StyleColor(rgba_color(Env::of(ui).tokens.color.text.muted))) } else { solo_icon };
         let solo_button = ToggleButton::new(tr("Show only the selected texture set"), Bind::given(solo))
-            .icon(IconSpec::svg(IconId::new("target")))
+            .icon(solo_icon)
             .tooltip(TooltipSpec::new(tr("Show only the selected texture set")).disabled_text(tr("Only one texture set")))
             .icon_only()
             .enabled(can_solo)
@@ -403,8 +430,7 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
     }
 }
 
-/// The list itself: its columns, the selection, and one `ListRow` per line, its fields reporting into `actions`. The
-/// Baking list takes Shift ranges of sets; the Painting list picks one row
+/// The list itself, its fields reporting into `actions`; the Baking list takes ranges of sets, the Painting list one row
 fn rows_list(
     ui: &mut Ui,
     mode: SetListMode,
@@ -439,6 +465,9 @@ fn rows_list(
         SetListMode::Painting => SelectMode::Single,
         SetListMode::Baking => SelectMode::Multi,
     };
+    // The Painting selection can be a UV tile; its parent remains the current texture set.
+    let current = selection.lead.filter(|_| mode == SetListMode::Painting).map(|key| RowKey::Set(key.set()));
+    let root_size_look = if mode == SetListMode::Painting { SelectLook::Mark } else { SelectLook::PlainText };
     let editing = view.editing;
     let focus_editor = view.focus_editor;
 
@@ -448,6 +477,7 @@ fn rows_list(
         .id_salt(("texture_set_list", owner))
         .select(select_mode)
         .selection(Bind::given(selection))
+        .current(current)
         // A Cmd/Ctrl click in the Baking list picks that set alone, as a plain click does: only Shift makes a range
         .command_click(mode == SetListMode::Baking)
         .tree(true)
@@ -465,6 +495,7 @@ fn rows_list(
                 None => {
                     let mut item = ListRow::new(row.name.clone())
                         .depth(0)
+                        .layer(true)
                         .cells(icx.cells())
                         .state(icx.row.clone())
                         .toggle(ToggleCell::eye(EYE, row.visible).name(tr("Show or hide the texture set")));
@@ -476,12 +507,12 @@ fn rows_list(
                         item = item.toggle(ToggleCell::check(INCLUDE, ToggleState::of(row.include), tr("Include {row} in bake")));
                     } else {
                         let name = trf("Shader of {name}", &[("name", &row.name)]);
-                        item = item.optional_field(Select::new(name, Bind::given(0_u8), &shader).look(SelectLook::Quiet), |_| {});
+                        item = item.optional_field(Select::new(name, Bind::given(0_u8), &shader).look(SelectLook::PlainText), |_| {});
                     }
                     let size_name = trf("Size of {name}", &[("name", &row.name)]);
                     // Each size shows as wide as its face, as production's size menus did, so a row's longest entry
                     // ("Remove resolution override") never pushes the field over the row's checks
-                    item = item.trailing_field(Select::new(size_name, Bind::given(row.width), sizes).look(SelectLook::Quiet), move |shown| {
+                    item = item.trailing_field(Select::new(size_name, Bind::given(row.width), sizes).look(root_size_look), move |shown| {
                         if let Some(width) = shown.events.committed() {
                             actions.borrow_mut().push(Action::Resize(ts, *width));
                         }
@@ -490,7 +521,7 @@ fn rows_list(
                         if editing == Some(ts) {
                             let name = trf("Description of {name}", &[("name", &row.name)]);
                             let mut field = TextField::new(name, Bind::given(row.description.clone()));
-                            // The pick asked for the focus (L-146 #63): the field takes it in the first pass that shows it.
+                            // The field takes the focus in the first pass that shows it
                             if focus_editor {
                                 field = field.request_focus(FocusRequest::Take);
                             }
@@ -527,7 +558,7 @@ fn rows_list(
                     } else {
                         Select::new(name, Bind::given(FOLLOWS_SET), sizes).placeholder(size_text(mode, row.width, row.width))
                     }
-                    .look(SelectLook::Quiet);
+                    .look(SelectLook::PlainText);
                     item.trailing_field(select, move |shown| {
                         if let Some(size) = shown.events.committed().filter(|size| **size != FOLLOWS_SET) {
                             actions.borrow_mut().push(Action::TileResolution(ts, udim, *size));
@@ -650,9 +681,9 @@ fn tile_size_entries(mode: SetListMode, row: &SetRow, overridden: Option<u32>) -
 
 #[cfg(test)]
 mod tests {
-    use egui::vec2;
+    use egui::{Rect, Role, Shape, epaint::RectShape, vec2};
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
     use serde_json::json;
     use texturecraft_engine::core::project::{MAX_RESOLUTION, MIN_RESOLUTION};
 
@@ -669,6 +700,58 @@ mod tests {
             .build_eframe(|context| TextureCraftApp::new(context, session));
         harness.run_steps(4);
         harness
+    }
+
+    fn collect_rects<'a>(shape: &'a Shape, clip: Rect, out: &mut Vec<(Rect, &'a RectShape)>) {
+        match shape {
+            Shape::Rect(rect) => out.push((clip, rect)),
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect_rects(shape, clip, out)),
+            Shape::PaintChunk(shapes) => shapes.iter().for_each(|shape| collect_rects(&shape.shape, clip.intersect(shape.clip_rect), out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn the_current_texture_set_is_framed_and_filled_behind_its_selects() {
+        let mut harness = harness("material_ball");
+        // Give the optional shader select room to show beside the size select.
+        harness.set_size(vec2(2200.0, 2400.0));
+        harness.run_steps(4);
+        let session = &harness.state().session;
+        let name = &session.doc.project.texture_sets[session.ts()].name;
+        let item = harness.get_by_role_and_label(Role::TreeItem, name);
+        assert_eq!(item.accesskit_node().is_selected(), Some(true));
+        assert_eq!(item.accesskit_node().aria_current(), Some(egui::accesskit::AriaCurrent::Page));
+        let row = item.rect();
+        let centers = ["Size of {name}", "Shader of {name}"].map(|label| {
+            let label = crate::i18n::trf(label, &[("name", name)]);
+            harness.get_by_role_and_label(Role::ComboBox, &label).rect().center()
+        });
+
+        let output = harness.output();
+        let mut rects = Vec::new();
+        output.shapes.iter().for_each(|shape| collect_rects(&shape.shape, shape.clip_rect, &mut rects));
+        let spans_row = |clip: Rect, rect: &RectShape| {
+            (rect.rect.left() - row.left()).abs() <= 2.0
+                && (rect.rect.right() - row.right()).abs() <= 2.0
+                && (rect.rect.center().y - row.center().y).abs() <= 2.0
+                && centers.iter().all(|&center| rect.rect.intersect(clip).contains(center))
+        };
+        let fill =
+            rects.iter().position(|&(clip, rect)| spans_row(clip, rect) && rect.fill.a() > 0).expect("the selected fill spans the row behind both selects");
+        assert!(
+            rects.iter().any(|&(clip, rect)| spans_row(clip, rect)
+                && rect.stroke.width > 0.0
+                && rect.stroke.color.a() > 0
+                && rect.stroke.color.r() > rect.stroke.color.b()),
+            "the current set has a visible copper outline across the row"
+        );
+        assert!(
+            !rects[fill + 1..].iter().any(|&(clip, rect)| rect.fill.a() == 255
+                && rect.rect.width() < row.width() - 4.0
+                && centers.iter().any(|&center| rect.rect.intersect(clip).contains(center))),
+            "the resting selects leave the selected fill visible"
+        );
     }
 
     #[test]

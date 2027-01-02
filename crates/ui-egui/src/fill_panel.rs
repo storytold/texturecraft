@@ -3,10 +3,11 @@
 use std::ops::RangeInclusive;
 
 use craft::behavior::{IconId, Mixed};
-use craft::ui::buttons::{Button, IconButton, ToggleButton};
+use craft::theme::TypeRole;
+use craft::ui::buttons::{Button, ToggleButton};
 use craft::ui::choice::Switch;
 use craft::ui::contract::{Bind, Entry, FieldLayout, GlyphLabel, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
-use craft::ui::display::Picture;
+use craft::ui::display::{Picture, PictureSize, Shade, Text};
 use craft::ui::form::Field;
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::ThumbAspect;
@@ -25,13 +26,15 @@ use texturecraft_engine::core::{Backface, Channel, Fill, Filtering, LayerId, Pro
 use texturecraft_engine::layer_cmds::{MAX_PLACEMENT, MIN_SCALE};
 
 use crate::TextureCraftApp;
+use crate::control_look::{end_reset_button, reset_button};
 use crate::dock::with;
 use crate::edit_merge::last_edit;
 use crate::fill_pictures::{
-    angle_picture, backface_picture, crop_picture, depth_picture, filtering_picture, projection_picture, warp_preview, window_preview, wrap_picture,
+    angle_picture, backface_picture, crop_picture, depth_picture, filtering_picture, projection_picture, triplanar_move_picture, warp_preview, window_preview,
+    wrap_picture,
 };
 use crate::fill_symmetry_panel::{AXIS_HUES, AXIS_NAMES};
-use crate::filter_rows::{ChoiceLook, SliderNumber, angle_in, angle_row, choice_row, slider_in, slider_ranged, slider_row};
+use crate::filter_rows::{ChoiceLook, SliderNumber, angle_in, angle_row, choice_row, slider_in, slider_ranged};
 use crate::i18n::{filtering_label, n_, tr, wrap_label};
 use crate::move_on_model::{MoveOnModel, pad};
 use crate::placement::Placement;
@@ -87,8 +90,8 @@ const ROTATION_FIELD_SPEED: f32 = 0.5;
 /// Change per pixel dragged on a 3D scale field
 const SCALE_FIELD_SPEED: f32 = 0.01;
 
-/// The icon of a section's reset and of Reset frame
-const RESET: IconId = IconId::new("reset");
+/// The icon of Reset frame
+const RESET_FRAME: IconId = IconId::new("reset");
 
 /// The projection gizmos' eye while they show, and while they are hidden
 const EYE: IconId = IconId::new("eye");
@@ -152,11 +155,11 @@ pub(crate) fn placement_sections(app: &mut TextureCraftApp, ui: &mut Ui, fill: &
     let mut reset = false;
     // The title is the key of the page's Fill tab
     let key = tr("Fill");
-    // PLAN: assumed `JumpTabs::section(ui, key, jumped, estimate: Option<f32>, body)` (ruling 14: `None` keeps the last measured size)
     let shown = JumpTabs::section(ui, &key, jumped.as_ref(), None, |ui| {
-        Section::new(key)
+        Section::fixed(key)
+            .strength(HeaderStrength::Capitals)
             .controls(|ui, _| {
-                if reset_button(ui, tr("Reset Fill"), changed) {
+                if end_reset_button(ui, tr("Reset Fill"), changed) {
                     reset = true;
                 }
             })
@@ -170,11 +173,6 @@ pub(crate) fn placement_sections(app: &mut TextureCraftApp, ui: &mut Ui, fill: &
         apply(app, shown.inner.unwrap_or_default());
     }
     crate::fill_symmetry_panel::symmetry_section(app, ui, &fill.projection, fill.sampling, base, jumped);
-}
-
-/// An icon button named `label` that resets a section, inert while the section is at its defaults; whether it was pressed
-fn reset_button(ui: &mut Ui, label: &'static str, changed: bool) -> bool {
-    IconButton::new(RESET).label(label).tooltip(label).enabled(changed).show(ui).clicked()
 }
 
 /// Runs `layer.fill.projection` on the fill `base` names with `fields`
@@ -277,7 +275,7 @@ fn edge_rows(ui: &mut Ui, fill: &Fill, base: &Value, kind: ProjectionKind) -> Ve
 
     let mut reset = false;
     let shown = Section::new(tr("Filtering and edges"))
-        .strength(HeaderStrength::Band)
+        .strength(HeaderStrength::Sheet)
         .controls(|ui, _| {
             if reset_button(ui, tr("Reset Filtering and edges"), edges_changed) {
                 reset = true;
@@ -355,7 +353,7 @@ fn frame_rows(ui: &mut Ui, fill: &Fill, base: &Value) -> Vec<Edit> {
     if let Some((depth, merge)) = slider_in(ui, field, *depth, PROJECTION_DEPTH_TRACK, 2, SliderFill::Start) {
         edits.push(projection_edit(base, json!({"projectionDepth": depth, "merge": merge})));
     }
-    if Button::new(tr("Reset frame")).icon(RESET).show(ui).clicked() {
+    if Button::new(tr("Reset frame")).icon(RESET_FRAME).show(ui).clicked() {
         edits.push(Edit::Run("layer.fill.resetFrame", base.clone()));
     }
     edits
@@ -445,25 +443,31 @@ fn culling_rows(ui: &mut Ui, fill: &Fill, base: &Value) -> Vec<Edit> {
 type WarpFrame = ([[f32; 2]; 4], [f32; 2], f32);
 
 /// The preview square of `projection`: a warp's frame over its checker, a 3D projection's preview on its shape (lighter while `held`), else the window of tiles `placement` lays
-fn preview(
+fn preview_pad(
     app: &TextureCraftApp,
     projection: &Projection,
     warp: Option<WarpFrame>,
     placement: Placement,
     held: bool,
     colors: PreviewColors,
-) -> Picture<'static> {
+) -> Button<'static> {
     let name = tr("Projection preview");
-    if let Some((corners, size, turn)) = warp {
-        let shown = format!("{corners:?} {size:?} {turn} {placement:?}");
-        return Picture::painter(name, ThumbAspect::SQUARE, move |cx, rect| warp_preview(cx, rect, corners, size, turn, placement))
-            .revision(Revision::of(&shown));
+    let button = Button::new(tr("Move on model"));
+    if matches!(projection, Projection::Triplanar { .. }) {
+        let picture = Picture::painter(name, ThumbAspect::SQUARE, triplanar_move_picture).extent(PictureSize::FitCentred);
+        return button.picture_face(picture);
     }
-    let bounds = app.viewport_mesh_bounds.get(&app.session.mesh);
-    projection_preview(app, projection, bounds, held, colors).unwrap_or_else(|| {
-        let shown = format!("{placement:?}");
-        Picture::painter(name, ThumbAspect::SQUARE, move |cx, rect| window_preview(cx, rect, placement)).revision(Revision::of(&shown))
-    })
+    let picture = if let Some((corners, size, turn)) = warp {
+        let shown = format!("{corners:?} {size:?} {turn} {placement:?}");
+        Picture::painter(name, ThumbAspect::SQUARE, move |cx, rect| warp_preview(cx, rect, corners, size, turn, placement)).revision(Revision::of(&shown))
+    } else {
+        let bounds = app.viewport_mesh_bounds.get(&app.session.mesh);
+        projection_preview(app, projection, bounds, held, colors).unwrap_or_else(|| {
+            let shown = format!("{placement:?}");
+            Picture::painter(name, ThumbAspect::SQUARE, move |cx, rect| window_preview(cx, rect, placement)).revision(Revision::of(&shown))
+        })
+    };
+    button.picture(ThumbAspect::SQUARE, picture).trailing_icon(IconId::new("hand"))
 }
 
 /// The preview square beside the size (tiling, or the tile's length while Physical size) and offset, held to move `target` on the model; Rotation under it
@@ -522,14 +526,24 @@ fn placement_rows(
     // The sliders beside the square take the row's room after it, so their tracks end at the panel's end
     let block = Row::new().sizing(Sizing::FillWidth).show(ui, |ui, _| {
         let mut edits = Vec::new();
-        let square = preview(app, &fill.projection, warp, placement, held, colors);
-        pad(app, ui, square, target);
+        if matches!(fill.projection, Projection::Triplanar { .. }) {
+            // Give the row a child it can measure alongside the stack of sliders
+            Stack::new().show(ui, |ui, _| {
+                let button = preview_pad(app, &fill.projection, warp, placement, held, colors);
+                pad(app, ui, button, target, true);
+            });
+        } else {
+            let button = preview_pad(app, &fill.projection, warp, placement, held, colors);
+            pad(app, ui, button, target, false);
+        }
 
         Stack::new().sizing(Sizing::FillWidth).show(ui, |ui, _| {
             let values = shown.map(|value| Mixed::Same(Some(f64::from(value))));
             let range = f64::from(*typed.start())..=f64::from(*typed.end());
-            // PLAN: assumed `LinkedLayout::Sliders` with `track(range)` and `decimals(n)`: linked slider pairs over a track, typing reaching `range` (ruling 21, controls-w2)
             let track = f64::from(*track.start())..=f64::from(*track.end());
+
+            // LinkedFields names its controls with the group label but leaves the visible caption to the caller
+            Text::new(label).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
             let sized = LinkedFields::new(label, Bind::given(values), Bind::given(linked))
                 .mode(LinkMode::Equal)
                 .layout(LinkedLayout::Sliders)
@@ -561,7 +575,8 @@ fn placement_rows(
 
             match hardness {
                 Some(hardness) => {
-                    if let Some((hardness, merge)) = slider_row(ui, tr("Hardness"), hardness, HARDNESS_RANGE, 2, SliderFill::Start) {
+                    let field = Field::new(tr("Hardness")).layout(FieldLayout::Above);
+                    if let Some((hardness, merge)) = slider_in(ui, field, hardness, HARDNESS_RANGE, 2, SliderFill::Start) {
                         edits.push(projection_edit(base, json!({"sharpness": triplanar_sharpness(hardness), "merge": merge})));
                     }
                 }
@@ -650,7 +665,7 @@ fn world_rows(app: &TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Value) -> 
     let salt = fill_key(base);
     let bounds = app.viewport_mesh_bounds.get(&app.session.mesh);
 
-    let shown = Section::new(tr("3D projection settings")).strength(HeaderStrength::Band).show(ui, |ui, _| {
+    let shown = Section::new(tr("3D projection settings")).strength(HeaderStrength::Sheet).show(ui, |ui, _| {
         let mut edits = Vec::new();
 
         // A placed planar or a warp: the frame, its projector folded in

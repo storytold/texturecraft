@@ -1,11 +1,13 @@
 //! The Assets panel: the type row, breadcrumb, side panes and saved searches
 
-use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, HarnessBuilder};
 use texturecraft_engine::brush_preset_cmds::UserBrush;
 use texturecraft_engine::materials::{MATERIALS, SmartMaterial};
 use texturecraft_engine::smart_masks::SMART_MASKS;
 use texturecraft_ui_egui::TextureCraftApp;
+
+use crate::tooltip_support::{paints, rest_until_tooltip, with_fades};
 
 /// The reference's capture window
 const REFERENCE_WINDOW: egui::Vec2 = egui::vec2(1920.0, 1032.0);
@@ -18,11 +20,12 @@ const EVERY_TYPE: usize = 8;
 
 /// The sample project with the shelf on the Materials type
 fn shelf(size: egui::Vec2) -> Harness<'static, TextureCraftApp> {
+    shelf_from(Harness::builder().with_size(size))
+}
+
+fn shelf_from(builder: HarnessBuilder<TextureCraftApp>) -> Harness<'static, TextureCraftApp> {
     let session = texturecraft_engine::sample_session(256, 64).unwrap();
-    let mut harness = Harness::builder()
-        .with_size(size)
-        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
-        .build_eframe(|cc| TextureCraftApp::new(cc, session));
+    let mut harness = builder.with_context_setup(texturecraft_ui_egui::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
     harness.state_mut().ui.shelf_tab = MATERIALS_TYPE;
     harness.run_steps(4);
     harness
@@ -61,6 +64,27 @@ fn the_search_narrows_the_picked_type_and_greys_types_without_matches() {
 }
 
 #[test]
+fn escape_clears_the_shelf_search_and_the_clear_button_remains_available() {
+    let mut harness = shelf(REFERENCE_WINDOW);
+    harness.state_mut().ui.shelf_filter = "rust".into();
+    harness.run_steps(3);
+
+    assert!(harness.query_by_role_and_label(egui::Role::Button, "Clear search").is_some(), "the explicit clear button remains available");
+    harness.get_by_role_and_label(egui::Role::TextInput, "Search").click();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+
+    assert!(harness.state().ui.shelf_filter.is_empty(), "Escape clears the typed search");
+
+    harness.state_mut().ui.shelf_filter = "rust".into();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::Role::Button, "Clear search").click();
+    harness.run_steps(3);
+    assert!(harness.state().ui.shelf_filter.is_empty(), "the external clear button still clears the search");
+}
+
+#[test]
 fn unavailable_project_images_do_not_make_textures_match() {
     let mut harness = shelf(REFERENCE_WINDOW);
     harness.state_mut().session.doc.resources.insert("unavailable-preview.png".into(), vec![0].into());
@@ -69,6 +93,136 @@ fn unavailable_project_images_do_not_make_textures_match() {
 
     assert!(button(&harness, "Textures").accesskit_node().is_disabled());
     assert!(harness.query_by_label("unavailable-preview.png").is_none());
+}
+
+fn assert_asset_icons_are_painted(harness: &Harness<'_, TextureCraftApp>, labels: &[&str]) {
+    let buttons: Vec<_> = labels.iter().map(|label| button(harness, label).rect()).collect();
+    let output = harness.output();
+    // Craft's catalog icons snap to whole pixels before painting
+    let center_tolerance_points = 1.0 / output.pixels_per_point;
+    let mut paint: Vec<_> = output.shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+    let mut drawn = vec![None; labels.len()];
+
+    while let Some((shape, clip, transform)) = paint.pop() {
+        match shape {
+            egui::Shape::Vec(children) => paint.extend(children.iter().map(|shape| (shape, clip, transform))),
+            egui::Shape::PaintChunk(children) => paint.extend(
+                children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+            ),
+            // The icon atlas draws an inked quad. The segment face, edge and text do not use this texture.
+            egui::Shape::Mesh(mesh)
+                if mesh.texture_id != egui::TextureId::default()
+                    && mesh.vertices.len() == 4
+                    && mesh.indices.len() == 6
+                    && mesh.vertices.iter().any(|vertex| vertex.color.a() > 0) =>
+            {
+                let bounds = transform * shape.visual_bounding_rect();
+                if !bounds.is_positive() || !clip.contains_rect(bounds) {
+                    continue;
+                }
+
+                for (button, icon) in buttons.iter().zip(&mut drawn) {
+                    let center_offset = (bounds.center() - button.center()).abs().max_elem();
+                    if button.contains_rect(bounds)
+                        && bounds.width() < button.width()
+                        && bounds.height() < button.height()
+                        && center_offset <= center_tolerance_points
+                    {
+                        let mut uv = egui::Rect::NOTHING;
+                        for vertex in &mesh.vertices {
+                            uv.extend_with(vertex.uv);
+                        }
+                        *icon = Some((mesh.texture_id, uv));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for (index, label) in labels.iter().enumerate() {
+        let icon = drawn[index].unwrap_or_else(|| panic!("the {label} control must paint a visible icon"));
+        assert!(!drawn[..index].contains(&Some(icon)), "the {label} icon must not reuse another control's atlas region");
+    }
+}
+
+#[test]
+fn narrow_assets_panel_keeps_type_filters_and_footer_actions_visible() {
+    let types = ["Materials", "Smart materials", "Smart masks", "Filters", "Brushes", "Alphas", "Textures", "Environments"];
+    let mut reference = shelf(REFERENCE_WINDOW);
+    reference.state_mut().ui.shelf_tab = EVERY_TYPE;
+    reference.run_steps(3);
+    assert_asset_icons_are_painted(&reference, &["Smart materials", "Smart masks", "Alphas", "Import resources..."]);
+    let view = button(&reference, "Thumbnail size").rect();
+    let panel = reference.get_by_role_and_label(egui::Role::TabPanel, "Assets").rect();
+    for (index, kind) in types.into_iter().enumerate() {
+        let toggle = reference.get_by_role_and_label(egui::Role::RadioButton, kind);
+        let filter = toggle.rect();
+        assert!(filter.is_positive() && panel.contains_rect(filter), "{kind} stays within the Assets panel");
+        assert!(filter.right() <= view.left(), "the size control follows the {kind} filter");
+        assert!(filter.top() < view.bottom() && view.top() < filter.bottom(), "{kind} shares the size control's row at the reference width");
+        assert!(!toggle.accesskit_node().is_disabled(), "the {kind} fixture has available assets");
+        toggle.click();
+        reference.run_steps(3);
+        assert_eq!(reference.state().ui.shelf_tab, index, "the visible {kind} filter selects its type");
+    }
+    assert!(reference.query_by_label("Fonts").is_none(), "only the supported types appear in the filter strip");
+    let actions = ["Saved searches", "Filter by path", "Refresh", "Reset query", "New Assets panel", "Import resources..."];
+    for pair in actions.windows(2) {
+        let first = button(&reference, pair[0]).rect();
+        let second = button(&reference, pair[1]).rect();
+        assert!(first.right() <= second.left(), "{} appears before {} in the reference footer", pair[0], pair[1]);
+    }
+    for action in actions {
+        let bounds = button(&reference, action).rect();
+        assert!(bounds.is_positive() && panel.contains_rect(bounds), "{action} stays within the reference Assets footer");
+    }
+    assert!(button(&reference, "Filter by path").rect().left() < panel.center().x);
+    assert!(button(&reference, "Refresh").rect().right() > panel.center().x);
+
+    let mut harness = shelf(egui::vec2(1000.0, 700.0));
+    assert_asset_icons_are_painted(&harness, &["Filter by type", "Thumbnail size", "Import resources..."]);
+    let panel = harness.get_by_role_and_label(egui::Role::TabPanel, "Assets").rect();
+    let picker = harness.get_by_role_and_label(egui::Role::Button, "Filter by type");
+    let filter_bounds = picker.rect();
+    let size_bounds = button(&harness, "Thumbnail size").rect();
+    assert!(panel.contains_rect(filter_bounds) && panel.contains_rect(size_bounds), "both controls stay within the narrow Assets panel");
+    assert!(filter_bounds.right() <= size_bounds.left(), "thumbnail size follows the narrow picker");
+    assert!(filter_bounds.top() < size_bounds.bottom() && size_bounds.top() < filter_bounds.bottom(), "filter and size share one row");
+    assert!(harness.query_by_role_and_label(egui::Role::RadioButton, "Smart masks").is_none(), "filters are in the picker at the narrow width");
+
+    harness.state_mut().ui.shelf_tab = EVERY_TYPE;
+    harness.run_steps(3);
+    for (index, kind) in types.into_iter().enumerate() {
+        harness.get_by_role_and_label(egui::Role::Button, "Filter by type").click();
+        harness.run_steps(3);
+        let option = harness.get_by_role_and_label(egui::Role::MenuItemRadio, kind);
+        assert!(!option.accesskit_node().is_disabled(), "the {kind} filter is reachable in the picker");
+        let bounds = option.rect();
+        assert!(bounds.is_positive() && harness.ctx.content_rect().contains_rect(bounds), "{kind} stays visible in the picker");
+        assert!(harness.query_by_role_and_label(egui::Role::MenuItemRadio, "Fonts").is_none(), "the picker lists only the supported types");
+        option.click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().ui.shelf_tab, index, "the narrow {kind} option selects its type");
+    }
+
+    harness.get_by_role_and_label(egui::Role::Button, "Filter by type").click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::Role::MenuItemRadio, "Show all").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().ui.shelf_tab, EVERY_TYPE, "Show all clears the type filter");
+
+    for action in ["Saved searches", "Filter by path", "Import resources...", "New Assets panel", "Reset query", "Refresh"] {
+        let footer_action = button(&harness, action);
+        assert!(footer_action.rect().width() > 0.0, "the {action} footer action is visible");
+        assert!(panel.contains_rect(footer_action.rect()), "the {action} footer action remains within the Assets panel");
+    }
+}
+
+#[test]
+fn assets_footer_survives_a_window_too_narrow_for_all_actions_on_one_row() {
+    let harness = shelf(egui::vec2(380.0, 600.0));
+    assert!(harness.query_by_role_and_label(egui::Role::TabPanel, "Assets").is_some());
 }
 
 #[test]
@@ -104,12 +258,68 @@ fn the_thumbnail_size_menu_switches_to_the_list() {
 
     button(&harness, "Thumbnail size").click();
     harness.run_steps(2);
-    harness.get_all_by_label("List").last().unwrap().click();
+    for label in ["Small", "Medium", "Large", "List"] {
+        let choice = harness.get_by_role_and_label(egui::Role::MenuItemRadio, label);
+        let selected = if label == "Medium" { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False };
+        assert_eq!(choice.accesskit_node().toggled(), Some(selected), "{label} reports whether it is the current size");
+    }
+    harness.get_by_role_and_label(egui::Role::MenuItemRadio, "List").click();
     harness.run_steps(3);
 
     assert_eq!(harness.state().ui.shelf_view, texturecraft_ui_egui::shelf_view::ShelfView::List);
     let row = harness.get_by_label(material).rect();
     assert!(row.width() > tile.width(), "a list row spans the grid, wider than the tile it replaces");
+}
+
+#[test]
+fn asset_grid_elides_long_names_on_one_visible_line() {
+    const TITLE: &str = "Aluminium Brushed";
+    let harness = shelf(REFERENCE_WINDOW);
+    let tile = crate::shelf_tile(&harness, TITLE).rect();
+
+    let mut shapes: Vec<_> = harness.output().shapes.iter().map(|clipped| (clipped.clip_rect, &clipped.shape)).collect();
+    let galley = loop {
+        let (clip, shape) = shapes.pop().expect("the full accessible title has visible caption paint inside its tile");
+        match shape {
+            egui::Shape::Vec(children) => shapes.extend(children.iter().map(|shape| (clip, shape))),
+            egui::Shape::Text(text) => {
+                // Craft can shorten the layout job before handing it to egui.
+                let painted = text.galley.text();
+                let is_title = painted == TITLE || painted.strip_suffix('\u{2026}').is_some_and(|prefix| !prefix.is_empty() && TITLE.starts_with(prefix));
+                let bounds = text.visual_bounding_rect();
+                if is_title && bounds.is_positive() && tile.expand(1.0).contains_rect(bounds) && clip.contains_rect(bounds) {
+                    break &text.galley;
+                }
+            }
+            _ => {}
+        }
+    };
+
+    assert_eq!(galley.rows.len(), 1, "the grid caption paints on one row");
+    let visible = galley.rows[0].row.text();
+    let prefix = visible.strip_suffix('\u{2026}').expect("the visible row ends with an ellipsis");
+    assert!(!prefix.is_empty() && prefix != TITLE && TITLE.starts_with(prefix), "the ellipsis follows a shortened part of the accessible title");
+}
+
+#[test]
+fn the_thumbnail_size_tooltip_goes_in_the_frame_the_pointer_leaves_or_presses() {
+    const LABEL: &str = "Thumbnail size";
+
+    // Frames shorter than a fade, so one that fades out still paints in the next
+    let mut harness = shelf_from(Harness::builder().with_size(REFERENCE_WINDOW).with_step_dt(1.0 / 60.0));
+    with_fades(&mut harness);
+    let at = button(&harness, LABEL).rect().center();
+    let elsewhere = harness.ctx.content_rect().center();
+
+    rest_until_tooltip(&mut harness, at, LABEL);
+    harness.hover_at(elsewhere);
+    harness.step();
+    assert!(!paints(&harness, LABEL), "the pointer left");
+
+    rest_until_tooltip(&mut harness, at, LABEL);
+    harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.step();
+    assert!(!paints(&harness, LABEL), "the press opens the menu in its place");
 }
 
 #[test]
@@ -301,4 +511,37 @@ fn hiding_non_applicable_folders_under_favorites_hides_the_folders_of_other_asse
 
     assert!(harness.query_by_label("Starter assets").is_some(), "the favorite's library shows");
     assert!(harness.query_by_label("Project").is_none(), "the project image is no favorite, so its library hides");
+}
+
+#[test]
+fn the_search_clear_and_library_chevron_buttons_paint_visible_icons() {
+    let mut harness = shelf(REFERENCE_WINDOW);
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.state_mut().ui.shelf_filter = "rust".into();
+    harness.run_steps(4);
+
+    let labels = ["Clear search", "Browse inside All libraries"];
+    let buttons = labels.map(|label| harness.get_by_role_and_label(egui::Role::Button, label).rect());
+    let mut paint: Vec<_> = harness.output().shapes.iter().map(|s| (&s.shape, s.clip_rect, s.transform_after_tessellation)).collect();
+    let mut drawn = [false; 2];
+    while let Some((shape, clip, transform)) = paint.pop() {
+        match shape {
+            egui::Shape::Vec(children) => paint.extend(children.iter().map(|shape| (shape, clip, transform))),
+            egui::Shape::PaintChunk(children) => {
+                paint.extend(children.iter().map(|s| (&s.shape, clip.intersect(transform * s.clip_rect), transform * s.transform_after_tessellation)))
+            }
+            egui::Shape::Mesh(mesh)
+                if mesh.texture_id != egui::TextureId::default() && mesh.vertices.len() == 4 && mesh.vertices.iter().any(|vertex| vertex.color.a() > 0) =>
+            {
+                let bounds = transform * shape.visual_bounding_rect();
+                for (slot, button) in drawn.iter_mut().zip(buttons) {
+                    *slot |= bounds.is_positive() && clip.contains_rect(bounds) && button.contains_rect(bounds);
+                }
+            }
+            _ => {}
+        }
+    }
+    for (label, present) in labels.into_iter().zip(drawn) {
+        assert!(present, "{label} is accessible and must also paint its icon");
+    }
 }

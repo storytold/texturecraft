@@ -5,17 +5,18 @@ use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Entry, PopupKind, Props as _, Show as _, Trigger};
 use craft::ui::menu::Menu;
 use craft::ui::patterns::presets::PresetView;
+use craft::ui::primitives::IconSpec;
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 
 use crate::TextureCraftApp;
 use crate::i18n::{n_, tr};
 
-/// The grid's zoom for each tile size, as rungs of `TileZoom::LADDER`: the rungs whose tile pictures come nearest 44, 60 and 82 points
-/// beside the default card picture of 60 points
-const SMALL_ZOOM: f64 = 0.8;
-const MEDIUM_ZOOM: f64 = 1.0;
-const LARGE_ZOOM: f64 = 1.25;
+/// The grid's zoom for each tile size, relative to the pinned theme's 48-point large thumbnail.
+const SMALL_ZOOM: f64 = 44.0 / 48.0;
+const MEDIUM_ZOOM: f64 = 60.0 / 48.0;
+const LARGE_ZOOM: f64 = 82.0 / 48.0;
+const MEDIUM_LIST_ZOOM: f64 = 1.0;
 
 /// The shelf's tile size, or the list
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,16 +43,18 @@ pub(crate) fn state(view: ShelfView) -> (PresetView, f64) {
         ShelfView::Small => (PresetView::Grid, SMALL_ZOOM),
         ShelfView::Medium => (PresetView::Grid, MEDIUM_ZOOM),
         ShelfView::Large => (PresetView::Grid, LARGE_ZOOM),
-        ShelfView::List => (PresetView::List, MEDIUM_ZOOM),
+        ShelfView::List => (PresetView::List, MEDIUM_LIST_ZOOM),
     }
 }
 
-/// The view menu button: its icon is the current view's, and its menu checks the current view
+/// The view menu button: its icon is the current view's, and its menu shows each view's icon and checks the current one
 pub(crate) fn menu(app: &mut TextureCraftApp, ui: &mut Ui) {
     let current = app.ui.shelf_view;
     let icon = VIEWS.iter().find(|(view, _, _)| *view == current).map_or("grid_small", |(_, icon, _)| icon);
     let button = IconButton::new(IconId::new(icon)).label(tr("Thumbnail size")).tooltip(tr("Thumbnail size")).popup(PopupKind::Menu).show(ui);
-    let entries: Vec<Entry<ShelfView>> = VIEWS.iter().map(|(view, _, label)| Entry::new(*view, tr(label)).checked(*view == current)).collect();
+    // Keep the choices in one radio group so keyboard focus starts on the current size.
+    let entries: Vec<Entry<ShelfView>> =
+        VIEWS.iter().map(|(view, icon, label)| Entry::new(*view, tr(label)).icon(IconSpec::svg(IconId::new(icon))).checked(*view == current)).collect();
     let pick = Menu::new(tr("Thumbnail size")).values().opened_by(&button.response, Trigger::Press).pick(ui, &entries);
     if let Some(view) = pick.picked {
         app.ui.shelf_view = view;

@@ -29,9 +29,8 @@ const STRIP_REACH_SHARE: f32 = 0.85;
 /// The least spacing between the strip's dabs, in stamp diameters, so each dab reads on its own
 const STRIP_DAB_SPACING: f32 = 1.4;
 
-/// The pre-port strip was about 300 points wide by 40 high. At this aspect the default spacing leaves
-/// room for six dabs, including the space on either side of their centres.
-const JITTER_ASPECT: f32 = 7.5;
+/// The jitter strip's width over its height, as the old build drew it: room for six dabs at the default spacing
+const JITTER_ASPECT: f32 = 7.2;
 
 /// What a brush stroke picture's columns are tinted with
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -255,15 +254,15 @@ fn column_tint(tints: &[[u8; 3]], x: usize) -> [u8; 3] {
     tints.get(x).copied().unwrap_or([u8::MAX; 3])
 }
 
-/// Outline the jitter well in the same control edge ink as the Angle dial.
-pub(crate) fn jitter_border(cx: &ContentPainterCx, rect: Rect) {
+/// A thin square frame in the control edge ink round the picture in `rect`
+pub(crate) fn picture_frame(cx: &ContentPainterCx, rect: Rect) {
     cx.with_draw(|draw| {
         let outline = PaintShape::Rect(rect, egui::CornerRadius::ZERO);
         draw.stroke(&outline, StrokeWidth::Thin, draw.role(|colors| colors.line.control_edge));
     });
 }
 
-/// The dial around the Orientation picture's stamp: a ring in the control edge ink and an accent tick at `angle`
+/// The dial around the Orientation picture's stamp: a ring in the button edge ink and an accent tick at `angle`
 /// degrees (counter-clockwise from the right, as the stamp turns)
 pub(crate) fn dial_ring(cx: &ContentPainterCx, rect: Rect, angle: f32) {
     let center = rect.center();
@@ -271,7 +270,7 @@ pub(crate) fn dial_ring(cx: &ContentPainterCx, rect: Rect, angle: f32) {
     let (sin, cos) = angle.to_radians().sin_cos();
     let at = |reach: f32| pos2(center.x + reach * cos, center.y - reach * sin);
     cx.with_draw(|draw| {
-        draw.stroke(&PaintShape::Circle(center, ring), StrokeWidth::Thin, draw.role(|colors| colors.line.control_edge));
+        draw.stroke(&PaintShape::Circle(center, ring), StrokeWidth::Thin, draw.role(|colors| colors.line.button_edge));
         draw.stroke(&PaintShape::Path(vec![at(ring - TICK_REACH), at(ring + TICK_REACH)]), StrokeWidth::Medium, draw.role(|colors| colors.accent.indicator));
     });
 }

@@ -38,14 +38,17 @@ use std::ops::RangeInclusive;
 use bake_map_checks::BakeMapChecks;
 use bake_setting_edits::BakeSettingEdits;
 use craft::behavior::{EditEvent, EditEvents, IconId, Mixed, Value as EditValue};
-use craft::ui::bars::BreadcrumbBar;
 use craft::ui::buttons::IconButton;
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, BodyCx, Entry, Props, Show as _, ShowContainer as _, TooltipSpec};
-use craft::ui::form::{FieldDecimals, SliderField};
+use craft::ui::contract::overlay::Trigger;
+use craft::ui::contract::{Bind, BodyCx, Entry, Props, Show as _, ShowContainer as _, Sizing, TooltipSpec};
+use craft::ui::display::Text;
+use craft::ui::form::{Field, FieldDecimals, SliderField};
 use craft::ui::layout_components::Row;
+use craft::ui::menu::Menu;
 use craft::ui::pickers::Select;
 use craft::ui::sections::{GroupBox, Panel};
+use craft::ui::style::TypeRole;
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde::Serialize;
@@ -229,11 +232,15 @@ impl Edits {
         true
     }
 
-    /// A drop-down over `options` showing `shown`; whether a pick set `value`
+    /// A drop-down over `options` showing `shown`, under its visible `label`; whether a pick set `value`
     pub(super) fn pick<T: EditValue>(&mut self, ui: &mut Ui, label: &'static str, shown: Mixed<T>, value: &mut T, options: &[(T, &'static str)]) -> bool {
         let entries: Vec<Entry<T>> = options.iter().map(|(option, name)| Entry::new(option.clone(), *name)).collect();
-        let events = self.dress(Select::new(label, Bind::given(shown), &entries)).show(ui).events;
-        self.take(&events, value)
+        let mut events = None;
+        // The select names itself only to assistive tech: the field prints the label beside it
+        let _ = Field::new(label).sizing(Sizing::FillWidth).enabled(self.grey.is_none()).show(ui, |ui, _| {
+            events = Some(self.dress(Select::new(label, Bind::given(shown.clone()), &entries)).show(ui).events);
+        });
+        events.is_some_and(|events| self.take(&events, value))
     }
 
     /// The setting at `field` as a check box; whether the click set `value`. A mixed box turns on
@@ -247,9 +254,10 @@ impl Edits {
         true
     }
 
-    /// The setting at `field` as a text field; whether an edit set `value`
+    /// The setting at `field` as a full-width text field; whether an edit set `value`
     pub(super) fn text(&mut self, ui: &mut Ui, field: &str, label: &'static str, value: &mut String) -> bool {
-        let events = self.dress(TextField::new(label, Bind::given(value.clone())).edit_target(self.target)).show(ui).events;
+        let input = TextField::new(label, Bind::given(value.clone())).edit_target(self.target).sizing(Sizing::FillWidth);
+        let events = self.dress(input).show(ui).events;
         if !self.take(&events, value) {
             return false;
         }
@@ -359,11 +367,7 @@ pub fn mesh_map_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
     let active = app.session.ts();
     let names: Vec<String> = app.session.doc.project.texture_sets.iter().map(|set| set.name.clone()).collect();
 
-    let crumbs = [
-        Entry::new(Crumb::Set(active), names.get(active).cloned().unwrap_or_default()),
-        Entry::new(Crumb::Map(selected), tr(crate::i18n::baked_map_label(selected))),
-    ];
-    let menus = vec![
+    let menus = [
         names.iter().enumerate().map(|(index, name)| Entry::new(Crumb::Set(index), name.clone())).collect::<Vec<_>>(),
         BakedMap::ALL.into_iter().map(|map| Entry::new(Crumb::Map(map), tr(crate::i18n::baked_map_label(map)))).collect::<Vec<_>>(),
     ];
@@ -374,10 +378,18 @@ pub fn mesh_map_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
     // The strip holds copies only: the body owns the app
     let mut strip = |ui: &mut Ui, _: &mut BodyCx<'_>| {
         Row::new().show(ui, |ui, _| {
-            if let Some(crumb) = BreadcrumbBar::with_menus(tr("Mesh map"), &crumbs, &menus).show(ui).picked {
+            let set_button = IconButton::new(IconId::new("chevron_right")).label(tr("Switch Texture Set")).show(ui);
+            if let Some(crumb) = Menu::new(tr("Switch Texture Set")).opened_by(&set_button.response, Trigger::Press).pick(ui, &menus[0]).picked {
                 picked.set(Some(crumb));
             }
-            if has_parameters && IconButton::new(IconId::new("clock-counter-clockwise")).label(tr("Restore Defaults")).show(ui).response.clicked() {
+            Text::new(names.get(active).cloned().unwrap_or_default()).show(ui);
+
+            let map_button = IconButton::new(IconId::new("chevron_right")).label(tr("Switch Mesh Map")).show(ui);
+            if let Some(crumb) = Menu::new(tr("Switch Mesh Map")).opened_by(&map_button.response, Trigger::Press).pick(ui, &menus[1]).picked {
+                picked.set(Some(crumb));
+            }
+            Text::new(tr(crate::i18n::baked_map_label(selected))).role(TypeRole::BodyStrong).show(ui);
+            if has_parameters && IconButton::new(IconId::new("reset")).label(tr("Restore Defaults")).show(ui).response.clicked() {
                 restore.set(true);
             }
         });
