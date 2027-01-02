@@ -158,11 +158,11 @@ pub fn find(id: &str) -> Option<&'static SmartMaterial> {
     MATERIALS.iter().find(|m| norm(m.id) == norm(id) || norm(m.label) == norm(id))
 }
 
-fn u(v: f32) -> Source {
+pub(crate) fn u(v: f32) -> Source {
     Source::Uniform([v; 3])
 }
 
-fn rgb(c: [f32; 3]) -> Source {
+pub(crate) fn rgb(c: [f32; 3]) -> Source {
     Source::Uniform(c)
 }
 
@@ -176,7 +176,7 @@ fn gray(kind: ProceduralKind, scale: f32, seed: u32, lo: f32, hi: f32) -> Source
     pat(kind, scale, seed, 1.0, [lo; 3], [hi; 3])
 }
 
-type Sources = Vec<(Channel, Source)>;
+pub(crate) type Sources = Vec<(Channel, Source)>;
 
 fn surface(base: Source, metallic: f32, rough: Source) -> Sources {
     vec![(Channel::BaseColor, base), (Channel::Metallic, u(metallic)), (Channel::Roughness, rough)]
@@ -207,7 +207,7 @@ pub(crate) struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    fn fill(&mut self, name: &str, sources: Sources) -> Layer {
+    pub(crate) fn fill(&mut self, name: &str, sources: Sources) -> Layer {
         let id = self.p.alloc_id();
         let enabled: Vec<Channel> = sources.iter().map(|(c, _)| *c).filter(|c| self.channels.contains(c)).collect();
         let projection = Projection::triplanar();
@@ -215,7 +215,7 @@ impl Builder<'_> {
     }
 
     /// A fill masked by smart mask preset `mask` (inverted: present where the preset is not).
-    fn preset(&mut self, name: &str, sources: Sources, mask: &str, invert: bool) -> Result<Layer> {
+    pub(crate) fn preset(&mut self, name: &str, sources: Sources, mask: &str, invert: bool) -> Result<Layer> {
         let mut l = self.fill(name, sources);
         l.mask = Some(crate::smart_masks::mask(self.p, mask, invert)?);
         Ok(l)

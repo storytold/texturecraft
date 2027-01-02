@@ -155,6 +155,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::resource_cmds::specs());
         v.extend(crate::resource_update_cmds::specs());
         v.extend(crate::material_lib::specs());
+        #[cfg(not(target_arch = "wasm32"))]
+        v.extend(crate::material_library::specs());
         v.extend(crate::link_cmds::specs());
         v.extend(crate::smart_masks::specs());
         v.extend(crate::filter_lib::specs());

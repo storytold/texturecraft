@@ -148,6 +148,46 @@ fn is_junk_path(path: &str) -> bool {
 
 /// What the file `name` (a path or a bare name) is, or why it is not a map.
 pub fn classify(name: &str) -> std::result::Result<Detected, &'static str> {
+    read_name(name).map(|(detected, _, _)| detected)
+}
+
+/// The words of map file `name` that name its material (`T_Oak_Planks_01_BaseColor-2K.png` → `oak`, `planks`, `01`): without the
+/// map, size, bit depth, normal convention and file type words. Empty when it names only a map; None for a file that is no map.
+pub fn material_words(name: &str) -> Option<Vec<String>> {
+    let (detected, name_tokens, map_tokens) = read_name(name).ok()?;
+    let mut words: Vec<String> = name_tokens
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !map_tokens.contains(index))
+        .map(|(_, token)| token.clone())
+        .filter(|token| !is_format_word(token))
+        .collect();
+    if detected.normal.is_some() {
+        words.retain(|word| normal_format_of(word).is_none() && !matches!(word.as_str(), "open" | "direct"));
+    }
+
+    // Engine texture prefix
+    if words.len() > 1 && words.first().is_some_and(|word| word == "t") {
+        words.remove(0);
+    }
+    Some(words)
+}
+
+/// The words of a folder name that are no size (`wood_01_2k` → `wood`, `01`), and the largest size it names, 0 for none.
+pub fn folder_words(name: &str) -> (Vec<String>, u32) {
+    let (sizes, words): (Vec<String>, Vec<String>) = tokens(name).into_iter().partition(|token| resolution_of(token).is_some());
+    (words, sizes.iter().filter_map(|size| resolution_of(size)).max().unwrap_or(0))
+}
+
+/// A size, bit depth or file type in a file name.
+fn is_format_word(token: &str) -> bool {
+    resolution_of(token).is_some() || token.strip_suffix("bit").is_some_and(|bits| bits.parse::<u32>().is_ok()) || IMAGE_EXTS.contains(&token)
+}
+
+/// What a file name says: the map, all its tokens, and which of them name the map.
+type ReadName = (Detected, Vec<String>, std::ops::RangeInclusive<usize>);
+
+fn read_name(name: &str) -> std::result::Result<ReadName, &'static str> {
     if is_junk_path(name) {
         return Err("hidden or archive metadata file");
     }
@@ -175,7 +215,10 @@ pub fn classify(name: &str) -> std::result::Result<Detected, &'static str> {
     // (token index, kind, strength) of every known word
     let words: Vec<(usize, MapKind, u8)> = name_tokens.iter().enumerate().filter_map(|(i, t)| word(t).map(|(k, s)| (i, k, s))).collect();
 
-    let done = |kind: MapKind, strength: u8| Ok(Detected { kind, normal: if kind == MapKind::Normal { normal } else { None }, resolution, strength });
+    let done = |kind: MapKind, strength: u8, map_tokens| {
+        let detected = Detected { kind, normal: if kind == MapKind::Normal { normal } else { None }, resolution, strength };
+        Ok((detected, name_tokens.clone(), map_tokens))
+    };
 
     // `ao rough metal` written as three words competes with later map names
     let mut packed_end = None;
@@ -212,21 +255,24 @@ pub fn classify(name: &str) -> std::result::Result<Detected, &'static str> {
             || (*kind == MapKind::Normal
                 && name_tokens.iter().skip(i + 1).all(|t| resolution_of(t).is_some() || normal_format_of(t).is_some() || t.ends_with("bit")))
     });
-    if packed_end.is_some_and(|end| pair.is_none_or(|(index, _)| end >= index) && single.is_none_or(|(index, _, _)| end >= *index)) {
-        return done(MapKind::PackedOrm, 4);
+    if let Some(end) = packed_end
+        && pair.is_none_or(|(index, _)| end >= index)
+        && single.is_none_or(|(index, _, _)| end >= *index)
+    {
+        return done(MapKind::PackedOrm, 4, end.saturating_sub(2)..=end);
     }
 
     match (pair, single) {
-        (Some((pair_index, kind)), Some((single_index, _, _))) if pair_index >= *single_index => done(kind, 3),
-        (Some((_, kind)), None) => done(kind, 3),
-        (_, Some((_, MapKind::Height, 1))) => {
+        (Some((pair_index, kind)), Some((single_index, _, _))) if pair_index >= *single_index => done(kind, 3, pair_index.saturating_sub(1)..=pair_index),
+        (Some((pair_index, kind)), None) => done(kind, 3, pair_index.saturating_sub(1)..=pair_index),
+        (_, Some((bump_index, MapKind::Height, 1))) => {
             // `bump` is weak: any stronger word in the name wins over it
             match words.iter().rev().find(|(_, k, s)| *s >= 3 && *k != MapKind::Unused) {
-                Some((_, k, s)) => done(*k, *s),
-                None => done(MapKind::Height, 1),
+                Some((index, k, s)) => done(*k, *s, *index..=*index),
+                None => done(MapKind::Height, 1, *bump_index..=*bump_index),
             }
         }
-        (_, Some((_, kind, strength))) => done(*kind, *strength),
+        (_, Some((index, kind, strength))) => done(*kind, *strength, *index..=*index),
         (None, None) => Err("unknown map name"),
     }
 }
@@ -279,6 +325,25 @@ mod tests {
     fn emissive_color_alias_survives_camel_case() {
         assert_eq!(kind("brick_emissivecolor.png"), Some(Emissive));
         assert_eq!(kind("brick_EmissiveColor.png"), Some(Emissive));
+    }
+
+    #[test]
+    fn a_map_name_without_its_map_words_names_the_material() {
+        let table = [
+            ("T_Oak_Planks_01_BaseColor-2K.png", "oak planks 01"),
+            ("Metal032_1K-PNG_NormalGL.png", "metal 032"),
+            ("metal_01_metallic_1k.png", "metal 01"),
+            ("wood_01_ambient_occlusion_16bit.png", "wood 01"),
+            ("Rough_Stone_normal_directx.tga", "rough stone"),
+            ("Albedo_brick.png", "brick"),
+            ("brick_ao_rough_metal.png", "brick"),
+            ("BaseColor.png", ""),
+        ];
+        for (name, words) in table {
+            assert_eq!(material_words(name).map(|found| found.join(" ")).as_deref(), Some(words), "{name}");
+        }
+        assert_eq!(material_words("wood_01_preview.png"), None);
+        assert_eq!(folder_words("wood_01_2k"), (vec!["wood".to_owned(), "01".to_owned()], 2048));
     }
 
     #[test]

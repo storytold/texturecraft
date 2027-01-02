@@ -5,6 +5,7 @@ mod found;
 mod origin;
 
 pub(in crate::pbr_cmds) use found::Found;
+pub(crate) use found::read_regular;
 use origin::Origin;
 
 use super::*;
