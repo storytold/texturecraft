@@ -417,9 +417,6 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.help.shortcuts" => {
             app.ui.windows.settings = true;
             app.ui.windows.settings_state.selected = crate::settings_window::SettingsPage::Shortcuts.id().into();
-            if let Some(draft) = &mut app.ui.windows.settings_draft {
-                crate::settings_window::shortcuts_page::open_on(draft);
-            }
         }
         "ui.about" => crate::windows::open_about(app, ctx),
         #[cfg(not(target_arch = "wasm32"))]
