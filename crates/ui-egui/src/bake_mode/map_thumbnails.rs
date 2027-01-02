@@ -1,8 +1,8 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use craft::ui::primitives::ContentPainterCx;
-use craft::ui::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
+use craft::ui::primitives::textures::{Priority, Revision, TextureState, ThumbPaint, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
+use craft::ui::primitives::{ContentPainterCx, FacePaint};
 use egui::{ColorImage, Rect};
 use texturecraft_engine::Session;
 use texturecraft_engine::compose::BakedMaps;
@@ -25,6 +25,23 @@ impl MapThumbnails {
         Self { thumbnails: Thumbnails::in_context(ctx, "bake_map_thumbnails", ThumbnailOptions::new().max_side(THUMBNAIL_PIXELS)) }
     }
 
+    /// The map assigned in Texture Set Settings, independent of the current bake preview
+    pub(crate) fn assigned(&self, ctx: &egui::Context, session: &Session, texture_set: usize, map: BakedMap) -> FacePaint {
+        let key = (session.mesh_id, texture_set, map);
+        let source = SessionThumbs { session, preview: false };
+        let request = ThumbRequest::for_cell(THUMBNAIL_PIXELS as f32, 1.0);
+        let state = self.thumbnails.state(ctx, &source, &key, &request, Priority::VISIBLE);
+        let texture = match state {
+            TextureState::Ready(texture) => Some((texture.id, texture.origin)),
+            _ => None,
+        };
+        let thumbnails = self.thumbnails.clone();
+
+        FacePaint::new(egui::Id::unique((key, texture)).value(), move |cx, rect| {
+            thumbnails.paint(cx, rect, &state, &ThumbPaint::default());
+        })
+    }
+
     /// Drops the thumbnails of every mesh but `mesh_id`
     pub(crate) fn retain_mesh(&self, ctx: &egui::Context, mesh_id: u64) {
         self.thumbnails.retain(ctx, |key| key.0 == mesh_id);
@@ -34,7 +51,7 @@ impl MapThumbnails {
     /// false when there is none, for the caller to paint its own
     pub(crate) fn paint(&self, cx: &ContentPainterCx<'_>, rect: Rect, session: &Session, texture_set: usize, map: BakedMap) -> bool {
         let key = (session.mesh_id, texture_set, map);
-        self.thumbnails.paint_cell(cx, rect, &SessionThumbs(session), &key, None)
+        self.thumbnails.paint_cell(cx, rect, &SessionThumbs { session, preview: true }, &key, None)
     }
 }
 
@@ -44,12 +61,19 @@ fn baked(session: &Session, texture_set: usize, map: BakedMap) -> Option<&BakedM
 }
 
 /// Makes the pictures of the maps of a session
-struct SessionThumbs<'a>(&'a Session);
+struct SessionThumbs<'a> {
+    session: &'a Session,
+    preview: bool,
+}
 
 impl SessionThumbs<'_> {
+    fn maps(&self, key: &MapKey) -> Option<&BakedMaps> {
+        if self.preview { baked(self.session, key.1, key.2) } else { self.session.doc.baked.get(&key.1) }
+    }
+
     /// The map's baked data
     fn data(&self, key: &MapKey) -> Option<&Arc<Vec<f32>>> {
-        baked(self.0, key.1, key.2).and_then(|baked| baked.maps.get(&key.2))
+        self.maps(key).and_then(|baked| baked.maps.get(&key.2))
     }
 }
 
@@ -60,7 +84,7 @@ impl ThumbSource<MapKey> for SessionThumbs<'_> {
     }
 
     fn revision(&self, key: &MapKey, _: &ThumbRequest) -> Revision {
-        let (Some(data), Some(cache)) = (self.data(key), self.0.caches.get(key.1)) else {
+        let (Some(data), Some(cache)) = (self.data(key), self.session.caches.get(key.1)) else {
             return Revision::of(&0_u8);
         };
         let (block, columns, scales) = cache.composite.block_scales.layout();
@@ -69,11 +93,11 @@ impl ThumbSource<MapKey> for SessionThumbs<'_> {
     }
 
     fn render(&self, key: &MapKey, _: &ThumbRequest) -> ThumbRender {
-        let (Some(_), Some(cache)) = (self.data(key), self.0.caches.get(key.1)) else {
+        let (Some(_), Some(cache)) = (self.data(key), self.session.caches.get(key.1)) else {
             return ThumbRender::Blank;
         };
         let rgba = texturecraft_render::mesh_maps::mesh_map_rgba(
-            baked(self.0, key.1, key.2),
+            self.maps(key),
             key.2,
             (THUMBNAIL_PIXELS, THUMBNAIL_PIXELS),
             cache.size,
@@ -93,7 +117,7 @@ mod tests {
     /// The texture a thumbnail has now, `None` when it has no picture
     fn texture(thumbnails: &MapThumbnails, ctx: &egui::Context, session: &Session, map: BakedMap) -> Option<egui::TextureId> {
         let request = ThumbRequest::for_cell(22.0, 1.0);
-        match thumbnails.thumbnails.state(ctx, &SessionThumbs(session), &(session.mesh_id, 0, map), &request, Priority::VISIBLE) {
+        match thumbnails.thumbnails.state(ctx, &SessionThumbs { session, preview: true }, &(session.mesh_id, 0, map), &request, Priority::VISIBLE) {
             TextureState::Ready(texture) => Some(texture.id),
             _ => None,
         }

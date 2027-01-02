@@ -15,11 +15,10 @@ use craft::ui::list::{List, ListRow};
 use craft::ui::menu::Menu;
 use craft::ui::patterns::presets::PickerField;
 use craft::ui::pickers::Select;
-use craft::ui::primitives::{ContentPainterCx, FacePaint, PaintShape};
 use craft::ui::sections::{DropAction, Panel, Section};
-use craft::ui::style::{DataChannel, DataColor};
+use craft::ui::style::DataChannel;
 use craft::ui::text::TextField;
-use egui::{CornerRadius, Rect, Ui};
+use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{
     AoMixing, BakedMap, Channel, ChannelFormat, HeightToNormalMethod, MAX_RESOLUTION, MIN_RESOLUTION, NormalFormat, NormalMixing, TextureSet, UvPaddingMode,
@@ -307,19 +306,19 @@ fn mesh_maps(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) ->
             items: ResourcePickerItem::textures(&app.session, MapSource::Import, |name| MapSource::Image(name.to_owned())),
         }],
     }];
-    for (index, map) in BakedMap::ALL.into_iter().enumerate() {
+    for map in BakedMap::ALL {
         let present = has_map(app, ts, map);
         let label = tr(baked_map_label(map));
         let detail = if present { format!("{}_{}", set.name, map.id()) } else { trf("Select {map} map", &[("map", &label.to_lowercase())]) };
         let clear = trf("Clear {map}", &[("map", &label)]);
-        let channel = mesh_map_color(map);
+        let ctx = ui.ctx().clone();
         let shown = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).id_salt(("tss_mesh_map", map.id())).show(ui, |ui, _| {
             resource_picker::show(ui, label, Bind::given(present.then_some(MapSource::Baked)), &tabs, &app.thumbs, |picker| {
                 let picker = picker.field(PickerField::Card).detail(detail.clone());
                 if !present {
                     return picker;
                 }
-                let face = FacePaint::new(index as u64, move |cx, rect| paint_map_swatch(cx, rect, channel));
+                let face = app.bake_map_thumbnails.assigned(&ctx, &app.session, ts, map);
                 picker.clear_part(clear.clone()).value_face(face)
             })
         });
@@ -339,12 +338,6 @@ fn mesh_maps(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) ->
         }
     }
     edits
-}
-
-/// A baked map's face on its slot: a swatch of the map's data colour
-fn paint_map_swatch(cx: &ContentPainterCx<'_>, rect: Rect, channel: DataChannel) {
-    let radius = CornerRadius::same(cx.style_cx().tokens.tokens().shape.radius.sm.round().clamp(0.0, 255.0) as u8);
-    cx.with_draw(|draw| draw.data_fill(&PaintShape::Rect(rect, radius), DataColor::from(draw.data_channel(channel))));
 }
 
 /// One labelled list of `entries`; returns the entry picked this pass

@@ -196,6 +196,9 @@ Clone tool's source. The source belongs to the active texture set: selecting ano
 {cloneAligned}` (default `true`) chooses how later strokes use it: aligned keeps the offset the
 first stroke fixed, so the source moves along with the brush; `false` makes every stroke start
 sampling at the source point. Changing `cloneAligned` forgets the offset of earlier strokes.
+`brush.reset {}` restores the entire brush, including size, alpha and symmetry. It keeps
+the current tool, material values, enabled channels and stencil.
+
 `tool.brush` takes the alpha's shared parameters next to `alpha`: `alphaSizeX` and `alphaSizeY`
 (5..100, percent of the stamp the alpha fills, default 100), `alphaRoundness` (0..100, only for the
 procedural Round alpha: 100 is a circle, 0 a square), `alphaContrast` (1..8, 1 leaves the values

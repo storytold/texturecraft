@@ -74,3 +74,22 @@ fn each_channel_that_is_on_gets_a_card_whose_reset_returns_the_channels_default(
     assert!(!harness.state().session.tool.enabled.contains(&Channel::Metallic), "off in the strip, the brush stops painting Metallic");
     assert!(card_row(&harness, "Metallic").is_none(), "a channel that is off has no card");
 }
+
+#[test]
+fn clone_and_smudge_pick_channels_without_offering_material_values() {
+    for tool in ["clone", "smudge"] {
+        let mut harness = material_section(tool);
+        assert!(harness.query_by_role_and_label(Role::ColorWell, "Base color").is_none(), "{tool}");
+        let before = harness.state().session.tool.enabled.contains(&Channel::BaseColor);
+        // The header repeats the channel pills above the Material section.
+        let color = harness.get_all_by_role_and_label(Role::Button, "Color").max_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y)).unwrap();
+        color.focus();
+        harness.run_steps(SETTLE_FRAMES);
+        harness.key_press(egui::Key::Space);
+        harness.run_steps(SETTLE_FRAMES);
+        assert_ne!(harness.state().session.tool.enabled.contains(&Channel::BaseColor), before, "{tool}");
+        assert!(harness.query_by_role_and_label(Role::ColorWell, "Base color").is_none(), "{tool}");
+        assert!(harness.query_by_role_and_label(Role::Slider, "Roughness").is_none(), "{tool}");
+        assert!(card_row(&harness, "Metallic").is_none(), "{tool}");
+    }
+}

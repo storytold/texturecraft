@@ -340,7 +340,7 @@ pub(crate) fn layer_pick_held(app: &TextureCraftApp, held: Held<'_>) -> bool {
 
 /// The stencil hold down with a brush tool that acts through a stencil, with a stencil set; `held` says which chords
 /// are down this pass.
-fn stencil_held(app: &TextureCraftApp, held: Held<'_>) -> bool {
+pub(super) fn stencil_held(app: &TextureCraftApp, held: Held<'_>) -> bool {
     tool_acts(app) && super::stencil::stencil_applies(app) && app.session.tool.stencil.is_some() && hold_down(app, Hold::Stencil, held)
 }
 

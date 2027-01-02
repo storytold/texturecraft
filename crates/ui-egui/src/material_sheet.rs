@@ -25,11 +25,11 @@ use crate::fill_material_panel::shown_color;
 use crate::i18n::tr;
 use crate::source_slot::SourceSlot;
 
-/// The channel strip (the tool's pills), then a card per channel that is on; the eraser only picks channels
+/// The channel strip (the tool's pills), then a card per channel that is on; tools that erase or copy pixels only pick channels
 pub(crate) fn material_section(app: &mut TextureCraftApp, ui: &mut Ui) {
     // PLAN: assumed show(app, ui, label, caption: Option<Label>) (decision 11, tools-w4); the strip has no caption here
     let enabled = crate::tool_channel_pills::show(app, ui, tr("Channels"), None);
-    if app.session.tool.tool == Tool::Eraser {
+    if matches!(app.session.tool.tool, Tool::Eraser | Tool::Smudge | Tool::Clone) {
         return;
     }
     for channel in enabled {
