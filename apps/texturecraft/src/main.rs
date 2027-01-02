@@ -11,6 +11,7 @@ mod build_flavor;
 mod gpu;
 mod gpu_restart;
 mod launch_profile;
+mod logging;
 mod nightly_session;
 mod process_identity;
 mod profile_root;
@@ -521,6 +522,8 @@ fn main() {
         std::process::exit(i32::from(result.is_err()));
     }
 
+    let logger = logging::install();
+
     let Some(arguments) = prepare_launch() else {
         return;
     };
@@ -541,6 +544,11 @@ fn main() {
         std::process::exit(2);
     }
 
+    // Scripted runs use temporary files to protect saved settings
+    let no_prefs_path =
+        std::env::var_os("TEXTURECRAFT_NO_PREFS").map(|_| std::env::temp_dir().join(format!("texturecraft-noprefs-{}.ron", std::process::id())));
+    logging::attach(logger, no_prefs_path.is_some(), storage_dir);
+
     // Errors before the window opens speak the system's language; the app then applies the saved one
     texturecraft_ui_egui::i18n::set_language(texturecraft_ui_egui::i18n::os_language());
     let previous_hook = std::panic::take_hook();
@@ -549,10 +557,6 @@ fn main() {
         fatal(&format!("internal error: {info}{}", texturecraft_ui_egui::gpu_incident::crash_report()), std::thread::current().name() == Some("main"));
         previous_hook(info);
     }));
-
-    // Scripted runs use temporary files to protect saved settings
-    let no_prefs_path =
-        std::env::var_os("TEXTURECRAFT_NO_PREFS").map(|_| std::env::temp_dir().join(format!("texturecraft-noprefs-{}.ron", std::process::id())));
 
     // An explicit eframe path keeps app.ron beside ui.json despite the app ID
     let persistence_path = no_prefs_path.clone().or_else(|| storage_dir().map(|dir| dir.join("app.ron")));

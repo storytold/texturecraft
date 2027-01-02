@@ -359,7 +359,8 @@ refused and the connection closed. At most 16 connections are served at once. Th
 
 Scripted runs (agents, recordings, tests) can set `TEXTURECRAFT_NO_PREFS` (any value) so the app
 neither reads nor overwrites the user's saved layout and settings: it starts from the defaults and
-keeps its state in a throwaway file.
+keeps its state in a throwaway file. These launches leave routine logging in the terminal and skip
+the profile's routine and crash log sinks. Fatal errors can still be written to `errors.log`.
 
 | Method | Params | Result |
 |---|---|---|
