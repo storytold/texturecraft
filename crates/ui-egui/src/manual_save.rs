@@ -328,6 +328,34 @@ mod tests {
         assert!(file.exists());
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn connecting_during_a_native_prompt_save_still_closes_after_the_write() {
+        use craft::dialogs::{Dialogs, Wake};
+        let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = harness();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("saved.tcraft");
+        let (task, sender) = start_held_save(&mut h, &file, true);
+        let app = h.state_mut();
+        app.save_sheet = Some(Dialogs::new(Wake::new(|| {})));
+        app.ui.windows.unsaved = Some(Unsaved::Quit);
+        app.save_job.as_mut().unwrap().for_prompt = true;
+        app.saving_for_prompt = true;
+        h.step();
+
+        let (_sender, requests) = mpsc::channel();
+        h.state_mut().control = Some(craft::automation::ControlChannel::new(requests));
+        assert!(!sends_close(&mut h), "Quit must wait for the write");
+        assert!(h.query_by_label("Unsaved changes").is_none());
+        let closed = finish(&mut h, task, &sender);
+        assert!(file.is_file());
+        assert!(!h.state().session.modified);
+        assert!(closed, "the native Save already answered Quit");
+        assert!(h.state().ui.windows.unsaved.is_none());
+        assert!(!sends_close(&mut h), "Quit should only close once");
+    }
+
     #[test]
     fn closing_during_a_regular_save_quits_once_it_has_saved() {
         let _language = crate::i18n::TEST_LANGUAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

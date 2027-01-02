@@ -40,6 +40,10 @@ raw-window-handle = "0.6"
 # The agent folders and the file tools' code the window runs agent requests with.
 texturecraft-automation = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder", "NSWindow"] }
+
 [target.'cfg(all(not(unix), not(target_arch = "wasm32")))'.dependencies]
 # Compare filesystem identities on native platforms without Unix device and inode metadata
 same-file = "1"
