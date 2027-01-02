@@ -23,6 +23,7 @@ use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMo
 use crate::TextureCraftApp;
 use crate::i18n::tr;
 use crate::project_form::NOT_AVAILABLE;
+use crate::state::Mode;
 
 /// The page's sections, in the reference's tab order
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -100,19 +101,24 @@ fn slider(ui: &mut Ui, label: &'static str, shown: f32, range: RangeInclusive<f6
     if let Some(tip) = tip {
         field = field.tooltip(tr(tip));
     }
+    if !enabled && label == "Wireframe opacity" {
+        field = field.tooltip(viewport_hint());
+    }
     field.show(ui).value().map(|edited| *edited as f32)
 }
 
 /// A percent row over a fraction (0..1) shown as 0..100: the edited fraction
-fn percent(ui: &mut Ui, label: &'static str, fraction: f32, enabled: bool) -> Option<f32> {
+fn percent(ui: &mut Ui, label: &'static str, fraction: f32, enabled: bool, tip: Option<TooltipSpec>) -> Option<f32> {
     let mut value = f64::from(fraction) * 100.0;
-    let out = SliderField::new(tr(label), Bind::bound(&mut value), 0.0..=100.0)
+    let mut field = SliderField::new(tr(label), Bind::bound(&mut value), 0.0..=100.0)
         .unit_kind(UnitKind::Percent)
         .typed_decimals(0)
         .field_decimals(FieldDecimals::Fixed(0))
-        .enabled(enabled)
-        .show(ui);
-    out.value().map(|edited| (*edited / 100.0).clamp(0.0, 1.0) as f32)
+        .enabled(enabled);
+    if let Some(tip) = tip {
+        field = field.tooltip(tip);
+    }
+    field.show(ui).value().map(|edited| (*edited / 100.0).clamp(0.0, 1.0) as f32)
 }
 
 /// A check box row: the edited state
@@ -121,18 +127,33 @@ fn checkbox(ui: &mut Ui, label: &'static str, on: bool, enabled: bool, tip: Opti
     if let Some(tip) = tip {
         check = check.tooltip(tr(tip));
     }
+    if !enabled {
+        check = check.tooltip(viewport_hint());
+    }
     check.show(ui).value().copied()
 }
 
 /// A choice row over `entries`: the picked value
-fn choice<T: craft::behavior::Value + 'static>(ui: &mut Ui, label: &'static str, current: T, entries: &[Entry<T>], enabled: bool) -> Option<T> {
-    Select::new(tr(label), Bind::given(current), entries).enabled(enabled).show(ui).events.committed().cloned()
+fn choice<T: craft::behavior::Value + 'static>(
+    ui: &mut Ui,
+    label: &'static str,
+    current: T,
+    entries: &[Entry<T>],
+    enabled: bool,
+    tip: Option<TooltipSpec>,
+) -> Option<T> {
+    let mut field = Select::new(tr(label), Bind::given(current), entries).enabled(enabled);
+    if let Some(tip) = tip {
+        field = field.tooltip(tip);
+    }
+    field.show(ui).events.committed().cloned()
 }
 
 /// Environment and Shadows, greyed while a mesh map shows (it ignores lighting); true when Import HDR was picked
 fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
     let display = app.session.doc.project.display.clone();
-    let enabled = !matches!(app.session.view, ViewMode::MeshMap(_));
+    let viewport = app.ui.mode != Mode::Rendering;
+    let enabled = !viewport || !matches!(app.session.view, ViewMode::MeshMap(_));
     let mut import_hdr = false;
     let _ = Stack::new().enabled(enabled).show(ui, |ui, _| {
         let _ = Section::fixed(tr("Environment")).show(ui, |ui, _| {
@@ -146,13 +167,13 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
             let auto = [Entry::new(0_u8, tr("Auto").to_owned())];
             let _ = Select::new(tr("Environment map color space"), Bind::given(0_u8), &auto).enabled(false).tooltip(unavailable()).show(ui);
 
-            if let Some(opacity) = percent(ui, "Environment Opacity", display.env_opacity, true) {
+            if let Some(opacity) = percent(ui, "Environment Opacity", display.env_opacity, true, None) {
                 set(app, json!({"opacity": opacity}));
             }
             if let Some(exposure) = slider(ui, "Environment Exposure (EV)", display.env_exposure, -10.0..=10.0, 2, true, None) {
                 set(app, json!({"exposure": exposure}));
             }
-            if let Some(blur) = percent(ui, "Environment Blur", display.env_blur, true) {
+            if let Some(blur) = percent(ui, "Environment Blur", display.env_blur, viewport, (!viewport).then(viewport_hint)) {
                 set(app, json!({"blur": blur}));
             }
             if let Some(rotation) = slider(ui, "Environment Rotation", display.env_rotation, 0.0..=360.0, 0, true, None) {
@@ -160,22 +181,22 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
             }
             let alignments: Vec<Entry<EnvAlignment>> =
                 EnvAlignment::ALL.into_iter().map(|alignment| Entry::new(alignment, tr(alignment.label()).to_owned())).collect();
-            if let Some(alignment) = choice(ui, "Environment Alignment", display.env_alignment, &alignments, true) {
+            if let Some(alignment) = choice(ui, "Environment Alignment", display.env_alignment, &alignments, true, None) {
                 set(app, json!({"alignment": alignment.id()}));
             }
         });
 
         // The check box inside is named "Cast shadows" too, so the group takes a name of its own
         let _ = Section::fixed(tr("Cast shadows")).description(tr("Cast shadows settings")).show(ui, |ui, _| {
-            if let Some(on) = checkbox(ui, "Cast shadows", display.shadows, true, Some("Key light (shadow-casting light, direct only)")) {
+            if let Some(on) = checkbox(ui, "Cast shadows", display.shadows, viewport, Some("Key light (shadow-casting light, direct only)")) {
                 set(app, json!({"shadows": on}));
             }
             // The shadow settings work only while shadows are on
             let modes: Vec<Entry<ShadowMode>> = ShadowMode::ALL.into_iter().map(|mode| Entry::new(mode, tr(mode.label()).to_owned())).collect();
-            if let Some(mode) = choice(ui, "Computation mode", display.shadow_mode, &modes, display.shadows) {
+            if let Some(mode) = choice(ui, "Computation mode", display.shadow_mode, &modes, viewport && display.shadows, (!viewport).then(viewport_hint)) {
                 set(app, json!({"shadowMode": mode.id()}));
             }
-            if let Some(opacity) = percent(ui, "Shadows opacity", display.shadow_opacity, display.shadows) {
+            if let Some(opacity) = percent(ui, "Shadows opacity", display.shadow_opacity, viewport && display.shadows, (!viewport).then(viewport_hint)) {
                 set(app, json!({"shadowOpacity": opacity}));
             }
         });
@@ -191,7 +212,7 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui) {
     presets.extend(app.session.doc.project.cameras.iter().enumerate().map(|(index, camera)| Entry::new(Some(index), camera.name.clone())));
     let (mut picked, mut restore) = (None, false);
     let _ = Row::new().show(ui, |ui, _| {
-        picked = choice(ui, "Preset", current, &presets, true);
+        picked = choice(ui, "Preset", current, &presets, true, None);
         // Back to the preset's own view, after orbiting away from it
         restore |= Button::new(tr("Restore")).tooltip(tr("Return to the preset's view")).show(ui).clicked();
     });
@@ -210,7 +231,7 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui) {
         app.run("camera.set", json!({"ortho": ortho}));
     }
     let tones = [Entry::new(ToneMapping::Linear, tr("Linear").to_owned()), Entry::new(ToneMapping::AcesFilmic, tr("ACES filmic").to_owned())];
-    if let Some(tone) = choice(ui, "Tone mapping", display.tone_mapping, &tones, true) {
+    if let Some(tone) = choice(ui, "Tone mapping", display.tone_mapping, &tones, true, None) {
         let id = match tone {
             ToneMapping::Linear => "linear",
             ToneMapping::AcesFilmic => "aces",
@@ -322,7 +343,7 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// Temporal anti-aliasing and the viewport texture resolution (an app setting, not the project's)
 fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
     let taa = app.session.doc.project.display.taa;
-    if let Some(on) = checkbox(ui, "Temporal anti-aliasing (refines the 3D view while it is still)", taa, true, None) {
+    if let Some(on) = checkbox(ui, "Temporal anti-aliasing (refines the 3D view while it is still)", taa, app.ui.mode != Mode::Rendering, None) {
         set(app, json!({"taa": on}));
     }
     let resolutions = [Entry::new(0_u8, tr("Full").to_owned()), Entry::new(1_u8, tr("Half").to_owned()), Entry::new(2_u8, tr("Quarter").to_owned())];
@@ -335,20 +356,26 @@ fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
 
 /// The mesh wireframe and the single-channel views
 fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
+    let viewport = app.ui.mode != Mode::Rendering;
     let _ = Section::fixed(tr("Mesh wireframe")).show(ui, |ui, _| {
         // One switch for the mesh edges in the 3D view and the UV edges in the 2D view
-        if let Some(on) = checkbox(ui, "Show mesh wireframe", app.ui.mesh_wireframe, true, None) {
+        if let Some(on) = checkbox(ui, "Show mesh wireframe", app.ui.mesh_wireframe, viewport, None) {
             app.ui.mesh_wireframe = on;
         }
         let _ = Swatch::new(tr("Wireframe color"), WIREFRAME_COLOR_SHOWN).enabled(false).tooltip(unavailable()).show(ui);
-        if let Some(opacity) = slider(ui, "Wireframe opacity", app.ui.wireframe_opacity, 0.0..=100.0, 0, true, None) {
+        if let Some(opacity) = slider(ui, "Wireframe opacity", app.ui.wireframe_opacity, 0.0..=100.0, 0, viewport, None) {
             app.ui.wireframe_opacity = opacity;
         }
     });
     let solo_unlit = app.session.doc.project.display.solo_unlit;
-    if let Some(on) = checkbox(ui, "Display solo view without lighting (unlit)", solo_unlit, true, None) {
+    if let Some(on) = checkbox(ui, "Display solo view without lighting (unlit)", solo_unlit, viewport, None) {
         set(app, json!({"soloUnlit": on}));
     }
+}
+
+pub(crate) fn viewport_hint() -> TooltipSpec {
+    let text = tr("The path tracer does not use this viewport setting");
+    TooltipSpec::new(text).disabled_text(text)
 }
 
 #[cfg(test)]
@@ -457,3 +484,6 @@ mod tests {
         assert_eq!(changed, [lit], "{before:?} {after:?}");
     }
 }
+
+#[cfg(test)]
+mod rendering_tests;
