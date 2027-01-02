@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use texturecraft_engine::ViewMode;
 use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
 use texturecraft_engine::core::ToneMapping;
-use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
+use texturecraft_engine::core::project::{DisplaySettings, DomeType, EnvAlignment, ShadowMode};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -179,6 +179,33 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
                 set(app, json!({"shadowOpacity": opacity}));
             }
         });
+    });
+    let _ = Section::fixed(tr("Dome (Rendering mode)")).show(ui, |ui, _| {
+        let editable = !app.session.stroke_active();
+        let types: Vec<_> = DomeType::ALL.into_iter().map(|dome| Entry::new(dome, tr(dome.label()).to_owned())).collect();
+        if let Some(dome) = choice(ui, "Dome type", display.dome, &types, editable) {
+            set(app, json!({"dome": dome}));
+        }
+
+        let range = |bounds: RangeInclusive<f32>| f64::from(*bounds.start())..=f64::from(*bounds.end());
+        if display.dome != DomeType::Infinite
+            && let Some(value) = slider(
+                ui,
+                "Dome radius",
+                display.dome_radius,
+                range(DomeType::RADIUS),
+                2,
+                editable,
+                Some("In mesh radii. Raise Environment Opacity to see the dome."),
+            )
+        {
+            set(app, json!({"domeRadius": value}));
+        }
+        if display.dome == DomeType::Flat
+            && let Some(value) = slider(ui, "Ground scale", display.dome_scale, range(DomeType::SCALE), 2, editable, None)
+        {
+            set(app, json!({"domeScale": value}));
+        }
     });
     import_hdr
 }

@@ -68,6 +68,7 @@ struct Head {
     size: [u32; 4],
     cfg: [u32; 4],
     env: [f32; 4],
+    dome: [f32; 4],
     sigma: [f32; 4],
     eye: [f32; 4],
     lens: [f32; 4],
@@ -125,6 +126,7 @@ struct SceneConst {
     sigma: Vec3,
     rotation: f32,
     env_camera: bool,
+    dome: crate::trace::dome::Dome,
     heights: Vec<f32>,
     /// Per set: how much more the height slope tilts down the texture than across it
     height_y_factors: Vec<f32>,
@@ -518,6 +520,7 @@ impl GpuTracer {
             sigma: scene.scatter_sigma,
             rotation: scene.env_rotation,
             env_camera: scene.env_camera,
+            dome: scene.dome,
             heights: scene.sets.iter().map(crate::trace::TraceSet::normal_height_strength).collect(),
             height_y_factors: scene.sets.iter().map(|s| s.height_y_factor).collect(),
             smooth: scene.sets.iter().map(|s| s.height_to_normal == HeightToNormalMethod::Smooth).collect(),
@@ -735,7 +738,8 @@ impl GpuTracer {
             forward: cam.forward().extend(sc.eps).to_array(),
             size: [w, h, self.samples, spp.max(1)],
             cfg: [settings.bounces, u32::from(sc.spec_gloss), u32::from(env.light), (mat.info.len() - 1) as u32],
-            env: [sin, cos, 0.0, 0.0],
+            env: [sin, cos, sc.dome.scale, 0.0],
+            dome: sc.dome.center.extend(sc.dome.radius).to_array(),
             sigma: sc.sigma.extend(0.0).to_array(),
             eye: cam.eye().extend(1.0).to_array(),
             lens: [if sc.lens[0] > 0.0 { sc.lens[0] } else { cam.distance }, sc.lens[1], sc.ior, sc.dielectric_f0_scale],
@@ -1263,6 +1267,30 @@ mod tests {
             let block: Vec<f32> = (18..30).flat_map(|y| (26..38).map(move |x| (x, y))).map(|(x, y)| at(x, y)).collect();
             let mean = block.iter().sum::<f32>() / block.len() as f32;
             assert!(mean > 0.25 && mean <= 0.5 * 1.05, "{name}: sphere {mean}");
+        }
+    }
+
+    #[test]
+    fn dome_background_matches_the_cpu_for_each_projection() {
+        use texturecraft_core::project::{DisplaySettings, DomeType};
+
+        let Some((mut h, mut tracer)) = gpu() else { return };
+        let base = sphere_scene(&mut h, crate::ibl::environment("Studio Contrast", 128), &WHITE);
+        let settings = TraceSettings { bounces: 2 };
+        let mut backgrounds = Vec::new();
+        for dome in DomeType::ALL {
+            let display = DisplaySettings { dome, dome_scale: 2.0, env_opacity: 1.0, env_rotation: 35.0, ..Default::default() };
+            let scene = TraceScene::for_display_env(base.mesh.clone(), base.bvh.clone(), base.sets.clone(), &display, base.env.clone());
+            let display = TraceDisplay { denoise: false, ..TraceDisplay::from_display(&display) };
+            let (_, _, image) = tracer.render(&h.device, &h.queue, &h.renderer, &scene, &camera(), &settings, &display, [48, 36], 64).unwrap();
+            let mut cpu = Tracer::new(48, 36);
+            for _ in 0..64 {
+                cpu.pass(&scene, &camera(), &settings);
+            }
+            assert_region_means_match(dome.label(), &image, &cpu.rgba8(&display), 48, 36, 5.0);
+            let strip = image[32 * 48 * 4..].to_vec();
+            assert!(!backgrounds.contains(&strip), "distinct background for {dome:?}");
+            backgrounds.push(strip);
         }
     }
 

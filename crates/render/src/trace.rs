@@ -28,6 +28,7 @@ use texturecraft_geom::glam::{Vec2, Vec3};
 use texturecraft_geom::{Bvh, Mesh, OrbitCamera};
 
 mod denoise_guide;
+pub(crate) mod dome;
 #[cfg(test)]
 pub(crate) mod post_effect_tests;
 pub(crate) mod trace_effects;
@@ -75,6 +76,7 @@ pub struct TraceScene {
     pub env_rotation: f32,
     /// The environment turns with the camera about the vertical axis (Environment Alignment: Camera).
     pub env_camera: bool,
+    pub(crate) dome: dome::Dome,
     /// Texture set per triangle (`usize::MAX`: none, default material).
     pub(crate) tri_set: Arc<Vec<usize>>,
     /// Importance sampling of the environment (None for an empty image).
@@ -124,6 +126,7 @@ impl TraceScene {
             env,
             env_rotation,
             env_camera: false,
+            dome: dome::Dome::default(),
             tri_set: Arc::new(tri_set),
             light,
             spec_gloss: false,
@@ -163,6 +166,7 @@ impl TraceScene {
     pub fn for_display_env(mesh: Arc<Mesh>, bvh: Arc<Bvh>, sets: Vec<TraceSet>, display: &DisplaySettings, env: Arc<EnvImage>) -> TraceScene {
         let mut scene = TraceScene::new(mesh, bvh, sets, env, display.env_rotation.to_radians());
         scene.env_camera = display.env_alignment == EnvAlignment::Camera;
+        scene.dome = dome::Dome::new(&scene.mesh, display, scene.radius);
         scene.spec_gloss = display.spec_gloss;
         scene.set_scatter(display.scatter_color, display.scatter_radius);
         scene.ior = display.ior;
@@ -416,7 +420,7 @@ impl Tracer {
                         px.depth += s.depth;
                         px.hits += 1.0;
                     }
-                    None => px.env += scene.env(ray.dir, env_rotation),
+                    None => px.env += scene.env(scene.dome.direction(ray.origin, ray.dir), env_rotation),
                 }
             }
         });
@@ -1199,6 +1203,32 @@ mod tests {
         cam.target = Vec3::ZERO;
         cam.distance = 4.0;
         cam
+    }
+
+    #[test]
+    fn dome_floor_locks_to_the_mesh_and_keeps_the_horizon() {
+        use texturecraft_core::project::DomeType;
+
+        let base = scene("Studio Soft");
+        let project = |dome, dome_scale| {
+            let display = DisplaySettings { dome, dome_scale, ..Default::default() };
+            TraceScene::for_display_env(base.mesh.clone(), base.bvh.clone(), Vec::new(), &display, base.env.clone()).dome
+        };
+        let eye = Vec3::new(0.0, 2.0, 4.0);
+        let floor = Vec3::new(1.0, -1.0, 0.0);
+        let dir = (floor - eye).normalize();
+        assert_eq!(project(DomeType::Infinite, 1.0).direction(eye, dir), dir);
+        let sphere = project(DomeType::Sphere, 1.0);
+        assert!(sphere.direction(eye, dir).distance(dir) > 0.1);
+        assert_eq!(sphere.direction(Vec3::Y * 100.0, Vec3::X), Vec3::X);
+        let flat = project(DomeType::Flat, 1.0);
+        assert_eq!(flat.center, Vec3::NEG_Y);
+        let sample = flat.direction(eye, dir);
+        let other = Vec3::new(2.0, 3.0, 0.0);
+        assert!(sample.distance(flat.direction(other, (floor - other).normalize())) < 1e-5);
+        assert!(sample.y < 0.0 && sample.x > 0.0);
+        assert!(project(DomeType::Flat, 2.0).direction(eye, dir).x < sample.x);
+        assert_eq!(flat.direction(flat.center, Vec3::X), Vec3::X);
     }
 
     #[test]
