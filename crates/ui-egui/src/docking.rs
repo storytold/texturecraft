@@ -7,8 +7,9 @@
 //!
 //! The viewport is the central canvas: it stays docked, never takes tabs and is the only panel
 //! that cannot close or float. The tool shelf sits in a dock column at the start edge, and the
-//! panels of the icon rail (Export, Log, Display, Shader, History) in an iconic column at the end
-//! edge, each opening in its flyout. The layout persists with `UiState` as a craft-behavior
+//! Export opens from an iconic column at the end edge. Display Settings, Shader Settings, History,
+//! and Log open in their own floating windows instead of covering the viewport in flyouts. The
+//! layout persists with `UiState` as a craft-behavior
 //! `Workspace`; a layout that does not load or validate becomes the default.
 
 use std::collections::BTreeSet;
@@ -81,9 +82,8 @@ pub fn view_panel(id: &str) -> Option<Panel> {
     VIEWS.iter().find(|(v, _)| *v == id).map(|(_, p)| *p)
 }
 
-/// The panels of the iconic end column, top to bottom: the icon rail's order. Texture Set Settings, also on the
-/// rail's icon list, stays tabbed beside Layers.
-const RAIL_PANELS: [Panel; 5] = [Panel::Export, Panel::Log, Panel::Display, Panel::Shader, Panel::History];
+/// Panels shown in the iconic end column. Display, Shader, History and Log open as floating windows.
+const RAIL_PANELS: [Panel; 1] = [Panel::Export];
 
 impl Panel {
     /// Whether Window ▸ Views offers the panel in `mode`, as measured on the reference app: Baking
@@ -441,7 +441,7 @@ impl Dock {
     }
 
     /// The tool shelf, texture sets over the bakers, the two settings tabs, the Baking Log under both, then the
-    /// viewport. Baking shows no icon rail, so the rail panels open floating there.
+    /// viewport. Baking shows no icon rail, so Export opens floating there.
     pub(crate) fn for_baking() -> Self {
         let painting = default_workspace();
         let mut hidden = painting.hidden().to_vec();
@@ -889,8 +889,8 @@ mod tests {
         }
     }
 
-    /// `workspace` as a build before the tool and icon columns saved it: no docks, no tool shelf, and the rail panels
-    /// closed at their floating places
+    /// `workspace` as a build before the tool and icon columns saved it: no docks or tool shelf, with closed panels
+    /// at their saved locations.
     fn saved_before_the_columns(workspace: &Workspace) -> Workspace {
         let mut layout = workspace.layout().clone();
         layout.root = layout.root.take().and_then(without_docks);
@@ -916,6 +916,10 @@ mod tests {
         for panel in RAIL_PANELS {
             assert_eq!(dock_edge(layout, &panel), Some(DockEdge::End), "{panel:?} sits in the end column");
             assert!(layout.opens_in_flyout(&panel), "{panel:?} opens in its flyout");
+        }
+        for panel in [Panel::Display, Panel::Shader, Panel::History, Panel::Log] {
+            assert!(!layout.opens_in_flyout(&panel), "{panel:?} does not cover the viewport in a flyout");
+            assert!(!layout.contains(&panel), "{panel:?} starts as a closed floating window");
         }
         assert_eq!(dock_edge(layout, &Panel::Tools), Some(DockEdge::Start), "the shelf sits in the start column");
         assert!(!layout.opens_in_flyout(&Panel::Tools), "the shelf's column is not iconic");
@@ -997,9 +1001,10 @@ mod tests {
         let dock = Dock::from_value(saved);
         let layout = dock.workspace().layout();
         assert!(!dock.replaced_unreadable(), "the saved layout is kept");
-        for panel in [Panel::Export, Panel::Display, Panel::Shader, Panel::History] {
-            assert_eq!(dock_edge(layout, &panel), Some(DockEdge::End), "the closed {panel:?} moves to the end column");
-            assert!(layout.opens_in_flyout(&panel), "{panel:?} opens in its flyout");
+        assert_eq!(dock_edge(layout, &Panel::Export), Some(DockEdge::End), "the closed Export panel moves to the end column");
+        assert!(layout.opens_in_flyout(&Panel::Export), "Export opens in its flyout");
+        for panel in [Panel::Display, Panel::Shader, Panel::History] {
+            assert!(!layout.opens_in_flyout(&panel), "{panel:?} keeps its saved floating location");
         }
         assert!(layout.floating.iter().any(|window| window.contains(&Panel::Log)), "the floated log stays where it was");
         assert_eq!(dock_edge(layout, &Panel::Tools), Some(DockEdge::Start), "the shelf gets the start column");
@@ -1052,5 +1057,18 @@ mod tests {
         assert!(!dock.is_open(Panel::Renderer));
         dock.toggle(Panel::TextureSetSettings);
         assert!(dock.is_visible(Panel::TextureSetSettings) && !dock.is_visible(Panel::Layers));
+    }
+
+    #[test]
+    fn display_shader_history_and_log_open_as_floating_windows() {
+        for panel in [Panel::Display, Panel::Shader, Panel::History, Panel::Log] {
+            let mut dock = Dock::default();
+            dock.toggle(panel);
+
+            let layout = dock.workspace().layout();
+            assert!(dock.is_visible(panel), "{panel:?} opens");
+            assert!(!layout.opens_in_flyout(&panel), "{panel:?} does not open over the viewport");
+            assert!(layout.floating.iter().any(|window| window.contains(&panel)), "{panel:?} has its own floating window");
+        }
     }
 }
