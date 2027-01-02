@@ -216,6 +216,7 @@ impl Session {
         for set_index in 0..project.texture_sets.len() {
             if let Some(set) = project.texture_sets.get_mut(set_index) {
                 set.channels = template.channels.clone();
+                set.channel_names.retain(|channel, _| template.channels.iter().any(|(wanted, _)| wanted == channel));
                 set.format_precision = template.format_precision;
             }
 
