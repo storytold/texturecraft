@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use craft::host::target::ShellInfo;
 use craft::host::{AppIconSource, AppInfo, Host};
+use craft::theme::Mode;
 use craft::ui::runtime::commands::CommandInput;
 use craft::ui::runtime::env::{RootEnv, Scale};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
@@ -141,6 +142,17 @@ impl TextureCraftApp {
         crate::menus::sync(self, ctx);
 
         let (theme, mode) = self.ui.prefs.brightness.theme();
+
+        // egui's own panels and fields take the app's light or dark mode, not the system's: egui follows the system
+        // by default, and in a light system it would paint them light under the dark theme's text
+        let egui_theme = match mode {
+            Mode::Light => egui::Theme::Light,
+            Mode::Dark => egui::Theme::Dark,
+        };
+        if ctx.options(|options| options.theme_preference) != egui_theme.into() {
+            ctx.set_theme(egui_theme);
+        }
+
         let mut root = RootEnv::new().theme(theme).mode(mode).scale(Scale::new(scale)).accents(Some(self.ui.prefs.accent.seeds()));
 
         // Enter commits a typed number and returns subsequent keys to the shortcuts
