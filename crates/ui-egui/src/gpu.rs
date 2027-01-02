@@ -70,6 +70,65 @@ pub enum AuxView {
     IdMask(LayerId),
 }
 
+/// Identity of an auxiliary view and its draw-retry allowance.
+#[derive(Clone, PartialEq)]
+enum AuxKey {
+    Other((String, u64)),
+    Mesh(MeshMapCacheKey),
+}
+
+/// Inputs that determine the pixels of a cached mesh-map view.
+#[derive(Clone)]
+struct MeshMapCacheKey {
+    map: BakedMap,
+    data: Option<Weak<Vec<f32>>>,
+    resolution: u32,
+    scales: texturecraft_engine::core::BlockScales,
+    working: (u32, u32),
+    extent: (u32, u32),
+    gpu: bool,
+    neutral: bool,
+    /// Source ownership for retry allowance handoff. It does not participate in pixel equality.
+    from_preview: bool,
+}
+
+impl PartialEq for MeshMapCacheKey {
+    fn eq(&self, other: &Self) -> bool {
+        let same_data = match (&self.data, &other.data) {
+            (Some(a), Some(b)) => Weak::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        same_data
+            && self.map == other.map
+            && self.resolution == other.resolution
+            && self.scales == other.scales
+            && self.working == other.working
+            && self.extent == other.extent
+            && self.gpu == other.gpu
+            && self.neutral == other.neutral
+    }
+}
+
+impl MeshMapCacheKey {
+    fn matches(
+        &self,
+        map: BakedMap,
+        data: Option<&Arc<Vec<f32>>>,
+        resolution: u32,
+        scales: &texturecraft_engine::core::BlockScales,
+        layout: ((u32, u32), (u32, u32), bool),
+        neutral: bool,
+    ) -> bool {
+        self.map == map
+            && self.data.as_ref().map(Weak::as_ptr) == data.map(Arc::as_ptr)
+            && self.resolution == resolution
+            && self.scales == *scales
+            && (self.working, self.extent, self.gpu) == layout
+            && self.neutral == neutral
+    }
+}
+
 /// A texture set's texels across and down, and its mesh material.
 pub type SetLayout = ((u32, u32), usize);
 
@@ -442,16 +501,16 @@ pub struct GpuLink {
     shift: u32,
     /// The environment the GPU has: name and image identity (a re-imported resource differs).
     env: (String, Option<Weak<ImageRes>>),
-    /// What each set's aux texture holds: (view key, revision).
-    aux: BTreeMap<usize, (String, u64)>,
+    /// What each set's aux texture holds and owns for retry purposes.
+    aux: BTreeMap<usize, AuxKey>,
     /// Sets whose GPU aux view failed to draw, reported by the GPU side
     aux_failed: Arc<Mutex<BTreeSet<usize>>>,
     /// The view each set drew once more after a failure: a second failure of the same view
     /// keeps the error until the view changes, so a failing view is not redrawn every frame
-    aux_retried: BTreeMap<usize, (String, u64)>,
+    aux_retried: BTreeMap<usize, AuxKey>,
     /// The views whose retry failed as well: leaving the aux views forgets them, so reopening
     /// one draws it afresh (views that were drawn stay reusable)
-    aux_given_up: BTreeMap<usize, (String, u64)>,
+    aux_given_up: BTreeMap<usize, AuxKey>,
     /// Image identity without holding its decoded pixels alive.
     aux_image: Option<Weak<ImageRes>>,
     /// Weak identity of the last uploaded ID mask image.
@@ -1648,7 +1707,7 @@ impl GpuLink {
 
         if self.aux_image.as_ref().is_some_and(|image| image.strong_count() == 0) {
             self.aux_image = None;
-            self.aux.retain(|_, (view, _)| view != "image");
+            self.aux.retain(|_, key| !matches!(key, AuxKey::Other((view, _)) if view == "image"));
         }
 
         if self.aux_id_mask.as_ref().is_some_and(|image| image.strong_count() == 0) {
@@ -1690,7 +1749,7 @@ impl GpuLink {
                     && let Some((texture_set, _, _)) = session.doc.project.locate(id)
                     && let Some(cache) = session.caches.get(texture_set)
                 {
-                    let key = (format!("mask{}", id.0), session.revision);
+                    let key = AuxKey::Other((format!("mask{}", id.0), session.revision));
                     if self.aux.get(&texture_set) != Some(&key) && !session.stroke_active() {
                         let extent = texturecraft_render::aux_extent(cache.size, self.set_shift(cache.size));
                         let rgba = session.mask_view_rgba(id, extent).unwrap_or_else(|| MASK_VIEW_BLANK.repeat((extent.0 * extent.1) as usize));
@@ -1704,7 +1763,7 @@ impl GpuLink {
                 for texture_set in (0..session.caches.len()).filter(|set| Some(*set) != shown) {
                     let Some(cache) = session.caches.get(texture_set) else { continue };
                     let extent = texturecraft_render::aux_extent(cache.size, self.set_shift(cache.size));
-                    let key = (format!("maskblank{}x{}", extent.0, extent.1), 0);
+                    let key = AuxKey::Other((format!("maskblank{}x{}", extent.0, extent.1), 0));
                     if self.aux.get(&texture_set) != Some(&key) {
                         if gpu_views {
                             out.aux_views.push((texture_set, AuxSource::Fill(MASK_VIEW_BLANK)));
@@ -1729,7 +1788,7 @@ impl GpuLink {
                 }
 
                 for (texture_set, cache) in session.caches.iter().enumerate() {
-                    if self.aux.get(&texture_set).is_some_and(|(view, _)| view == "image") {
+                    if matches!(self.aux.get(&texture_set), Some(AuxKey::Other((view, _))) if view == "image") {
                         continue;
                     }
 
@@ -1743,14 +1802,14 @@ impl GpuLink {
                         });
                         sets.push(texture_set);
                     }
-                    self.aux.insert(texture_set, ("image".into(), 0));
+                    self.aux.insert(texture_set, AuxKey::Other(("image".into(), 0)));
                 }
             }
             Some(AuxView::QuickMask) => {
                 for texture_set in 0..session.caches.len() {
                     let Some(cache) = session.caches.get(texture_set) else { continue };
 
-                    let key = (format!("quickmask{gpu_quick_mask}:{}:{}", session.quick_mask.revision, cache.material_revision), cache.revision);
+                    let key = AuxKey::Other((format!("quickmask{gpu_quick_mask}:{}:{}", session.quick_mask.revision, cache.material_revision), cache.revision));
                     let base_changed = gpu_quick_mask && out.changes_base_color(texture_set);
                     if !base_changed && self.aux.get(&texture_set) == Some(&key) {
                         continue;
@@ -1797,28 +1856,69 @@ impl GpuLink {
             let preview = session.bake_preview_baked(texture_set).filter(|_| session.bake_preview_takes_view());
             let baked = preview.or_else(|| session.doc.baked.get(&texture_set));
             let have = baked.and_then(|baked| baked.maps.get(&map));
-            let revision = have.map(|data| Arc::as_ptr(data) as u64).unwrap_or(0);
-            let key = (format!("{map:?}{}", if preview.is_some() { "~" } else { "" }), revision);
-            if self.aux.get(&texture_set) == Some(&key) {
-                continue;
-            }
-
             let Some(cache) = session.caches.get(texture_set) else { continue };
             let gpu_view = self.gpu_aux_views();
+            let extent = texturecraft_render::aux_extent(cache.size, self.set_shift(cache.size));
+            let resolution = baked.map_or(0, |baked| baked.resolution);
+            let neutral = preview.is_some() && have.is_none();
+            let scales = &cache.composite.block_scales;
+            let layout = (cache.size, extent, gpu_view);
+
+            // A streamed map and its committed map share the same pixels. Their origin
+            // does not change the view, while layout and rendering route can.
+            if let Some(AuxKey::Mesh(previous)) = self.aux.get_mut(&texture_set)
+                && previous.matches(map, have, resolution, scales, layout, neutral)
+            {
+                let adopted = previous.from_preview && preview.is_none();
+                previous.from_preview = preview.is_some();
+                if !adopted {
+                    continue;
+                }
+
+                // The committed view can retry even if its preview already used that allowance.
+                // Redraw now only if the preview had given up; a usable texture is still reusable.
+                self.aux_retried.remove(&texture_set);
+                if !matches!(self.aux_given_up.get(&texture_set), Some(AuxKey::Mesh(failed)) if failed == &*previous) {
+                    continue;
+                }
+                self.aux_given_up.remove(&texture_set);
+            } else if preview.is_none()
+                && !self.aux.contains_key(&texture_set)
+                && let Some(AuxKey::Mesh(retried)) = self.aux_retried.get(&texture_set)
+                && retried.from_preview
+                && retried.matches(map, have, resolution, scales, layout, neutral)
+            {
+                // A pending first preview failure removed the cache entry in this sync
+                // Give the committed draw its own retry for the same view
+                self.aux_retried.remove(&texture_set);
+            }
+
             if gpu_view {
                 let source =
                     if preview.is_some() && have.is_none() { AuxSource::neutral(map) } else { AuxSource::mesh_map(baked, map, &cache.composite.block_scales) };
                 out.aux_views.push((texture_set, source));
             } else {
-                let extent = texturecraft_render::aux_extent(cache.size, self.set_shift(cache.size));
-                let rgba = if preview.is_some() && have.is_none() {
+                let rgba = if neutral {
                     texturecraft_render::mesh_maps::neutral_rgba(map, extent)
                 } else {
                     texturecraft_render::mesh_maps::mesh_map_rgba(baked, map, extent, cache.size, &cache.composite.block_scales)
                 };
                 out.aux.push((texture_set, extent, rgba));
             }
-            self.aux.insert(texture_set, key);
+            self.aux.insert(
+                texture_set,
+                AuxKey::Mesh(MeshMapCacheKey {
+                    map,
+                    data: have.map(Arc::downgrade),
+                    resolution,
+                    scales: scales.clone(),
+                    working: cache.size,
+                    extent,
+                    gpu: gpu_view,
+                    neutral,
+                    from_preview: preview.is_some(),
+                }),
+            );
         }
     }
 
@@ -1831,7 +1931,7 @@ impl GpuLink {
 
         let cache = session.caches.get(texture_set)?;
         let extent = texturecraft_render::aux_extent(cache.size, self.set_shift(cache.size));
-        let key = (format!("idMask{}:{}x{}", effect.0, extent.0, extent.1), Arc::as_ptr(image) as u64);
+        let key = AuxKey::Other((format!("idMask{}:{}x{}", effect.0, extent.0, extent.1), Arc::as_ptr(image) as u64));
         let same_image = self.aux_id_mask.as_ref().is_some_and(|previous| std::ptr::eq(previous.as_ptr(), Arc::as_ptr(image)));
         let gpu_view = self.gpu_aux_views();
         let rgba = (!gpu_view && (!same_image || self.aux.get(&texture_set) != Some(&key))).then(|| session.id_mask_view_rgba(effect, extent)).flatten();
@@ -2166,6 +2266,129 @@ pub(crate) mod tests {
     mod pickup_benchmark;
     #[cfg(not(target_arch = "wasm32"))]
     use headless_brush::HeadlessBrush;
+
+    #[test]
+    fn mesh_map_handoff_reuses_the_view_until_pixels_or_layout_change() {
+        use texturecraft_engine::StreamedMap;
+
+        let mut session = Session::new_project("Bake handoff", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let mut link = link();
+        let map = BakedMap::Normal;
+        let pixels = Arc::new(vec![0.5; 128 * 128 * map.components()]);
+        session.bake_preview_begin(vec![(0, vec![map])]);
+        session.bake_preview_set_current(0);
+        assert!(session.bake_preview_map(0, StreamedMap { map, index: 0, total: 1, resolution: 128, height: 128, data: pixels.clone() }));
+        let mut scene = SceneSync::default();
+        link.sync_mesh_maps(&session, map, None, &mut scene);
+        assert!(!scene.aux.is_empty() || !scene.aux_views.is_empty());
+
+        // The committed document retains the streamed buffer.
+        let committed = session.bake_preview_baked(0).unwrap().clone();
+        session.doc.baked.insert(0, committed);
+        session.bake_preview_end();
+        let mut scene = SceneSync::default();
+        link.sync_mesh_maps(&session, map, None, &mut scene);
+        assert!(scene.aux.is_empty() && scene.aux_views.is_empty());
+
+        session.doc.baked.get_mut(&0).unwrap().maps.insert(map, Arc::new((*pixels).clone()));
+        link.sync_mesh_maps(&session, map, None, &mut scene);
+        assert!(!scene.aux.is_empty() || !scene.aux_views.is_empty(), "new pixels require a redraw");
+
+        let mut scene = SceneSync::default();
+        session.doc.baked.get_mut(&0).unwrap().resolution /= 2;
+        link.sync_mesh_maps(&session, map, None, &mut scene);
+        assert!(!scene.aux.is_empty() || !scene.aux_views.is_empty(), "new dimensions require a redraw");
+
+        let mut tiles = texturecraft_engine::core::TextureSet::new("Tiles", 0, 128);
+        tiles.uv_tiles = vec![1001, 1002];
+        tiles.tile_resolutions.insert(1002, 64);
+        let scales = tiles.block_scales();
+        assert_ne!(session.caches[0].composite.block_scales, scales);
+        session.caches[0].composite.block_scales = scales;
+        let mut scene = SceneSync::default();
+        link.sync_mesh_maps(&session, map, None, &mut scene);
+        assert!(!scene.aux.is_empty() || !scene.aux_views.is_empty(), "a changed atlas layout requires a redraw");
+
+        let mut scene = SceneSync::default();
+        link.real_gpu = true;
+        link.prefer_gpu_layers = true;
+        link.sync_mesh_maps(&session, map, None, &mut scene);
+        assert!(!scene.aux_views.is_empty(), "a changed rendering route requires a redraw");
+
+        link.aux.clear();
+        let mut scene = SceneSync::default();
+        link.sync_mesh_maps(&session, map, None, &mut scene);
+        assert!(!scene.aux_views.is_empty(), "a reset requires a redraw");
+    }
+
+    #[test]
+    fn changed_mesh_view_gets_a_fresh_draw_retry() {
+        let mut session = Session::new_project("Bake retry", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+        let mut link = link();
+        let map = BakedMap::Normal;
+        session.bake_preview_begin(vec![(0, vec![map])]);
+        session.bake_preview_set_current(0);
+        link.sync_mesh_maps(&session, map, None, &mut SceneSync::default());
+        let preview_key = link.aux[&0].clone();
+        link.aux_retried.insert(0, preview_key.clone());
+        link.aux_given_up.insert(0, preview_key.clone());
+
+        session.bake_preview_end();
+        link.sync_mesh_maps(&session, map, None, &mut SceneSync::default());
+        let document_key = &link.aux[&0];
+        assert!(document_key != &preview_key, "missing document and neutral preview are different views");
+        assert!(link.aux_retried.get(&0) != Some(document_key));
+        assert!(link.aux_given_up.get(&0) != Some(document_key));
+
+        // The same data with a different resolution also owns a fresh allowance.
+        let pixels = Arc::new(vec![0.5; 128 * 128 * map.components()]);
+        session.doc.baked.insert(0, texturecraft_engine::compose::BakedMaps { resolution: 128, maps: [(map, pixels)].into() });
+        link.sync_mesh_maps(&session, map, None, &mut SceneSync::default());
+        let original_key = link.aux[&0].clone();
+        session.doc.baked.get_mut(&0).unwrap().resolution /= 2;
+        link.sync_mesh_maps(&session, map, None, &mut SceneSync::default());
+        assert!(link.aux[&0] != original_key);
+    }
+
+    #[test]
+    fn adopting_an_exhausted_bake_preview_gets_one_fresh_draw_and_retry() {
+        use texturecraft_engine::StreamedMap;
+
+        let map = BakedMap::Normal;
+        let view = Some(AuxView::MeshMap(map));
+        let draws_map = |scene: &SceneSync| scene.aux_views.iter().any(|(texture_set, _)| *texture_set == 0);
+        for (retry_preview, drain_second_failure) in [(false, false), (true, false), (true, true)] {
+            let mut session = Session::new_project("Bake retry", primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+            let mut link = link();
+            link.real_gpu = true;
+            link.prefer_gpu_layers = true;
+            let pixels = Arc::new(vec![0.5; 128 * 128 * map.components()]);
+            session.bake_preview_begin(vec![(0, vec![map])]);
+            session.bake_preview_set_current(0);
+            assert!(session.bake_preview_map(0, StreamedMap { map, index: 0, total: 1, resolution: 128, height: 128, data: pixels.clone() }));
+
+            assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)));
+            link.aux_failed.lock().unwrap().insert(0);
+            if retry_preview {
+                assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the preview retries once");
+                link.aux_failed.lock().unwrap().insert(0);
+                if drain_second_failure {
+                    assert!(!draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the preview has exhausted its retry");
+                }
+            }
+
+            let committed = session.bake_preview_baked(0).unwrap().clone();
+            session.doc.baked.insert(0, committed);
+            session.bake_preview_end();
+            assert!(Arc::ptr_eq(&session.doc.baked[&0].maps[&map], &pixels));
+            assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "commit draws the same pixels if preview never managed to draw them");
+            link.aux_failed.lock().unwrap().insert(0);
+            assert!(draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "the committed draw retries once");
+            link.aux_failed.lock().unwrap().insert(0);
+            assert!(!draws_map(&link.sync(&mut session, view, None, 0, 0.0)), "commit does not cause repeated draws");
+            assert!(!draws_map(&link.sync(&mut session, view, None, 0, 0.0)));
+        }
+    }
 
     /// The GPU compositor is refused on Direct3D 12 (its FXC shader compile takes minutes) unless
     /// the override is set, and stays refused on software and GL adapters either way.
@@ -2601,7 +2824,8 @@ pub(crate) mod tests {
         let replacement = image([0.0, 0.0, 1.0, 1.0]);
 
         // Simulate an allocator returning the previous address for the new image
-        gpu.aux.get_mut(&set).unwrap().1 = Arc::as_ptr(&replacement) as u64;
+        let AuxKey::Other((_, revision)) = gpu.aux.get_mut(&set).unwrap() else { panic!("expected an image key") };
+        *revision = Arc::as_ptr(&replacement) as u64;
         session.images.insert(resource.into(), replacement);
 
         let updated = gpu.sync(&mut session, Some(AuxView::IdMask(effect)), None, 0, 0.0);
