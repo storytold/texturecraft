@@ -512,3 +512,49 @@ fn the_set_list_bar_checks_and_shows_sets_with_one_undo_step_each() {
     click(&mut harness, Role::MenuItem, "Show All");
     assert!(harness.state().session.doc.project.texture_sets.iter().all(|set| set.visible));
 }
+
+#[test]
+fn keyboard_and_click_focus_follow_visible_bake_rows() {
+    let mut harness = four_sets();
+    harness.state_mut().session.doc.project.texture_sets[1].unused_material = Some("Metal".to_owned());
+    harness.run_steps(3);
+
+    select(&mut harness, 2, Modifiers::NONE);
+    assert!(harness.get_by_role_and_label(Role::TreeItem, &name(&harness, 2)).is_focused());
+    harness.key_press(Key::ArrowUp);
+    harness.run_steps(3);
+    assert_eq!(harness.state().session.ts(), 0);
+    assert!(harness.get_by_role_and_label(Role::TreeItem, &name(&harness, 0)).is_focused());
+}
+
+#[test]
+fn shift_ranges_edit_only_the_visible_bake_rows() {
+    let mut harness = four_sets();
+    harness.state_mut().session.doc.project.texture_sets[1].unused_material = Some("Metal".to_owned());
+    harness.run_steps(3);
+
+    select(&mut harness, 0, Modifiers::NONE);
+    select(&mut harness, 2, Modifiers::SHIFT);
+    harness.state_mut().ui.dock.focus(Panel::CommonSettings);
+    harness.run_steps(3);
+    let mut expected = settings(&harness);
+    expected[0].common.apply_diffusion = true;
+
+    click(&mut harness, Role::CheckBox, "Apply Diffusion");
+    assert_eq!(settings(&harness), expected);
+}
+
+#[test]
+fn the_bake_breadcrumb_omits_unused_sets_and_keeps_project_indices() {
+    let mut harness = four_sets();
+    harness.state_mut().session.doc.project.texture_sets[1].unused_material = Some("Metal".to_owned());
+    harness.state_mut().ui.dock.focus(Panel::MeshMapSettings);
+    harness.run_steps(3);
+
+    let browse = format!("Browse {}", name(&harness, harness.state().session.ts()));
+    click(&mut harness, Role::Button, &browse);
+    assert!(harness.query_by_role_and_label(Role::MenuItem, &name(&harness, 1)).is_none());
+    let glass = name(&harness, 2);
+    click(&mut harness, Role::MenuItem, &glass);
+    assert_eq!(harness.state().session.ts(), 2);
+}

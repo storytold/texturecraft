@@ -19,7 +19,9 @@ impl BakeMapChecks {
             .into_iter()
             .map(|map| {
                 let enabled = active.maps.is_enabled(map);
-                let uniform = range.is_none_or(|range| range.clone().all(|index| sets.get(index).is_some_and(|set| set.bake.maps.is_enabled(map) == enabled)));
+                let uniform = range.is_none_or(|range| {
+                    super::BakeSetSelection::assigned(session, range).all(|index| sets.get(index).is_some_and(|set| set.bake.maps.is_enabled(map) == enabled))
+                });
                 (map, uniform.then_some(enabled))
             })
             .collect();

@@ -58,7 +58,14 @@ fn inputs_key(session: &Session) -> String {
 
 /// The texture sets the next bake includes
 pub(crate) fn baked_sets(session: &Session) -> impl Iterator<Item = usize> + '_ {
-    session.doc.project.texture_sets.iter().enumerate().filter(|(_, set)| set.bake.common.is_enabled && set.has_enabled_bake_tiles()).map(|(index, _)| index)
+    session
+        .doc
+        .project
+        .texture_sets
+        .iter()
+        .enumerate()
+        .filter(|(_, set)| set.unused_material.is_none() && set.bake.common.is_enabled && set.has_enabled_bake_tiles())
+        .map(|(index, _)| index)
 }
 
 /// Overlapping UVs per included set, its low-poly parts "By Mesh Name" pairs with nothing, then the high-poly parts no included set bakes from

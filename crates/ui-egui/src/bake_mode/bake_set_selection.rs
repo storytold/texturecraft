@@ -15,6 +15,12 @@ pub(crate) struct BakeSetSelection {
 }
 
 impl BakeSetSelection {
+    /// A range spans visible rows. Detached sets between its endpoints remain untouched.
+    pub(crate) fn assigned<'a>(session: &'a Session, range: &RangeInclusive<usize>) -> impl Iterator<Item = usize> + 'a {
+        let sets = &session.doc.project.texture_sets;
+        range.clone().take_while(|&index| index < sets.len()).filter(|&index| sets.get(index).is_some_and(|set| set.unused_material.is_none()))
+    }
+
     /// `stored` while it still describes `session`
     fn current(stored: Option<Self>, session: &Session) -> Option<Self> {
         stored.filter(|selection| {
@@ -47,4 +53,12 @@ impl BakeSetSelection {
         let selection = Self { project_id: session.project_id, mesh_id: session.mesh_id, set_count: session.set_count(), anchor, active };
         app.ui.texture_sets.bake_selection = Some(selection);
     }
+}
+
+#[test]
+fn assigned_ignores_range_endpoints_left_after_a_set_was_removed() {
+    let session = texturecraft_engine::Session::new_project("Plane", texturecraft_engine::geom::primitives::plane(1.0, 1), "builtin:plane", None, 128).unwrap();
+    let count = session.set_count();
+    assert_eq!(BakeSetSelection::assigned(&session, &(count - 1..=count)).collect::<Vec<_>>(), [count - 1]);
+    assert!(BakeSetSelection::assigned(&session, &(count..=count)).next().is_none());
 }

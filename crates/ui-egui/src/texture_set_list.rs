@@ -35,6 +35,7 @@ use crate::shader_settings::INSTANCE_NAME;
 use crate::state::TextureSetView;
 
 mod description_mode;
+mod material_assignments;
 mod set_row;
 
 pub(crate) use description_mode::DescriptionMode;
@@ -99,6 +100,9 @@ impl<'a> Lines<'a> {
     fn new(rows: &'a [SetRow], folded: &'a std::collections::BTreeSet<usize>) -> Self {
         let mut lines = Vec::new();
         for (set, row) in rows.iter().enumerate() {
+            if row.unused {
+                continue;
+            }
             lines.push(Line { key: RowKey::Set(set), set, tile: None });
             if !folded.contains(&set) {
                 lines.extend(row.tiles.iter().enumerate().map(|(slot, (udim, _))| Line { key: RowKey::Tile(set, *udim), set, tile: Some(slot) }));
@@ -188,6 +192,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode) {
         return;
     }
 
+    material_assignments::MaterialAssignments::show(app, ui.ctx());
     let owner = (app.session.project_id, app.session.mesh_id);
     app.ui.texture_sets.for_owner(owner);
     let rows = set_rows(app);
@@ -195,6 +200,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode) {
     forget_gone(&mut app.ui.texture_sets, &rows, active);
 
     toolbar(app, ui, mode, &rows, active);
+    if mode == SetListMode::Painting {
+        for row in rows.iter().filter(|row| row.unused) {
+            Text::new(trf("{name} (unused)", &[("name", &row.name)])).enabled(false).show(ui);
+        }
+    }
 
     // The Baking list's Shift range: its sets show selected, and every bake settings panel edits them all
     let range = match mode {
@@ -204,14 +214,14 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode) {
     if let Some(range) = &range
         && let Some(row) = rows.get(active)
     {
-        let count = range.clone().count().to_string();
+        let count = BakeSetSelection::assigned(&app.session, range).count().to_string();
         let status = trf("Editing {count} texture sets. Showing settings for {set}.", &[("count", &count), ("set", &row.name)]);
         Notice::new(Tone::Neutral, status).layout(NoticeLayout::Inline).announce(Politeness::Polite).show(ui);
     }
     let selection = match &range {
         Some(range) => {
             let anchor = BakeSetSelection::anchor(app.ui.texture_sets.bake_selection, &app.session);
-            Selection::new(range.clone().map(RowKey::Set).collect(), Some(RowKey::Set(active)), Some(RowKey::Set(anchor)))
+            Selection::new(BakeSetSelection::assigned(&app.session, range).map(RowKey::Set).collect(), Some(RowKey::Set(active)), Some(RowKey::Set(anchor)))
         }
         None => match app.ui.texture_sets.tile {
             Some((set, udim)) if set == active => Selection::single(RowKey::Tile(set, udim)),
@@ -289,6 +299,7 @@ fn set_rows(app: &TextureCraftApp) -> Vec<SetRow> {
         .enumerate()
         .map(|(index, set)| SetRow {
             name: set.name.clone(),
+            unused: set.unused_material.is_some(),
             description: set.description.clone(),
             renamed: app.session.original_set_name(index).is_some_and(|original| original != set.name),
             width: set.resolution,
@@ -333,18 +344,21 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
             (DescriptionMode::ShowAll, tr("Show All Descriptions")),
             (DescriptionMode::HideAll, tr("Hide All Descriptions")),
         ]
-        .map(|(mode, label)| Entry::new(mode, label).checked(mode == current)),
+        .map(|(mode, label)| Entry::new(Some(mode), label).checked(mode == current)),
     );
-    let checked = rows.iter().filter(|row| row.include).count();
+    descriptions.push(Entry::separator());
+    descriptions.push(Entry::new(None, tr("Reassign Texture Sets")));
+    let assigned = rows.iter().filter(|row| !row.unused).count();
+    let checked = rows.iter().filter(|row| !row.unused && row.include).count();
     // Each item is one `bake.settings` call over every set, so it is one undo step and an agent can do the same
     let bake_checks = [
         Entry::heading(tr("Bake")),
-        Entry::new("check", tr("Check All Texture Sets")).icon(IconSpec::svg(IconId::new("check"))).enabled(checked < rows.len()),
+        Entry::new("check", tr("Check All Texture Sets")).icon(IconSpec::svg(IconId::new("check"))).enabled(checked < assigned),
         Entry::new("uncheck", tr("Uncheck All Texture Sets")).icon(IconSpec::svg(IconId::new("square"))).enabled(checked > 0),
         Entry::new("invert", tr("Invert Checked Texture Sets")).icon(IconSpec::svg(IconId::new("swap_horizontal"))).enabled(!rows.is_empty()),
     ];
-    let solo = rows.len() > 1 && rows.iter().enumerate().all(|(index, row)| row.visible == (index == active));
-    let can_solo = rows.len() > 1;
+    let solo = assigned > 1 && rows.iter().enumerate().all(|(index, row)| row.unused || row.visible == (index == active));
+    let can_solo = assigned > 1;
 
     let mut shown_mode = None;
     let mut picked_mode = None;
@@ -355,7 +369,7 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
         SetListMode::Painting => {
             let button = IconButton::new(IconSpec::svg(IconId::new("list"))).label(tr("Texture set list settings")).popup(PopupKind::Menu).show(ui);
             if let Some(mode) = Menu::new(tr("Descriptions")).opened_by(&button.response, Trigger::Press).pick(ui, &descriptions).picked {
-                picked_mode = Some(mode);
+                picked_mode = Some((mode, button.response.id));
             }
         }
         SetListMode::Baking => {
@@ -389,8 +403,10 @@ fn toolbar(app: &mut TextureCraftApp, ui: &mut Ui, mode: SetListMode, rows: &[Se
     if run_solo {
         app.run("textureSet.visibility", json!({ "mode": "solo" }));
     }
-    if let Some(mode) = picked_mode {
-        app.ui.texture_sets.descriptions = mode;
+    match picked_mode {
+        Some((Some(mode), _)) => app.ui.texture_sets.descriptions = mode,
+        Some((None, opener)) => material_assignments::MaterialAssignments::open(app, ui.ctx(), opener),
+        None => {}
     }
     let check = match picked_check {
         Some("check") => Some(json!({"ts": "all", "enabled": true})),
