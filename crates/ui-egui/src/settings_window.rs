@@ -117,6 +117,19 @@ mod key {
 /// A frame can run two passes: the window applies only its own pass's input, and a screen pick's answer is taken from
 /// the app once, by the pass that finds it, into the working copy both passes share.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui) {
+    use craft::ui::dialog::DialogTitleAlign;
+    use craft::ui::runtime::env::with_env;
+
+    with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(DialogTitleAlign::Centre);
+        },
+        |ui| show_settings(app, ui),
+    );
+}
+
+fn show_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
     if !app.ui.windows.settings {
         app.ui.windows.settings_draft = None;
         return;

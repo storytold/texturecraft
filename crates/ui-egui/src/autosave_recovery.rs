@@ -10,13 +10,14 @@ use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
 use craft::ui::contract::overlay::UnfocusedEscape;
 use craft::ui::contract::{Bind, Gap, Props as _, Scroll, Show as _, ShowContainer as _};
-use craft::ui::dialog::{Dialog, DialogId, DialogResult, PromptChoice, StackDialog as _, StandardPrompt};
+use craft::ui::dialog::{Dialog, DialogId, DialogResult, DialogTitleAlign, PromptChoice, StackDialog as _, StandardPrompt};
 use craft::ui::display::Text;
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::runtime::access::Politeness;
+use craft::ui::runtime::env::with_env;
 use craft::ui::runtime::focus::{FocusRequest, Initial};
-use craft::ui::sections::{DialogRole, FooterButton};
+use craft::ui::sections::{DialogFooterLook, DialogRole, FooterButton};
 use craft::ui::style::Variant;
 use serde_json::json;
 use texturecraft_engine::autosave_cmds::{AutosaveCopy, current_copy_version, newer_copies_of, recovery_copies};
@@ -389,85 +390,101 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         (None, _) => tr("TextureCraft did not close normally. These autosave copies may hold work your saved projects lack.").to_owned(),
     };
 
-    let output = Dialog::new(tr("Recover Unsaved Work"))
-        .opened(Bind::bound(&mut open))
-        .modeless()
-        .resizable(true)
-        // Narrower than the smallest window, as production's 420 point dialog was
-        .default_body_size(egui::vec2(DIALOG_WIDTH_POINTS, 320.0))
-        .buttons([FooterButton::new(tr("Not now"), DialogRole::Cancel).enabled(!opening).disabled_reason(tr("A copy is being opened"))])
-        // It offers itself at start-up, on top of the window: Escape answers it before the user has clicked into it
-        .unfocused_escape(UnfocusedEscape::Layer)
-        // The dialog's own first focus must not take the keyboard from the row that asks for it, once, when it opens
-        .initial_focus(Initial::Keep)
-        .show(ui, |ui, _| {
-            Text::new(heading.clone()).show(ui);
+    let output = with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(DialogTitleAlign::Centre);
+            overrides.values.set(DialogFooterLook::Start);
+        },
+        |ui| {
+            Dialog::new(tr("Recover Unsaved Work"))
+                .opened(Bind::bound(&mut open))
+                .modeless()
+                .resizable(true)
+                // Narrower than the smallest window, as production's 420 point dialog was
+                .default_body_size(egui::vec2(DIALOG_WIDTH_POINTS, 320.0))
+                .buttons([FooterButton::new(tr("Not now"), DialogRole::Cancel).enabled(!opening).disabled_reason(tr("A copy is being opened"))])
+                // It offers itself at start-up, on top of the window: Escape answers it before the user has clicked into it
+                .unfocused_escape(UnfocusedEscape::Layer)
+                // The dialog's own first focus must not take the keyboard from the row that asks for it, once, when it opens
+                .initial_focus(Initial::Keep)
+                .show(ui, |ui, _| {
+                    Text::new(heading.clone()).show(ui);
 
-            if pages > 1 {
-                Row::new().show(ui, |ui, _| {
-                    let previous = Button::new(tr("Previous page")).enabled(page > 0 && !opening).show(ui).clicked();
-                    Text::new(trf("Page {page} of {pages}", &[("page", &(page + 1)), ("pages", &pages)])).show(ui);
-                    let next = Button::new(tr("Next page")).enabled(page + 1 < pages && !opening).show(ui).clicked();
-                    if previous || next {
-                        step = Some(next);
-                    }
-                });
-            }
-
-            // Production's blocks: each copy's name, time and project on lines of their own, then its buttons in a row
-            // that wraps, so they stay inside the dialog whatever its width
-            let list_height = Row::new().fill_width().room_height(LIST_HEIGHT_POINTS).show(ui, |ui, _| {
-                // Its scroll state belongs to the page and the list as they are, so a new page or a shorter list starts at the top
-                // (production keyed its scroll area by page); the focused row's Recover button reveals itself when it takes focus
-                Stack::new().id_salt(("recovery_copies", page, recovery.copies.len())).fill().scroll(Scroll::vertical()).gap(Gap::Section).show(ui, |ui, _| {
-                    for (index, copy) in shown.iter().copied() {
-                        let focus = focus_path == Some(copy.path.as_str());
-                        let stem = project_stem(&copy.name);
-                        // Every copy has the same buttons: each says which copy it acts on, the copy's whole name when another shares its project's
-                        let action_name = if shared_names.contains(stem) { copy.name.as_str() } else { stem };
-                        let asked = &asked;
-                        Stack::new().show(ui, |ui, _| {
-                            Text::new(stem.to_string()).show(ui);
-                            Text::new(trf("Autosaved {time}", &[("time", &local_time(&copy.modified))])).show(ui);
-                            match &copy.saved_project {
-                                Some(project) => Text::new(trf("Project: {path}", &[("path", project)])).show(ui),
-                                None => Text::new(tr("No known saved project").to_string()).show(ui),
-                            };
-                            Row::new().wrap(true).show(ui, |ui, _| {
-                                let mut recover = Button::new(format!("{} {}", tr("Recover"), action_name))
-                                    .painted(tr("Recover"))
-                                    .variant(Variant::PRIMARY)
-                                    .enabled(!opening);
-                                if focus {
-                                    // The framework's own focus request: a response's egui focus does not move the framework's
-                                    recover = recover.request_focus(FocusRequest::Take);
-                                }
-                                if recover.show(ui).clicked() {
-                                    asked.set(Some(RecoveryRequest::Recover(index)));
-                                }
-                                if Button::new(format!("{} {}", tr("Show in folder"), action_name))
-                                    .painted(tr("Show in folder"))
-                                    .enabled(!opening)
-                                    .show(ui)
-                                    .clicked()
-                                {
-                                    asked.set(Some(RecoveryRequest::Show(index)));
-                                }
-                                let discard = Button::new(format!("{} {}", tr("Discard"), action_name)).painted(tr("Discard")).enabled(!opening).show(ui);
-                                if discard.clicked() {
-                                    asked.set(Some(RecoveryRequest::AskToDiscard(index)));
-                                }
-                            });
+                    if pages > 1 {
+                        Row::new().show(ui, |ui, _| {
+                            let previous = Button::new(tr("Previous page")).enabled(page > 0 && !opening).show(ui).clicked();
+                            Text::new(trf("Page {page} of {pages}", &[("page", &(page + 1)), ("pages", &pages)])).show(ui);
+                            let next = Button::new(tr("Next page")).enabled(page + 1 < pages && !opening).show(ui).clicked();
+                            if previous || next {
+                                step = Some(next);
+                            }
                         });
                     }
-                });
-            });
-            let _ = list_height;
 
-            if let Some(name) = &opening_name {
-                Notice::new(Tone::Neutral, trf("Recovering {name}...", &[("name", name)])).layout(NoticeLayout::Inline).announce(Politeness::Polite).show(ui);
-            }
-        });
+                    // Production's blocks: each copy's name, time and project on lines of their own, then its buttons in a row
+                    // that wraps, so they stay inside the dialog whatever its width
+                    let list_height = Row::new().fill_width().room_height(LIST_HEIGHT_POINTS).show(ui, |ui, _| {
+                        // Its scroll state belongs to the page and the list as they are, so a new page or a shorter list starts at the top
+                        // (production keyed its scroll area by page); the focused row's Recover button reveals itself when it takes focus
+                        Stack::new().id_salt(("recovery_copies", page, recovery.copies.len())).fill().scroll(Scroll::vertical()).gap(Gap::Section).show(
+                            ui,
+                            |ui, _| {
+                                for (index, copy) in shown.iter().copied() {
+                                    let focus = focus_path == Some(copy.path.as_str());
+                                    let stem = project_stem(&copy.name);
+                                    // Every copy has the same buttons: each says which copy it acts on, the copy's whole name when another shares its project's
+                                    let action_name = if shared_names.contains(stem) { copy.name.as_str() } else { stem };
+                                    let asked = &asked;
+                                    Stack::new().show(ui, |ui, _| {
+                                        Text::new(stem.to_string()).show(ui);
+                                        Text::new(trf("Autosaved {time}", &[("time", &local_time(&copy.modified))])).show(ui);
+                                        match &copy.saved_project {
+                                            Some(project) => Text::new(trf("Project: {path}", &[("path", project)])).show(ui),
+                                            None => Text::new(tr("No known saved project").to_string()).show(ui),
+                                        };
+                                        Row::new().wrap(true).show(ui, |ui, _| {
+                                            let mut recover = Button::new(format!("{} {}", tr("Recover"), action_name))
+                                                .painted(tr("Recover"))
+                                                .variant(Variant::PRIMARY)
+                                                .enabled(!opening);
+                                            if focus {
+                                                // The framework's own focus request: a response's egui focus does not move the framework's
+                                                recover = recover.request_focus(FocusRequest::Take);
+                                            }
+                                            if recover.show(ui).clicked() {
+                                                asked.set(Some(RecoveryRequest::Recover(index)));
+                                            }
+                                            if Button::new(format!("{} {}", tr("Show in folder"), action_name))
+                                                .painted(tr("Show in folder"))
+                                                .enabled(!opening)
+                                                .show(ui)
+                                                .clicked()
+                                            {
+                                                asked.set(Some(RecoveryRequest::Show(index)));
+                                            }
+                                            let discard =
+                                                Button::new(format!("{} {}", tr("Discard"), action_name)).painted(tr("Discard")).enabled(!opening).show(ui);
+                                            if discard.clicked() {
+                                                asked.set(Some(RecoveryRequest::AskToDiscard(index)));
+                                            }
+                                        });
+                                    });
+                                }
+                            },
+                        );
+                    });
+                    let _ = list_height;
+
+                    if let Some(name) = &opening_name {
+                        Notice::new(Tone::Neutral, trf("Recovering {name}...", &[("name", name)]))
+                            .layout(NoticeLayout::Inline)
+                            .announce(Politeness::Polite)
+                            .show(ui);
+                    }
+                })
+        },
+    );
 
     let not_now = output.picked == Some(0) || output.closed.is_some() || !open;
     let request = asked.take();
