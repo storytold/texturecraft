@@ -126,7 +126,7 @@ fn material_rows(app: &mut TextureCraftApp, ui: &mut Ui, fill: &Fill, base: &Val
         && let Some(channel) = channels.get(pick.index)
     {
         let enable = pick.solo || !enabled.get(pick.index).copied().unwrap_or(false);
-        app.run("layer.fill.set", with(base, json!({"channel": channel.id(), "enabled": enable, "solo": pick.solo})));
+        app.run("layer.fill.set", with(base, json!({"channel": channel.id(), "enabled": enable, "solo": pick.solo, "toggleSolo": pick.solo})));
     }
 
     let salt = fill_key(base);
