@@ -64,10 +64,14 @@ impl Package<'_> {
         zip_entry(&mut self.zip, name)
     }
 
+    /// The first entry that matches `asset`. One that is there but cannot be read, or is over the RAM
+    /// budget, gives None: another file of the same name does not stand in for it.
     fn asset(&mut self, asset: &str) -> Option<Vec<u8>> {
         let rel = asset.trim_start_matches("./").trim_start_matches('/');
         let path = if self.dir.is_empty() { rel.to_string() } else { format!("{}/{rel}", self.dir) };
-        self.read(&path).or_else(|| self.read(rel)).or_else(|| self.read(&below(&format!("{}/{asset}", self.dir))?))
+        let names = [Some(path), Some(rel.to_string()), below(&format!("{}/{asset}", self.dir))];
+        let name = names.into_iter().flatten().find(|n| self.zip.index_for_name(n).is_some())?;
+        self.read(&name)
     }
 }
 
