@@ -18,6 +18,7 @@ use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, ColumnSpec, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec};
 use craft::ui::dialog::Dialog;
 use craft::ui::display::Text;
+use craft::ui::form::Field;
 use craft::ui::layout_components::Row;
 use craft::ui::list::ListRow;
 use craft::ui::notices::{Notice, NoticeLayout};
@@ -295,7 +296,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                         .layout(NoticeLayout::Inline)
                         .show(ui);
                 }
-                let _ = Select::new(tr("Destination"), Bind::given(Destination::OpenProject), &destinations).show(ui);
+                // The select names itself only to assistive tech: the field prints the label beside it
+                let _ = Field::new(tr("Destination")).show(ui, |ui, _| {
+                    let _ = Select::new(tr("Destination"), Bind::given(Destination::OpenProject), &destinations).show(ui);
+                });
             });
         shown.output.picked
     };
