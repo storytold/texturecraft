@@ -35,6 +35,18 @@ impl TileImage {
         TileImage { width, height, comps: comps.clamp(1, 4), tiles_x, tiles_y, tiles: Arc::new(vec![None; (tiles_x * tiles_y) as usize]) }
     }
 
+    /// Allocate a tile table fallibly when opening untrusted image data.
+    pub fn try_new(width: u32, height: u32, comps: usize) -> Result<TileImage, std::collections::TryReserveError> {
+        let (width, height) = (width.max(1), height.max(1));
+        let tiles_x = width.div_ceil(TILE);
+        let tiles_y = height.div_ceil(TILE);
+        let slots = (tiles_x as usize).saturating_mul(tiles_y as usize);
+        let mut tiles = Vec::new();
+        tiles.try_reserve_exact(slots)?;
+        tiles.resize_with(slots, || None);
+        Ok(TileImage { width, height, comps: comps.clamp(1, 4), tiles_x, tiles_y, tiles: Arc::new(tiles) })
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }

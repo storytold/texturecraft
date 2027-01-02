@@ -30,7 +30,13 @@ pub(super) const MAX_PENDING_BYTES: u64 = 1 << 30;
 // Bound scheduling storage without spawning a new group for every few tiny entries
 const MAX_WINDOW_ENTRIES: usize = 1024;
 
-pub(super) fn window_end<R: Read + Seek>(zip: &ZipArchive<R>, start: usize, workers: usize, pending_bytes: u64) -> usize {
+pub(super) fn window_end<R: Read + Seek>(
+    zip: &ZipArchive<R>,
+    start: usize,
+    workers: usize,
+    pending_bytes: u64,
+    mut retained_bytes: impl FnMut(usize) -> u64,
+) -> usize {
     if workers <= 1 {
         return zip.len();
     }
@@ -38,7 +44,9 @@ pub(super) fn window_end<R: Read + Seek>(zip: &ZipArchive<R>, start: usize, work
     let end = start.saturating_add(MAX_WINDOW_ENTRIES).min(zip.len());
     let mut remaining_bytes = pending_bytes;
     for index in start..end {
-        let entry_bytes = zip.by_index_data(index).map_or(0, |entry| entry.size());
+        // Include the byte that detects a decompressed entry exceeding its declaration,
+        // together with retained allocations such as pixel tile tables.
+        let entry_bytes = zip.by_index_data(index).map_or(1, |entry| entry.size().saturating_add(1)).saturating_add(retained_bytes(index));
         let Some(remaining) = remaining_bytes.checked_sub(entry_bytes) else {
             return index.max(start + 1);
         };
@@ -128,4 +136,30 @@ pub(super) fn decode_window<R: Read + Seek, W: Read + Seek>(
     _decode: impl Fn(zip::result::ZipResult<zip::read::ZipFile<'_, W>>) -> Charged<DecodedEntry> + Sync,
 ) -> Vec<Option<Charged<DecodedEntry>>> {
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Cursor, Write};
+
+    use zip::write::SimpleFileOptions;
+    use zip::{ZipArchive, ZipWriter};
+
+    use super::window_end;
+
+    #[test]
+    fn parallel_windows_count_overrun_probe_and_retained_table_bytes() {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for name in ["first", "second"] {
+            writer.start_file(name, SimpleFileOptions::default()).unwrap();
+            writer.write_all(&[0]).unwrap();
+        }
+        let bytes = writer.finish().unwrap().into_inner();
+        let archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let retained = |_: usize| 1;
+
+        // Each entry costs one declared byte, one overrun probe, and one retained byte.
+        assert_eq!(window_end(&archive, 0, 2, 6, retained), 2);
+        assert_eq!(window_end(&archive, 0, 2, 5, retained), 1);
+    }
 }
