@@ -80,6 +80,7 @@ fn export_mask_to_file_writes_the_mask_where_the_dialog_answered() {
 }
 
 #[test]
+#[expect(clippy::disallowed_methods, reason = "image data: the gray the copied mask must hold")]
 fn copy_mask_to_clipboard_puts_the_gray_image_on_the_clipboard() {
     let mut h = harness(true);
     open_menu(&mut h);

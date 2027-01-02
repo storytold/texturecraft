@@ -103,6 +103,7 @@ pub(crate) fn bumped_normal(normal: Vec3, slope: [f32; 2], radius: f32) -> Vec3 
 }
 
 /// One sphere pixel of `sample`, bumped by `slope` and `coverage` opaque
+#[expect(clippy::disallowed_methods, reason = "image data: a shaded pixel of a material swatch")]
 fn lit_pixel(normal: Vec3, slope: [f32; 2], radius: f32, sample: &Sample, coverage: f32) -> Color32 {
     let linear = shade(bumped_normal(normal, slope, radius).to_array(), sample.base, sample.metallic, sample.roughness);
     let color = linear.map(|component| (linear_to_srgb(aces(component * EXPOSURE)) * 255.0 + 0.5) as u8);
@@ -110,6 +111,7 @@ fn lit_pixel(normal: Vec3, slope: [f32; 2], radius: f32, sample: &Sample, covera
 }
 
 /// Grayscale `size²` swatch of procedural `kind`
+#[expect(clippy::disallowed_methods, reason = "image data: the pattern's value as a swatch pixel")]
 pub fn procedural_image(kind: ProceduralKind, size: usize) -> ColorImage {
     use texturecraft_engine::compose::pattern::{Coords, procedural};
     use texturecraft_engine::core::{Procedural, Projection};
@@ -135,11 +137,13 @@ pub fn alpha_image(alpha: &LibraryAlpha, size: usize) -> ColorImage {
 
 /// White-on-black preview of the selected generator settings.
 pub fn library_alpha_image(alpha: &LibraryAlpha, params: &LibraryAlphaParams, size: usize) -> ColorImage {
+    #[expect(clippy::disallowed_methods, reason = "image data: the alpha's coverage as swatch pixels")]
     let pixels = alpha.render_configured(size, ALPHA_SUPERSAMPLE, params).into_iter().map(|v| Color32::from_gray((v * 255.0 + 0.5) as u8)).collect();
     ColorImage::new([size, size], pixels)
 }
 
 /// Letterbox into a `size²` square, compositing transparency over black
+#[expect(clippy::disallowed_methods, reason = "image data: the image's own pixels in its swatch")]
 pub fn image_preview(img: &ImageRes, size: usize) -> ColorImage {
     let aspect = img.width as f32 / img.height.max(1) as f32;
     let (scale_u, scale_v) = if aspect >= 1.0 { (1.0, aspect) } else { (1.0 / aspect.max(1e-6), 1.0) };
@@ -162,6 +166,7 @@ pub fn image_preview(img: &ImageRes, size: usize) -> ColorImage {
 }
 
 /// Preview the brush along an S curve in a `size_px` square
+#[expect(clippy::disallowed_methods, reason = "image data: the stroke's coverage as swatch pixels")]
 pub fn stroke_preview(brush: &BrushSettings, size_px: usize, image: Option<&ImageRes>) -> ColorImage {
     // Leave room around the S curve
     const STROKE_RADIUS_FRACTION: f32 = 0.11;
@@ -190,6 +195,7 @@ pub fn stroke_strip(
     tint: impl Fn(usize) -> [u8; 3],
 ) -> ColorImage {
     let cover = stamp_coverage(brush, image, size, radius, curve);
+    #[expect(clippy::disallowed_methods, reason = "image data: the stroke's coverage in the caller's data colour")]
     let pixels = cover
         .into_iter()
         .enumerate()
@@ -263,6 +269,7 @@ fn stamp_coverage(
 }
 
 /// Environment `name`'s panorama across a `size²` swatch, transparent above and below
+#[expect(clippy::disallowed_methods, reason = "image data: the environment's own pixels in its swatch")]
 pub fn environment_image(name: &str, size: usize) -> ColorImage {
     let panorama = texturecraft_render::ibl::environment(name, u32::try_from(size).unwrap_or(u32::MAX));
     let (width, height) = (panorama.width as usize, panorama.height as usize);

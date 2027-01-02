@@ -50,7 +50,9 @@ const CENTER_LIGHT: f32 = 0.25;
 
 /// The radial square at rest and the opacity of its accent fill when active
 const SQUARE_EDGE_WIDTH: f32 = 1.3;
+#[expect(clippy::disallowed_methods, reason = "a manipulator drawn in the 3D scene over the mesh, the same in every theme: no token names it")]
 const SQUARE_FILL: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
+#[expect(clippy::disallowed_methods, reason = "a manipulator drawn in the 3D scene over the mesh, the same in every theme: no token names it")]
 const SQUARE_EDGE: Color32 = Color32::from_rgba_premultiplied(190, 190, 190, 190);
 const SQUARE_ACTIVE_OPACITY: f32 = 0.45;
 
@@ -58,6 +60,7 @@ const SQUARE_ACTIVE_OPACITY: f32 = 0.45;
 const AXIS_CHANNELS: [DataChannel; 3] = [DataChannel::Red, DataChannel::Green, DataChannel::Blue];
 
 /// `linear` RGB as a screen color with `alpha`
+#[expect(clippy::disallowed_methods, reason = "the colour is data: a data channel's tint at the handle's opacity")]
 pub(super) fn color(linear: [f32; 3], alpha: u8) -> Color32 {
     let [r, g, b] = linear.map(|channel| (texturecraft_engine::texel::linear_to_srgb(channel.clamp(0.0, 1.0)) * 255.0 + 0.5) as u8);
     Color32::from_rgba_unmultiplied(r, g, b, alpha)

@@ -116,6 +116,7 @@ pub fn semibold(size: f32) -> FontId {
 
 /// An axis arrow's shaft as the symmetry manipulator and the projection gizmos draw it: its width, the dark halo under it and the halo's extra width (points at the default size)
 pub const SHAFT_WIDTH: f32 = 2.2;
+#[expect(clippy::disallowed_methods, reason = "the halo under a manipulator drawn in the 3D scene over the mesh, the same in every theme: no token names it")]
 pub const SHAFT_HALO: Color32 = Color32::from_black_alpha(128);
 pub const SHAFT_HALO_EXTRA_WIDTH: f32 = 3.0;
 

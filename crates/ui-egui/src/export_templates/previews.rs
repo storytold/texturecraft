@@ -75,6 +75,7 @@ impl MapPreviewPictures {
 
         // Keep alpha separate so the file preview shows the stored colour
         let color = preview.channels.starts_with(&[Dest::R, Dest::G, Dest::B]);
+        #[expect(clippy::disallowed_methods, reason = "image data: the pixels of the exported map's preview")]
         let pixels: Vec<_> = (0..pixel_count)
             .map(|pixel| if color { Color32::from_rgb(value(pixel, 0), value(pixel, 1), value(pixel, 2)) } else { Color32::from_gray(value(pixel, 0)) })
             .collect();

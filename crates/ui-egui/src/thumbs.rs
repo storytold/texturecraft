@@ -506,6 +506,7 @@ fn picture_or_blank(image: Option<ColorImage>) -> LoadedPicture {
 }
 
 /// `image` at its own aspect, its longer side `side` at most and never enlarged
+#[expect(clippy::disallowed_methods, reason = "image data: the stencil image's own pixels")]
 fn stencil_image(image: &ImageRes, side: u32) -> ColorImage {
     let scale = (side.min(STENCIL_MAX_SIDE_PX) as f32 / image.width.max(image.height).max(1) as f32).min(1.0);
     let (w, h) = (((image.width as f32 * scale) as usize).max(1), ((image.height as f32 * scale) as usize).max(1));
@@ -523,6 +524,7 @@ fn stencil_image(image: &ImageRes, side: u32) -> ColorImage {
 
 /// An ID map `width` texels wide, its colours as stored, its longer side `side`; texels are taken whole (the store
 /// samples it `NEAREST`)
+#[expect(clippy::disallowed_methods, reason = "image data: the baked map's own pixels")]
 fn id_map_image(map: &[f32], width: u32, side: u32) -> ColorImage {
     let components = BakedMap::Id.components();
     let width = width.max(1) as usize;
@@ -719,6 +721,7 @@ const SPHERE_EXPOSURE: f32 = 1.4;
 /// A small shaded sphere of `base` color with the material's `metallic` and `roughness` (0..1), drawn with a
 /// vertex-colored mesh
 pub fn paint_material_sphere(painter: &Painter, center: Pos2, radius: f32, base: [f32; 3], metallic: f32, roughness: f32) {
+    #[expect(clippy::disallowed_methods, reason = "the colour is data: the material's shaded base colour")]
     let color = |dx: f32, dy: f32| {
         let distance_squared = (dx * dx + dy * dy).min(1.0);
         let normal = [dx, dy, (1.0 - distance_squared).sqrt()];
@@ -768,6 +771,7 @@ pub fn paint_alpha(p: &Painter, rect: Rect, a: BrushAlpha, hardness: f32) {
             let v = a.sample(lx, ly, hardness, 7);
             if v > 0.02 {
                 let r = Rect::from_min_size(rect.min + egui::vec2(x as f32 * cell, y as f32 * cell), egui::vec2(cell + 0.5, cell + 0.5));
+                #[expect(clippy::disallowed_methods, reason = "image data: the brush alpha's coverage as white cells")]
                 p.rect_filled(r, 0.0, Color32::from_white_alpha((v * 255.0) as u8));
             }
         }

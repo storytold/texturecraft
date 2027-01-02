@@ -69,6 +69,8 @@ craft = { git = "https://github.com/storytold/craft-libs", rev = "d8847631a8" }
 # The build scripts' side of the catalogs and fonts (build helpers stay direct).
 craft-i18n-build = { git = "https://github.com/storytold/craft-libs", rev = "d8847631a8" }
 craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "d8847631a8" }
+# The suite's design-system checker, for `cargo xtask widgets` (xtask only).
+craft-design-lint = { git = "https://github.com/storytold/craft-libs", rev = "d8847631a8" }
 # Mesh import without 3MF: the facade's `mesh` feature takes craft-mesh's default formats, so this stays direct.
 craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "d8847631a8", default-features = false, features = ["stl", "ply", "fbx", "obj", "gltf", "dae", "abc"] }
 

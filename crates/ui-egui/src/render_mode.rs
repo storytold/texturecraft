@@ -830,6 +830,7 @@ fn step_cpu(app: &mut TextureCraftApp, ctx: &egui::Context, rect: Rect) -> Optio
                 return app.render.texture.as_ref().map(TextureHandle::id);
             }
 
+            #[expect(clippy::disallowed_methods, reason = "image data: the rendered frame's pixels")]
             pixels.extend(frame.rgba.as_chunks::<4>().0.iter().map(|&[r, g, b, a]| Color32::from_rgba_unmultiplied(r, g, b, a)));
             let image = ColorImage::new([frame.width as usize, frame.height as usize], pixels);
             match app.render.texture.as_mut() {
