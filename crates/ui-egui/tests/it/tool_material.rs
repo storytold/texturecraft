@@ -56,6 +56,11 @@ fn click_in_card(harness: &mut Harness<'_, TextureCraftApp>, card: &str, role: R
 #[test]
 fn each_channel_that_is_on_gets_a_card_whose_reset_returns_the_channels_default() {
     let mut harness = material_section("paint");
+    let pill_y: Vec<f32> = ["Base color", "Metallic", "Roughness", "Normal", "Height"]
+        .into_iter()
+        .map(|name| harness.query_by_role_and_label(Role::Button, name).unwrap().rect().center().y)
+        .collect();
+    assert!(pill_y.iter().all(|y| (*y - pill_y[0]).abs() < 1.0), "default Material pills fit on one row");
     assert!(harness.query_by_role_and_label(Role::ColorWell, "Base color").is_some(), "Base color is a colour bar");
     for gray in ["Metallic", "Roughness", "Height"] {
         assert!(harness.query_by_role_and_label(Role::Slider, gray).is_some(), "{gray} is a gray ramp");
@@ -69,8 +74,12 @@ fn each_channel_that_is_on_gets_a_card_whose_reset_returns_the_channels_default(
 
     assert_eq!(tool_value(&harness, Channel::Metallic), Channel::Metallic.default_value(), "⟲ goes back to the channel's default");
 
-    click_widget(&mut harness, Role::Button, "Metal");
+    click_widget(&mut harness, Role::Button, "Metallic");
 
     assert!(!harness.state().session.tool.enabled.contains(&Channel::Metallic), "off in the strip, the brush stops painting Metallic");
     assert!(card_row(&harness, "Metallic").is_none(), "a channel that is off has no card");
+
+    click_widget(&mut harness, Role::Button, "Height");
+    assert!(!harness.state().session.tool.enabled.contains(&Channel::Height), "the full accessible Height label activates its compact pill");
+    assert!(harness.query_by_role_and_label(Role::Slider, "Height").is_none(), "turning Height off removes its card");
 }

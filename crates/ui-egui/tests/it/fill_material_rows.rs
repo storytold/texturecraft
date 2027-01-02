@@ -156,6 +156,8 @@ fn a_uniform_gray_ramp_inverts_its_value() {
     harness.run_steps(SETTLE_FRAMES);
 
     let track = harness.get_by_role_and_label(Role::Slider, "Roughness").rect();
+    let invert = harness.get_by_role_and_label(Role::Button, "Invert").rect();
+    assert!(invert.y_range().contains(track.center().y), "Invert shares the slider row: button {invert:?}, slider {track:?}");
     click_at(&mut harness, along(track, 0.3));
     harness.run_steps(SETTLE_FRAMES);
     let Source::Uniform(set) = source(&harness, layer, Channel::Roughness) else { panic!("uniform") };

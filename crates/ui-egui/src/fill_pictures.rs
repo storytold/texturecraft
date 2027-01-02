@@ -63,6 +63,10 @@ const PROJECTION_GLYPH_SHARE: f32 = 0.85;
 
 /// The shape a projection wraps around, as an icon in the accent colour
 pub(crate) fn projection_picture(cx: &ContentPainterCx, rect: Rect, kind: ProjectionKind) {
+    if kind == ProjectionKind::Triplanar {
+        triplanar_picture(cx, rect);
+        return;
+    }
     let icon = match kind {
         ProjectionKind::UvTile | ProjectionKind::Uv => "square",
         ProjectionKind::Triplanar => "cube",
@@ -72,6 +76,85 @@ pub(crate) fn projection_picture(cx: &ContentPainterCx, rect: Rect, kind: Projec
     };
     let glyph = Rect::from_center_size(rect.center(), vec2(rect.height(), rect.height()) * PROJECTION_GLYPH_SHARE);
     cx.with_draw(|draw| draw.icon(glyph, &IconSpec::svg(IconId::new(icon)).color(Ink::of(draw).accent)));
+}
+
+/// A checker-textured triplanar cube and the small projection dial shown beside it
+pub(crate) fn triplanar_picture(cx: &ContentPainterCx, rect: Rect) {
+    let h = rect.height();
+    let center = pos2(rect.center().x - h * 0.14, rect.center().y);
+    let points = [
+        pos2(center.x, rect.top() + h * 0.06),
+        pos2(center.x - h * 0.30, rect.top() + h * 0.23),
+        pos2(center.x, rect.top() + h * 0.40),
+        pos2(center.x + h * 0.30, rect.top() + h * 0.23),
+        pos2(center.x - h * 0.30, rect.top() + h * 0.60),
+        pos2(center.x, rect.top() + h * 0.77),
+        pos2(center.x + h * 0.30, rect.top() + h * 0.60),
+    ];
+    let faces = [[points[0], points[3], points[2], points[1]], [points[1], points[2], points[5], points[4]], [points[2], points[3], points[6], points[5]]];
+    let dial_center = pos2(rect.right() - h * 0.18, rect.center().y + h * 0.13);
+    let dial_radius = h * 0.105;
+    cx.with_draw(|draw| {
+        let ink = Ink::of(draw);
+        for (index, face) in faces.iter().enumerate() {
+            for row in 0..2 {
+                for column in 0..2 {
+                    let u0 = column as f32 * 0.5;
+                    let u1 = u0 + 0.5;
+                    let v0 = row as f32 * 0.5;
+                    let v1 = v0 + 0.5;
+                    let cell =
+                        PaintShape::Polygon(vec![quad_point(*face, u0, v0), quad_point(*face, u1, v0), quad_point(*face, u1, v1), quad_point(*face, u0, v1)]);
+                    let checker = if (row + column) % 2 == 0 { ink.light } else { ink.dark };
+                    let shade = match index {
+                        0 => ink.accent,
+                        1 => ink.accent_shade,
+                        _ => ink.accent_soft,
+                    };
+                    draw.fill(&cell, checker);
+                    draw.faded(0.22, |draw| draw.fill(&cell, shade));
+                }
+            }
+            draw.stroke(&PaintShape::Polygon(face.to_vec()), StrokeWidth::Thin, ink.text);
+        }
+        draw.stroke(&PaintShape::Circle(dial_center, dial_radius), StrokeWidth::Thin, ink.text);
+        draw.stroke(
+            &PaintShape::Path(vec![dial_center, pos2(dial_center.x + dial_radius * 0.55, dial_center.y - dial_radius * 0.55)]),
+            StrokeWidth::Thin,
+            ink.accent,
+        );
+    });
+}
+
+/// The checker cube as the face of the Move on model pad, with its hand affordance.
+pub(crate) fn triplanar_move_picture(cx: &ContentPainterCx, rect: Rect) {
+    triplanar_picture(cx, rect);
+    let side = rect.height();
+    let center = pos2(rect.right() - side * 0.18, rect.bottom() - side * 0.14);
+    let hand = Rect::from_center_size(center, vec2(side, side) * 0.19);
+    cx.with_draw(|draw| draw.icon(hand, &IconSpec::svg(IconId::new("hand")).color(Ink::of(draw).text)));
+}
+
+/// Interpolate a point in a projected checker face
+fn quad_point(corners: [Pos2; 4], across: f32, down: f32) -> Pos2 {
+    let top = corners[0] + (corners[1] - corners[0]) * across;
+    let bottom = corners[3] + (corners[2] - corners[3]) * across;
+    top + (bottom - top) * down
+}
+
+#[cfg(test)]
+mod projection_picture_tests {
+    use super::quad_point;
+    use egui::{Pos2, pos2};
+
+    #[test]
+    fn checker_cells_reach_each_face_corner() {
+        let face: [Pos2; 4] = [pos2(0.0, 0.0), pos2(8.0, 0.0), pos2(6.0, 8.0), pos2(2.0, 8.0)];
+        assert_eq!(quad_point(face, 0.0, 0.0), face[0]);
+        assert_eq!(quad_point(face, 1.0, 0.0), face[1]);
+        assert_eq!(quad_point(face, 1.0, 1.0), face[2]);
+        assert_eq!(quad_point(face, 0.0, 1.0), face[3]);
+    }
 }
 
 /// Cells across a magnified edge in the Filtering picture

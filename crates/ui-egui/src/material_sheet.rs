@@ -45,22 +45,24 @@ fn channel_card(app: &mut TextureCraftApp, ui: &mut Ui, channel: Channel) {
     let line = if channel.kind() == ChannelKind::NormalMap { tr("Flat") } else { tr("Uniform") };
 
     let mut reset = false;
-    Row::new().fill_width().show(ui, |ui, _| {
-        Picture::painter("", ThumbAspect::new(1, 1), |cx, rect| {
-            cx.data_shapes(vec![Shape::rect_filled(rect, CornerRadius::ZERO, shown_color(value))]);
-        })
-        .show(ui);
-        Stack::new().fill_width().show(ui, |ui, _| {
-            Text::new(slot.name()).show(ui);
-            Text::new(line).shade(Shade::Muted).show(ui);
+    egui::Frame::group(ui.style()).fill(ui.visuals().extreme_bg_color).show(ui, |ui| {
+        Row::new().fill_width().show(ui, |ui, _| {
+            Picture::painter("", ThumbAspect::new(1, 1), |cx, rect| {
+                cx.data_shapes(vec![Shape::rect_filled(rect, CornerRadius::ZERO, shown_color(value))]);
+            })
+            .show(ui);
+            Stack::new().fill_width().show(ui, |ui, _| {
+                Text::new(slot.name()).show(ui);
+                Text::new(line).shade(Shade::Muted).show(ui);
+            });
+            let button = IconButton::new(IconId::new("reset")).label(tr("Restore defaults")).enabled(value != default).show(ui);
+            reset |= clicked(&button);
         });
-        let button = IconButton::new(IconId::new("reset")).label(tr("Restore defaults")).enabled(value != default).show(ui);
-        reset |= clicked(&button);
+        channel_value(app, ui, channel);
     });
     if reset {
         app.run("tool.material", json!({"channel": channel.id(), "value": default}));
     }
-    channel_value(app, ui, channel);
 }
 
 /// The control of one channel's value: a colour bar for a colour, a gray ramp with an invert button for a scalar; a normal paints flat and has none
@@ -84,6 +86,17 @@ pub(crate) fn channel_value(app: &mut TextureCraftApp, ui: &mut Ui, channel: Cha
             Text::new(tr("Normal: painting uses the flat normal")).shade(Shade::Muted).show(ui);
         }
     }
+}
+
+/// A channel value with its name shown beside the control, for callers without a channel-card heading
+pub(crate) fn labeled_channel_value(app: &mut TextureCraftApp, ui: &mut Ui, channel: Channel) {
+    if channel.kind() != ChannelKind::Color {
+        channel_value(app, ui, channel);
+        return;
+    }
+
+    let slot = SourceSlot::Channel(channel);
+    Field::new(slot.name()).show(ui, |ui, _| channel_value(app, ui, channel));
 }
 
 /// A black-to-white slider over `range` with an invert button at its end; the value an edit or the invert gives, if either happened, with whether it continues the undo step its gesture opened (the invert is a step of its own). The invert mirrors the value inside the range: `1 - v` over 0..1, `-v` over -1..1.

@@ -16,7 +16,7 @@ use texturecraft_engine::{FillHitTest, StackTarget};
 use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
 use crate::layers_panel::targets_content;
-use crate::material_sheet::{channel_value, gray_ramp};
+use crate::material_sheet::{gray_ramp, labeled_channel_value};
 use crate::tool_channel_pills;
 
 /// The polygon fill section's body: Selection mode, Fill mode, Hit-test, Visible polygons only and Blending, then
@@ -82,7 +82,7 @@ fn settings(app: &mut TextureCraftApp, ui: &mut Ui) {
         Ok(false) => {
             Section::fixed(tr("Material")).show(ui, |ui, _| {
                 for channel in tool_channel_pills::show(app, ui, tr("Channels"), None) {
-                    channel_value(app, ui, channel);
+                    labeled_channel_value(app, ui, channel);
                 }
             });
         }
