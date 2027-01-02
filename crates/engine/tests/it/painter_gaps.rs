@@ -1217,3 +1217,85 @@ fn a_saved_decal_with_an_out_of_range_axis_is_repaired_on_load_and_can_be_edited
 
     assert_eq!(decal_of(&loaded, layer).symmetry.unwrap().axis, 2);
 }
+
+#[test]
+fn layer_list_rejects_an_unknown_texture_set() {
+    let mut s = session();
+
+    let error = execute(&mut s, "layer.list", &json!({"ts": 99})).unwrap_err().to_string();
+    assert!(error.contains("layer.list") && error.contains("99"), "{error}");
+    let stack = execute(&mut s, "layer.list", &json!({"ts": 0})).unwrap();
+    assert!(stack.as_array().is_some_and(|layers| !layers.is_empty()), "the real stack still lists: {stack}");
+}
+
+#[test]
+fn layer_list_rejects_negative_and_string_indices() {
+    let mut s = session();
+
+    assert!(execute(&mut s, "layer.list", &json!({"ts": -1})).is_err(), "a negative set index is an error, not the active set");
+    assert!(execute(&mut s, "layer.list", &json!({"ts": "0"})).is_err(), "a string must not select a set");
+    let stack = execute(&mut s, "layer.list", &Value::Null).unwrap();
+    assert!(stack.as_array().is_some_and(|layers| !layers.is_empty()), "without `ts` the active stack still lists: {stack}");
+}
+
+#[test]
+fn layer_list_rejects_a_texture_set_index_that_exceeds_wasm_usize() {
+    let mut s = session();
+
+    let stack = execute(&mut s, "layer.list", &json!({"ts": 0})).unwrap();
+    assert!(stack.as_array().is_some_and(|layers| !layers.is_empty()), "set zero exists: {stack}");
+    assert!(execute(&mut s, "layer.list", &json!({"ts": 4_294_967_296u64})).is_err(), "overflow must not select set zero");
+}
+
+fn two_texture_sets() -> Session {
+    let mesh = primitives::builtin("material_ball").unwrap();
+    Session::new_project("t", mesh, "builtin:material_ball", None, 256).unwrap()
+}
+
+#[test]
+fn layer_list_rejects_fractions_between_two_existing_texture_sets() {
+    let mut s = two_texture_sets();
+    let stack = execute(&mut s, "layer.list", &json!({"ts": 1.0})).unwrap();
+    assert_eq!(stack[0]["id"], s.project().texture_sets[1].stack.last().unwrap().0);
+
+    for ts in [0.4, 0.6] {
+        for command in ["layer.list", "textureSet.select"] {
+            let error = execute(&mut s, command, &json!({"ts": ts})).unwrap_err().to_string();
+            assert!(error.contains(command) && error.contains("valid `ts` index required"), "{error}");
+        }
+    }
+    assert_eq!(s.ts(), 0);
+}
+
+#[test]
+fn texture_set_indices_distinguish_float_overflow_from_missing_sets() {
+    let mut s = two_texture_sets();
+    execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
+
+    for command in ["layer.list", "textureSet.select"] {
+        for ts in [18_446_744_073_709_551_616.0, 1e20] {
+            let error = execute(&mut s, command, &json!({"ts": ts})).unwrap_err().to_string();
+            assert!(error.contains(command) && error.contains("valid `ts` index required"), "{error}");
+        }
+        for ts in [4_294_967_296u64, u64::MAX] {
+            let error = execute(&mut s, command, &json!({"ts": ts})).unwrap_err().to_string();
+            assert!(error.contains(command) && error.contains(&format!("no texture set {ts}")), "{error}");
+        }
+    }
+    assert_eq!(s.ts(), 1);
+}
+
+#[test]
+fn layer_list_reads_another_set_without_changing_the_active_set() {
+    let mut s = two_texture_sets();
+    execute(&mut s, "textureSet.select", &json!({"ts": 1})).unwrap();
+
+    let other = execute(&mut s, "layer.list", &json!({"ts": 0})).unwrap();
+    let omitted = execute(&mut s, "layer.list", &json!({})).unwrap();
+    let null = execute(&mut s, "layer.list", &json!({"ts": null})).unwrap();
+
+    assert_eq!(s.ts(), 1);
+    assert_eq!(other[0]["id"], s.project().texture_sets[0].stack.last().unwrap().0);
+    assert_eq!(omitted[0]["id"], s.project().texture_sets[1].stack.last().unwrap().0);
+    assert_eq!(null, omitted);
+}

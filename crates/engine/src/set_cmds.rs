@@ -95,11 +95,16 @@ pub fn parts(s: &Session, ts: usize) -> Vec<String> {
 }
 
 pub(crate) fn ts_param(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
-    if p.get("ts").is_none_or(Value::is_null) {
+    let Some(value) = p.get("ts").filter(|value| !value.is_null()) else {
         return Ok(s.ts());
-    }
+    };
 
-    let index = u64p(p, "ts").ok_or_else(|| bad(cmd, "valid `ts` index required"))?;
+    // u64::MAX rounds up to 2^64 as f64, where the cast back to u64 saturates
+    const U64_END: f64 = u64::MAX as f64;
+    let index = value
+        .as_u64()
+        .or_else(|| value.as_f64().filter(|n| (0.0..U64_END).contains(n) && n.fract() == 0.0).map(|n| n as u64))
+        .ok_or_else(|| bad(cmd, "valid `ts` index required"))?;
     usize::try_from(index).ok().filter(|&index| index < s.set_count()).ok_or_else(|| bad(cmd, format!("no texture set {index}")))
 }
 
