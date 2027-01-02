@@ -20,6 +20,8 @@ pub struct UserPresets {
     pub list: Vec<ExportPreset>,
     /// Folder mirroring `list` as `<name>.json` files (desktop); None keeps them in memory.
     pub dir: Option<std::path::PathBuf>,
+    /// Exact source file for each loaded preset, including files under the legacy data root.
+    files: std::collections::HashMap<String, std::path::PathBuf>,
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -131,14 +133,39 @@ impl UserPresets {
 
     /// Mirror a saved preset to the library folder; `replaced` is the name it had before.
     #[cfg(not(target_arch = "wasm32"))]
-    fn write(&self, preset: &ExportPreset, replaced: Option<&str>) -> std::result::Result<(), String> {
-        let (Some(dir), Some(path)) = (&self.dir, self.file(&preset.name)) else { return Ok(()) };
-        let json = texturecraft_formats::preset_to_json(preset).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        texturecraft_formats::write_atomic(&path, json.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-        if let Some(old) = replaced.filter(|old| file_key(old) != file_key(&preset.name)) {
-            self.delete(old);
+    fn write(&mut self, preset: &ExportPreset, replaced: Option<&str>) -> std::result::Result<(), String> {
+        let Some(dir) = self.dir.as_deref() else { return Ok(()) };
+        let previous_path = replaced.and_then(|name| self.files.get(&name.to_ascii_lowercase())).cloned();
+        let path = match (replaced, previous_path.as_ref()) {
+            (Some(old), Some(path)) if same_name(old, &preset.name) => path.clone(),
+            (_, previous) => previous.and_then(|path| path.parent()).unwrap_or(dir).join(format!("{}.json", sanitize_library_stem(preset.name.trim()))),
+        };
+        let same_file =
+            previous_path.as_ref().is_some_and(|old| old == &path || old.canonicalize().ok().zip(path.canonicalize().ok()).is_some_and(|(a, b)| a == b));
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) if !same_file => return Err(format!("{} already exists", path.display())),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(format!("cannot check {}: {error}", path.display())),
+            _ => {}
         }
+        let json = texturecraft_formats::preset_to_json(preset).map_err(|e| e.to_string())?;
+        let destination = path.parent().unwrap_or(dir);
+        std::fs::create_dir_all(destination).map_err(|e| format!("cannot create {}: {e}", destination.display()))?;
+        texturecraft_formats::write_atomic(&path, json.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        if let Some(old) = previous_path.as_ref().filter(|old| !same_file && *old != &path)
+            && let Err(error) = std::fs::remove_file(old)
+        {
+            return Err(match std::fs::remove_file(&path) {
+                Ok(()) => format!("cannot remove {}: {error}", old.display()),
+                Err(cleanup) => format!("cannot remove {}: {error}; cleanup {} failed: {cleanup}", old.display(), path.display()),
+            });
+        }
+        if let Some(old) = replaced {
+            let key = old.to_ascii_lowercase();
+            if key != preset.name.to_ascii_lowercase() {
+                self.files.remove(&key);
+            }
+        }
+        self.files.insert(preset.name.to_ascii_lowercase(), path);
         Ok(())
     }
 
@@ -148,11 +175,12 @@ impl UserPresets {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn delete(&self, name: &str) {
-        if let Some(path) = self.file(name) {
+    fn delete(&mut self, name: &str) {
+        if let Some(path) = self.files.get(&name.to_ascii_lowercase()).cloned().or_else(|| self.file(name)) {
             // A file that is already gone is fine.
             let _ = std::fs::remove_file(path);
         }
+        self.files.remove(&name.to_ascii_lowercase());
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -183,16 +211,37 @@ impl Session {
     /// mirror later saves there. Returns a warning per file that was skipped.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_export_presets(&mut self, dir: std::path::PathBuf) -> Vec<String> {
+        let write_dir = dir.clone();
+        self.load_export_presets_from(std::slice::from_ref(&dir), write_dir)
+    }
+
+    /// Load current and legacy preset roots in precedence order while writing new presets to `write_dir`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_export_presets_from(&mut self, dirs: &[std::path::PathBuf], write_dir: std::path::PathBuf) -> Vec<String> {
         let mut warnings = Vec::new();
-        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))).collect())
-            .unwrap_or_default();
+        let mut files = Vec::new();
+        for (root_index, dir) in dirs.iter().enumerate() {
+            files.extend(
+                std::fs::read_dir(dir)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| (root_index, entry.path()))
+                    .filter(|(_, path)| path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"))),
+            );
+        }
         files.sort();
-        let mut lib = UserPresets { list: Vec::new(), dir: Some(dir) };
+        let mut lib = UserPresets { list: Vec::new(), dir: Some(write_dir), files: Default::default() };
         let mut taken = TakenNames::default();
-        for path in files {
-            if let Err(error) = texturecraft_formats::load_preset(&path).map_err(|error| error.to_string()).and_then(|preset| lib.restore(preset, &mut taken)) {
-                warnings.push(format!("{}: {error}", path.display()));
+        for (_, path) in files {
+            match texturecraft_formats::load_preset(&path).map_err(|error| error.to_string()).and_then(|preset| {
+                let key = preset.name.trim().to_ascii_lowercase();
+                lib.restore(preset, &mut taken).map(|()| key)
+            }) {
+                Ok(key) => {
+                    lib.files.insert(key, path);
+                }
+                Err(error) => warnings.push(format!("{}: {error}", path.display())),
             }
         }
         self.export_presets = lib;
@@ -255,8 +304,8 @@ fn save(session: &mut Session, params: &Value) -> Result<Value> {
         preset.name = library.unique_name(&preset.name, target_index).ok_or_else(|| bad(CMD, "no unique export preset name is available"))?;
     }
 
-    let previous_name = target_index.and_then(|index| library.list.get(index)).map(|previous| previous.name.as_str());
-    library.write(&preset, previous_name).map_err(|error| bad(CMD, error))?;
+    let previous_name = target_index.and_then(|index| library.list.get(index)).map(|previous| previous.name.clone());
+    library.write(&preset, previous_name.as_deref()).map_err(|error| bad(CMD, error))?;
 
     let response = json!({ "name": preset.name });
     match target_index.and_then(|index| library.list.get_mut(index)) {
@@ -295,6 +344,54 @@ mod tests {
 
     fn preset(name: &str) -> Value {
         json!({"name": name, "maps": [{"file": "$mesh_$textureSet_R", "format": "Png", "bit_depth": 8, "channels": [["L", {"Channel": {"channel": "Roughness", "component": 0}}]]}]})
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn redirected_export_presets_keep_current_precedence_and_source_files() {
+        let root = tempfile::tempdir().unwrap();
+        let current = root.path().join("current");
+        let legacy = root.path().join("legacy");
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::create_dir_all(&legacy).unwrap();
+        let mut current_shared_json = preset("Shared");
+        current_shared_json["maps"][0]["bit_depth"] = json!(16);
+        let mut legacy_shared_json = preset("Shared");
+        legacy_shared_json["maps"][0]["bit_depth"] = json!(8);
+        let current_shared = preset_param(&current_shared_json, "test").unwrap();
+        let legacy_shared = preset_param(&legacy_shared_json, "test").unwrap();
+        let legacy_only = preset_param(&preset("Legacy only"), "test").unwrap();
+        std::fs::write(current.join("shared.json"), texturecraft_formats::preset_to_json(&current_shared).unwrap()).unwrap();
+        std::fs::write(legacy.join("shared.json"), texturecraft_formats::preset_to_json(&legacy_shared).unwrap()).unwrap();
+        std::fs::write(legacy.join("legacy.json"), texturecraft_formats::preset_to_json(&legacy_only).unwrap()).unwrap();
+
+        let mut session = session();
+        let warnings = session.load_export_presets_from(&[current.clone(), legacy.clone()], current.clone());
+        assert!(warnings.iter().any(|warning| warning.contains("shared.json")));
+        assert!(session.has_user_export_preset("Shared"));
+        assert_eq!(session.export_preset("Shared").unwrap().maps[0].bit_depth, 16, "current items win duplicate names");
+        assert_eq!(session.export_presets.files["legacy only"], legacy.join("legacy.json"));
+
+        let edited = preset_param(&preset("Legacy only"), "test").unwrap();
+        session.export_presets.write(&edited, Some("Legacy only")).unwrap();
+        assert!(legacy.join("legacy.json").is_file(), "the existing legacy source remains authoritative");
+        assert!(!current.join("Legacy_only.json").exists());
+        let new = preset_param(&preset("New current"), "test").unwrap();
+        session.export_presets.write(&new, None).unwrap();
+        assert_eq!(session.export_presets.files["new current"].parent(), Some(current.as_path()), "new presets use the current root");
+        let renamed = preset_param(&preset("Renamed legacy"), "test").unwrap();
+        std::fs::write(legacy.join("Renamed_legacy.json"), b"occupied").unwrap();
+        assert!(session.export_presets.write(&renamed, Some("Legacy only")).is_err());
+        assert_eq!(std::fs::read(legacy.join("Renamed_legacy.json")).unwrap(), b"occupied");
+        std::fs::remove_file(legacy.join("Renamed_legacy.json")).unwrap();
+        session.export_presets.write(&renamed, Some("Legacy only")).unwrap();
+        assert!(!legacy.join("legacy.json").exists());
+        assert_eq!(session.export_presets.files["renamed legacy"].parent(), Some(legacy.as_path()));
+        let index = session.export_presets.find("Legacy only").unwrap();
+        session.export_presets.list[index].name = "Renamed legacy".into();
+        run(&mut session, "export.preset.remove", json!({"name": "Renamed legacy"})).unwrap();
+        assert!(!legacy.join("legacy.json").exists(), "removal follows the selected source file");
+        assert!(!session.export_presets.files.contains_key("renamed legacy"));
     }
 
     fn run(s: &mut Session, id: &str, p: Value) -> Result<Value> {

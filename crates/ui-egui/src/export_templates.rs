@@ -504,7 +504,7 @@ pub fn load_library(app: &mut TextureCraftApp, storage: Option<&dyn eframe::Stor
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = storage;
-        let skipped = app.session.load_export_presets(crate::user_dir("export-presets"));
+        let skipped = app.session.load_export_presets_from(&crate::user_dirs("export-presets"), crate::user_dir("export-presets"));
         app.session.log.warnings(texturecraft_engine::log::LIBRARY_SOURCE, skipped.into_iter().map(|w| format!("Export template skipped: {w}")));
     }
     #[cfg(target_arch = "wasm32")]

@@ -95,7 +95,7 @@ pub(crate) fn refresh_assets(app: &mut TextureCraftApp) {
     app.library = None;
 
     #[cfg(not(target_arch = "wasm32"))]
-    for warning in app.session.load_brush_presets(crate::user_dir("brushes")) {
+    for warning in app.session.load_brush_presets_from(&crate::user_dirs("brushes"), crate::user_dir("brushes")) {
         app.toast(warning, true);
     }
 

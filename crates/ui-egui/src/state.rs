@@ -1229,7 +1229,7 @@ mod tests {
     #[test]
     fn the_data_folder_is_an_absolute_choice_or_documents_texturecraft() {
         let default = crate::data_folder("");
-        assert!(default.ends_with(std::path::Path::new("Documents").join("TextureCraft")));
+        assert_eq!(default, texturecraft_automation::desktop_prefs::documents_dir().join("TextureCraft"));
         assert_eq!(crate::data_folder("relative/dir"), default, "a relative path is not a choice");
         let chosen = std::env::temp_dir().join("tc-data");
         assert_eq!(crate::data_folder(&format!(" {} ", chosen.display())), chosen);
