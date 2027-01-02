@@ -127,6 +127,11 @@ impl AppThumbKey {
         }
     }
 
+    /// The same shelf picture requested ahead of its tile while an item tip is shown.
+    pub(crate) fn hovered(&self) -> Self {
+        AppThumbKey { id: format!("hover:{}", self.id).into(), priority: Priority(self.priority.0 + HOVER_PRIORITY_BOOST), ..self.clone() }
+    }
+
     /// The preview of generator `effect` as set (`preview` a [`ShelfPreview::GeneratorSet`] or
     /// [`ShelfPreview::Curvature`]): one key per shown preview, so the last finished picture stands in while the next
     /// renders.
@@ -759,6 +764,7 @@ pub fn paint_material_sphere(painter: &Painter, center: Pos2, radius: f32, base:
 
 /// Brush alpha preview drawn as small cells (cheap, no texture).
 pub fn paint_alpha(p: &Painter, rect: Rect, a: BrushAlpha, hardness: f32) {
+    let rect = alpha_square(rect);
     let n = 20;
     let cell = rect.width() / n as f32;
     for y in 0..n {
@@ -768,10 +774,15 @@ pub fn paint_alpha(p: &Painter, rect: Rect, a: BrushAlpha, hardness: f32) {
             let v = a.sample(lx, ly, hardness, 7);
             if v > 0.02 {
                 let r = Rect::from_min_size(rect.min + egui::vec2(x as f32 * cell, y as f32 * cell), egui::vec2(cell + 0.5, cell + 0.5));
-                p.rect_filled(r, 0.0, Color32::from_white_alpha((v * 255.0) as u8));
+                p.rect_filled(r.intersect(rect), 0.0, Color32::from_white_alpha((v * 255.0) as u8));
             }
         }
     }
+}
+
+fn alpha_square(rect: Rect) -> Rect {
+    let side = rect.width().min(rect.height());
+    Rect::from_center_size(rect.center(), egui::vec2(side, side))
 }
 
 #[cfg(test)]
@@ -788,6 +799,36 @@ mod tests {
 
     fn request() -> ThumbRequest {
         ThumbRequest::for_cell(32.0, 1.0)
+    }
+
+    #[test]
+    fn alpha_shape_fits_centered_inside_wide_and_tall_cells() {
+        let wide = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 60.0));
+        let tall = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(60.0, 100.0));
+        let context = egui::Context::default();
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("square alpha"));
+
+        for cell in [wide, tall] {
+            let mut output = context.run_ui(Default::default(), |ui| paint_alpha(&ui.ctx().layer_painter(layer), cell, BrushAlpha::Square, 1.0));
+            output.textures_delta.clear();
+            let painted = output.shapes.iter().fold(Rect::NOTHING, |bounds, shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == Color32::WHITE => bounds.union(rect.rect),
+                _ => bounds,
+            });
+            let side = cell.width().min(cell.height());
+            let square = Rect::from_center_size(cell.center(), egui::Vec2::splat(side));
+            assert_eq!(painted, square, "the square alpha fills its preview without painting outside it");
+        }
+    }
+
+    #[test]
+    fn an_item_tip_uses_a_distinct_higher_priority_picture_key() {
+        let preview = ShelfPreview::Image("sample.png".into(), image(0.5));
+        let tile = AppThumbKey::shelf(preview);
+        let tip = tile.hovered();
+
+        assert_ne!(tile.id, tip.id, "the tip cannot replace the tile's cached picture");
+        assert!(tip.priority.0 > tile.priority.0, "the hovered picture is requested sooner");
     }
 
     fn image(value: f32) -> Arc<ImageRes> {
