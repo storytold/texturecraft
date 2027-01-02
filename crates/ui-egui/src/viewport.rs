@@ -7,6 +7,7 @@ use texturecraft_render::SetHighlight;
 
 use crate::TextureCraftApp;
 
+mod bake_brush;
 mod brush_adjust;
 mod brush_cursor;
 mod closed_viewport_callback;
