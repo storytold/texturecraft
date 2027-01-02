@@ -56,8 +56,9 @@ pub struct CompositeProgram {
     pub(super) mask_layer: u32,
     /// The first operation of each draw of a layer with a mask, with the draw's placement
     pub(super) mask_layers: Vec<(LayerId, ContentsOffset, u32)>,
-    /// Side-table words to fill with image record offsets at upload (`ProceduralInputs::pack_image`)
-    pub(super) image_words: Vec<(u32, u32)>,
+    /// Side-table words to fill with image record offsets at upload (`ProceduralInputs::pack_image`,
+    /// or tile-table tagged offsets when the third element is true)
+    pub(super) image_words: Vec<(u32, u32, bool)>,
     /// The environment's diffuse light the program reads (`ProceduralInputs::reserve_environment`)
     pub(super) environment: Option<LateEnvironment>,
     /// Upload the second bake row block (`ProceduralInputs::read_bake_rows`)
@@ -416,8 +417,9 @@ impl CompositeProgram {
     /// environment's diffuse light (an imported environment is an image).
     pub fn set_tile_images(&mut self, images: &ImageStore) {
         self.retry_identity.take();
+        let grid = self.udim_layout.as_ref().map(|layout| layout.grid);
         self.tile_patterns.set_images(images);
-        self.material_images.set_images(images);
+        self.material_images.set_images(images, grid);
         self.micro.set_images(images);
         if let Some(environment) = &mut self.environment {
             environment.set(&EnvironmentSh::of(&environment.display, images));

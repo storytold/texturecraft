@@ -40,8 +40,8 @@ pub(super) struct ProceduralInputs {
     /// effects like the generators' sources.
     pub(super) input_sources: Vec<Operation>,
     /// Side-table words that hold an image's record offset once the atlas is laid out
-    /// (`pack_image`): (word index in the side table, image index).
-    pub(super) image_words: Vec<(u32, u32)>,
+    /// (`pack_image`): (word index in the side table, image index, whether UV-tiled lookup applies).
+    pub(super) image_words: Vec<(u32, u32, bool)>,
     /// The side-table word where the environment's diffuse light starts, filled at upload
     /// (`reserve_environment`).
     pub(super) environment_word: Option<u32>,
@@ -175,10 +175,20 @@ impl ProceduralInputs {
     /// image there (P3: a Color Selection's ID map).
     #[allow(dead_code)] // Used by the GPU port packages
     pub(super) fn pack_image(&mut self, name: &str, usage: ImageUse) -> Option<u32> {
+        self.pack_image_entry(name, usage, false)
+    }
+
+    /// Like [`Self::pack_image`], tagging the side-table word with a per-tile table when the
+    /// resolved image carries UDIM tiles for this texture set's grid
+    pub(super) fn pack_uv_image(&mut self, name: &str, usage: ImageUse) -> Option<u32> {
+        self.pack_image_entry(name, usage, true)
+    }
+
+    fn pack_image_entry(&mut self, name: &str, usage: ImageUse, uv_tiled: bool) -> Option<u32> {
         let image = self.materials.register_image(name, usage);
         let word = u32::try_from(self.ramp_words.len()).ok()?;
         let offset = self.pack_words(&[u32::MAX])?;
-        self.image_words.push((word, image));
+        self.image_words.push((word, image, uv_tiled));
         Some(offset)
     }
 

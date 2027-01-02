@@ -34,7 +34,7 @@ const DECAL_ALPHA_WORD: usize = 11;
 /// An alpha word with this bit names a list of alpha candidates (its count, then each image
 /// record, or this bit and a tile-image table's offset) instead of one image record
 /// (`DECAL_ALPHA_LIST` and `decal_alpha_image` in composite.wgsl)
-const DECAL_ALPHA_LIST: u32 = 0x8000_0000;
+pub(crate) const DECAL_ALPHA_LIST: u32 = 0x8000_0000;
 
 /// The words of a decal that projects nothing (the built-in decal path skips it), keeping its
 /// alpha image for P1's frames

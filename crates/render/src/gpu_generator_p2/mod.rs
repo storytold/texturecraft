@@ -176,7 +176,14 @@ fn slot_words(source: Option<&Source>, placement: &SlotPlacement, inputs: &mut P
     let (image, color, operation) = match source {
         None => (0, [0.0; 3], 0),
         Some(Source::Uniform(value)) => (0, *value, 0),
-        Some(Source::Image { name, .. }) => (inputs.pack_image(name, ImageUse::Material)?, [0.0; 3], 0),
+        Some(Source::Image { name, .. }) => {
+            let word = if placement.triplanar_contrast.is_none() {
+                inputs.pack_uv_image(name, ImageUse::Material)?
+            } else {
+                inputs.pack_image(name, ImageUse::Material)?
+            };
+            (word, [0.0; 3], 0)
+        }
 
         // Procedurals and anchors sample their unprojected source operation
         Some(other) => {

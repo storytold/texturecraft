@@ -252,15 +252,19 @@ fn pickers(app: &mut TextureCraftApp, ui: &mut Ui) {
     }
 }
 
-/// The bitmap picker's one tab: Textures (Import... first) and the Alphas in their shelf groups
+/// The bitmap picker's one tab: Textures (Import... and imported images), the Alphas in their shelf groups, and baked mesh maps when present
 fn bitmap_tabs(session: &Session) -> Vec<PickerTab<BitmapChoice>> {
     let tile = |id, label: &str, caption, picture| ResourcePickerItem { id, label: label.to_owned(), caption, picture };
-    let textures = ResourcePickerItem::textures(session, BitmapChoice::Import, |name| BitmapChoice::Image(name.to_owned()));
+    let textures = ResourcePickerItem::imported_textures(session, BitmapChoice::Import, |name| BitmapChoice::Image(name.to_owned()));
     let alphas = alphas::library()
         .iter()
         .map(|alpha| tile(BitmapChoice::Alpha(alpha.id.as_str()), tr(&alpha.label), Some(tr(alpha.category)), TilePicture::Alpha(alpha)))
         .collect();
-    let groups = vec![PickerGroup { header: Some(tr("Textures")), items: textures }, PickerGroup { header: Some(tr("Alphas")), items: alphas }];
+    let baked = ResourcePickerItem::baked_maps(session, |name| BitmapChoice::Image(name.to_owned()));
+    let mut groups = vec![PickerGroup { header: Some(tr("Textures")), items: textures }, PickerGroup { header: Some(tr("Alphas")), items: alphas }];
+    if !baked.is_empty() {
+        groups.push(PickerGroup { header: Some(tr("Mesh maps")), items: baked });
+    }
     vec![PickerTab { icon: IconId::new("layout_grid"), name: tr("Resources"), groups }]
 }
 

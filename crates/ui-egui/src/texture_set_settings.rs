@@ -310,7 +310,11 @@ fn mesh_maps(ui: &mut Ui, app: &TextureCraftApp, ts: usize, set: &TextureSet) ->
     for (index, map) in BakedMap::ALL.into_iter().enumerate() {
         let present = has_map(app, ts, map);
         let label = tr(baked_map_label(map));
-        let detail = if present { format!("{}_{}", set.name, map.id()) } else { trf("Select {map} map", &[("map", &label.to_lowercase())]) };
+        let detail = if present {
+            app.session.baked_map_resource_name(ts, map).map(str::to_owned).unwrap_or_else(|| format!("{}_{}", set.name, map.id()))
+        } else {
+            trf("Select {map} map", &[("map", &label.to_lowercase())])
+        };
         let clear = trf("Clear {map}", &[("map", &label)]);
         let channel = mesh_map_color(map);
         let shown = DropAction::<ShelfDrag>::new(slot_takes(AssetZone::ImageSlot)).id_salt(("tss_mesh_map", map.id())).show(ui, |ui, _| {

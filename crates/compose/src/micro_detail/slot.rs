@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use texturecraft_core::{NormalFormat, Source};
+use texturecraft_core::{NormalFormat, Source, TileGrid};
 
 use super::anchor_heights::AnchorHeights;
 use super::block_uvs;
@@ -15,6 +15,7 @@ pub(super) enum Slot {
     Image {
         image: Arc<ImageRes>,
         flip_green: bool,
+        grid: Option<TileGrid>,
     },
     /// An anchor point's height, different in each UV tile block: read from the block at `origin` of a `layout` sized mesh map
     Anchor {
@@ -30,7 +31,7 @@ impl Slot {
         match source {
             Some(Source::Uniform(value)) => Slot::Uniform(*value),
             Some(Source::Image { name, normal_format }) => match inp.images.get(name) {
-                Some(image) => Slot::Image { image: image.clone(), flip_green: *normal_format == NormalFormat::DirectX },
+                Some(image) => Slot::Image { image: image.clone(), flip_green: *normal_format == NormalFormat::DirectX, grid: inp.tile_grid() },
                 None => Slot::Uniform([0.0; 3]),
             },
             Some(Source::Anchor { .. }) => match anchor {
@@ -41,15 +42,27 @@ impl Slot {
         }
     }
 
-    /// Whether every UV tile block reads the same (an image or a value repeats in each)
+    /// Whether every UV tile block reads the same (a plain image or a value repeats in each)
     pub(super) fn same_in_every_block(&self) -> bool {
-        !matches!(self, Slot::Anchor { .. })
+        match self {
+            Slot::Anchor { .. } => false,
+            Slot::Image { image, grid: Some(_), .. } => image.tiles.is_empty(),
+            _ => true,
+        }
     }
 
     /// The slot read in the block at `origin` of a `layout` sized mesh map
     pub(super) fn in_block(&self, origin: (u32, u32), layout: (u32, u32)) -> Slot {
         match self {
             Slot::Anchor { heights, .. } => Slot::Anchor { heights: heights.clone(), origin, layout },
+            Slot::Image { image, flip_green, grid: Some(grid) } if !image.tiles.is_empty() => {
+                let block_width = (layout.0 / grid.cols.max(1)).max(1);
+                let block_height = (layout.1 / grid.rows.max(1)).max(1);
+                let column = (origin.0 / block_width).min(grid.cols.saturating_sub(1));
+                let row = (origin.1 / block_height).min(grid.rows.saturating_sub(1));
+                let resolved = image.tile(grid.udim(column, row)).cloned().unwrap_or_else(|| image.clone());
+                Slot::Image { image: resolved, flip_green: *flip_green, grid: None }
+            }
             other => other.clone(),
         }
     }
@@ -57,7 +70,7 @@ impl Slot {
     pub(super) fn key(&self) -> SlotKey {
         match self {
             Slot::Uniform(value) => SlotKey::Uniform(value.map(f32::to_bits)),
-            Slot::Image { image, flip_green } => SlotKey::Image(Arc::downgrade(image), *flip_green),
+            Slot::Image { image, flip_green, .. } => SlotKey::Image(Arc::downgrade(image), *flip_green),
             Slot::Anchor { heights, .. } => SlotKey::Anchor(Arc::downgrade(heights)),
         }
     }
