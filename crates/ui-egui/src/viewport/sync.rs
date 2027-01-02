@@ -35,7 +35,7 @@ const VIEW_MODE_UV_NEUTRAL: u32 = 5;
 const TEST_UV_VIEW_MODE: &str = "uv_frame_view_mode";
 
 /// How often the viewport checks whether the padding map across UV seams is ready: its worker does not request a frame
-const SEAM_PADDING_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+const PADDING_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Opacity of the wireframe polygon fill shows while the Show mesh wireframe switch is off
 const POLYGON_FILL_WIREFRAME_OPACITY: f32 = 0.4;
@@ -54,6 +54,7 @@ fn aux_view(app: &TextureCraftApp) -> Option<AuxView> {
         (ViewMode::MeshMap(map), _) => Some(AuxView::MeshMap(map)),
         (ViewMode::Mask(id), _) => Some(AuxView::Mask(id)),
         (ViewMode::Image, _) => Some(AuxView::Image),
+        (ViewMode::Channel(channel), _) if app.session.doc.project.display.inspection.needs_float_view(channel) => Some(AuxView::Scaled(channel)),
         _ if app.ui.mode == crate::state::Mode::Baking && app.ui.bake_visualization.bent_normal_shown() => Some(AuxView::MeshMap(BakedMap::BentNormal)),
         _ => None,
     }
@@ -295,8 +296,8 @@ impl PendingSync {
         if scene.compositor_changed || display_pending || composite_pending {
             frame::request_repaint(&self.ctx);
         }
-        if gpu.seam_padding_pending() {
-            frame::request_repaint_after(&self.ctx, SEAM_PADDING_POLL.as_secs_f64());
+        if gpu.cpu_padding_pending() {
+            frame::request_repaint_after(&self.ctx, PADDING_POLL.as_secs_f64());
         }
         #[cfg(not(target_arch = "wasm32"))]
         let cache_poll = gpu.material_cache_poll_after();

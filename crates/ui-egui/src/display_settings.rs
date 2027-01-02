@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use craft::behavior::IconId;
 use craft::theme::Srgba;
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
-use craft::ui::choice::{Checkbox, Segmented, Swatch};
+use craft::ui::choice::{Checkbox, Segmented};
 use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
@@ -17,8 +17,8 @@ use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::ViewMode;
 use texturecraft_engine::camera_cmds::DEFAULT_CAMERA;
-use texturecraft_engine::core::ToneMapping;
 use texturecraft_engine::core::project::{DisplaySettings, EnvAlignment, ShadowMode};
+use texturecraft_engine::core::{Channel, GridAxis, ToneMapping, ViewComponent, ViewInspection};
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -45,9 +45,6 @@ fn sections() -> [JumpSection<Part>; 5] {
         section(Part::Visualization, "Visualization settings", "checkerboard"),
     ]
 }
-
-/// What the greyed wireframe color shows: the 3D wireframe's gray; the color is not settable yet
-const WIREFRAME_COLOR_SHOWN: Srgba = Srgba { r: 89.0 / 255.0, g: 89.0 / 255.0, b: 89.0 / 255.0, a: 1.0 };
 
 /// The Display Settings panel's strip, pinned above its body: the view mode and the section tabs. `cx` is the dock
 /// group's context, whose scroll is the body's; the result is the section a tab click asked for, which the body reveals.
@@ -335,19 +332,87 @@ fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
 
 /// The mesh wireframe and the single-channel views
 fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
+    let mut settings = app.session.doc.project.display.inspection;
     let _ = Section::fixed(tr("Mesh wireframe")).show(ui, |ui, _| {
         // One switch for the mesh edges in the 3D view and the UV edges in the 2D view
         if let Some(on) = checkbox(ui, "Show mesh wireframe", app.ui.mesh_wireframe, true, None) {
             app.ui.mesh_wireframe = on;
         }
-        let _ = Swatch::new(tr("Wireframe color"), WIREFRAME_COLOR_SHOWN).enabled(false).tooltip(unavailable()).show(ui);
+        inspection_color(app, ui, tr("Wireframe color"), &mut settings.wire_color);
         if let Some(opacity) = slider(ui, "Wireframe opacity", app.ui.wireframe_opacity, 0.0..=100.0, 0, true, None) {
             app.ui.wireframe_opacity = opacity;
         }
     });
-    let solo_unlit = app.session.doc.project.display.solo_unlit;
-    if let Some(on) = checkbox(ui, "Display solo view without lighting (unlit)", solo_unlit, true, None) {
-        set(app, json!({"soloUnlit": on}));
+    let _ = Section::fixed(tr("3D grid")).show(ui, |ui, _| {
+        if let Some(on) = checkbox(ui, "Show grid", settings.grid, true, None) {
+            settings.grid = on;
+        }
+        let axes = [(GridAxis::X, "X"), (GridAxis::Y, "Y"), (GridAxis::Z, "Z")].map(|(value, name)| Entry::new(value, name));
+        if let Some(axis) = choice(ui, "Grid axis", settings.grid_axis, &axes, true) {
+            settings.grid_axis = axis;
+        }
+        inspection_color(app, ui, tr("Grid color"), &mut settings.grid_color);
+        if let Some(value) = slider(ui, "Grid opacity", settings.grid_opacity, 0.0..=1.0, 3, true, None) {
+            settings.grid_opacity = value;
+        }
+    });
+    let _ = Section::fixed(tr("Single channel")).show(ui, |ui, _| {
+        let channel = match app.session.view {
+            ViewMode::Channel(channel) => Some(channel),
+            _ => None,
+        };
+        let active = channel.unwrap_or(Channel::BaseColor);
+        let shown = settings.component.for_channel(active);
+        let options: Vec<_> = [ViewComponent::All, ViewComponent::Red, ViewComponent::Green, ViewComponent::Blue, ViewComponent::Alpha]
+            .into_iter()
+            .filter(|value| value.for_channel(active) == *value)
+            .map(|value| Entry::new(value, component_name(value)))
+            .collect();
+        if let Some(component) = choice(ui, "Channel component", shown, &options, channel.is_some()) {
+            settings.component = component;
+        }
+        let divisor = SliderField::new(tr("Divide by"), Bind::given(f64::from(settings.divisor)), 1.0..=f64::from(ViewInspection::MAX_DIVISOR))
+            .enabled(channel.is_some())
+            .scale(craft::ui::value_drag::SliderScale::Log)
+            .typed_decimals(3)
+            .show(ui);
+        if let Some(value) = divisor.events.committed() {
+            settings.divisor = *value as f32;
+        }
+        let signed = active == Channel::Height && shown != ViewComponent::Alpha;
+        if let Some(on) = checkbox(ui, "Color by sign", settings.signed_colors, signed, None) {
+            settings.signed_colors = on;
+        }
+        let _ = Stack::new().enabled(signed).show(ui, |ui, _| {
+            inspection_color(app, ui, tr("Positive values"), &mut settings.positive);
+            inspection_color(app, ui, tr("Negative values"), &mut settings.negative);
+        });
+        let unlit = shown != ViewComponent::All || settings.divisor > 1.0 || (active == Channel::Height && settings.signed_colors);
+        if let Some(on) =
+            checkbox(ui, "Display solo view without lighting (unlit)", unlit || app.session.doc.project.display.solo_unlit, channel.is_some() && !unlit, None)
+        {
+            set(app, json!({"soloUnlit":on}));
+        }
+    });
+    if settings != app.session.doc.project.display.inspection {
+        set(app, json!({"inspection":settings}));
+    }
+}
+
+fn inspection_color(app: &mut TextureCraftApp, ui: &mut Ui, label: &'static str, color: &mut [u8; 3]) {
+    let linear = Srgba::from_rgb_array(color.map(|value| f32::from(value) / 255.0)).to_linear_rgb();
+    if let Some(edit) = crate::color_bar::color_bar(app, ui, label, None, linear, craft::color_ui::ui::ColorPopoverKind::Hanging) {
+        *color = Srgba::from_linear_rgb(edit.color).to_rgb_array().map(|value| (value * 255.0).round() as u8);
+    }
+}
+
+pub(crate) fn component_name(component: ViewComponent) -> &'static str {
+    match component {
+        ViewComponent::All => tr("All"),
+        ViewComponent::Red => tr("Red"),
+        ViewComponent::Green => tr("Green"),
+        ViewComponent::Blue => tr("Blue"),
+        ViewComponent::Alpha => tr("Alpha (opacity)"),
     }
 }
 

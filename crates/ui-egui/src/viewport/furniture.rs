@@ -398,6 +398,7 @@ fn arrange_members(app: &TextureCraftApp, ui: &mut Ui, view: NavView, canvas: Op
     // The path hint sits right of the gizmo on the bottom-start line
     members.add(super::path_overlay::hint(app), Slot::new(Bottom, Start, 0));
     members.add(set_label.map(|text| Placed::new("set label", Text::new(text))), Slot::new(Bottom, Start, 0));
+    members.add(inspection_notice(app, scene), Slot::new(Bottom, End, 1));
     members.add(mask_badge(app), Slot::new(Bottom, Start, 1));
 
     let Members { mut placed, slots } = members;
@@ -410,6 +411,25 @@ fn arrange_members(app: &TextureCraftApp, ui: &mut Ui, view: NavView, canvas: Op
 fn apply_nav(app: &mut TextureCraftApp, ui: &Ui, view: NavView, drag: NavDrag, canvas: Option<&mut CanvasView>) {
     let Some(button) = view.buttons().get(drag.button).copied() else { return };
     nav_buttons::apply(app, view, button, drag, canvas, ui.ctx().pixels_per_point());
+}
+
+fn inspection_notice(app: &TextureCraftApp, scene: bool) -> Option<Placed<'_>> {
+    let inspection = app.session.doc.project.display.inspection;
+    let mut parts = Vec::new();
+    if let ViewMode::Channel(channel) = app.session.view
+        && !quick_mask_shown(app)
+    {
+        let component = inspection.component.for_channel(channel);
+        if component != texturecraft_engine::core::ViewComponent::All {
+            parts
+                .push(trf("{channel} / {component}", &[("channel", &tr(channel.label())), ("component", &crate::display_settings::component_name(component))]));
+        }
+    }
+    if scene && inspection.grid {
+        let step = texturecraft_render::renderer::grid_step(&app.session.camera);
+        parts.push(trf("Grid step: {size} world units", &[("size", &step.to_string())]));
+    }
+    (!parts.is_empty()).then(|| Placed::new("inspection", Text::new(parts.join("  /  "))))
 }
 
 /// The camera select's entries: the default camera, the saved cameras, and saving the current view as one.
