@@ -3,12 +3,17 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use craft::ui::contract::{Bind, Show};
-use craft::ui::display::{Divider, Text};
+use craft::behavior::Proposal;
+use craft::ui::contract::{Bind, Gap, LeastHeight, LeastWidth, Pad, PadEdges, Props as _, Show, ShowContainer as _, Sizing};
+use craft::ui::display::{Divider, Elide, Text};
+use craft::ui::layout::RowAlign;
+use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::primitives::Span;
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::json;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -16,6 +21,12 @@ use crate::shelf_entry::{LIBRARIES, ShelfEntry, ShelfKey};
 
 /// The category's place in an asset's path: after the library and the type's folder
 const CATEGORY_PART: usize = 2;
+
+/// Minimum height of a read-only information row, matching the reference menu.
+const INFO_ROW_HEIGHT: f32 = 24.0;
+
+/// Maximum width of an asset information value, in points.
+const MAX_INFO_VALUE_WIDTH: u16 = 220;
 
 /// What a row of the menu asks for; `apply` runs it once the browser has been shown.
 pub(crate) enum MenuAction {
@@ -61,6 +72,46 @@ fn owned_name(entry: &ShelfEntry) -> Option<&str> {
     }
 }
 
+/// Keep equal amounts of the start and end of a long path, measured in the displayed type.
+fn balanced_path(path: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(path) <= width {
+        return path.to_owned();
+    }
+    let ellipsis = "…";
+    if measure(ellipsis) > width {
+        return String::new();
+    }
+
+    let boundaries: Vec<_> = path.grapheme_indices(true).map(|(offset, _)| offset).chain(std::iter::once(path.len())).collect();
+    let count = boundaries.len() - 1;
+    let mut start = 1;
+    let mut end = count;
+    let mut shown = ellipsis.to_owned();
+    while start < end {
+        let kept = start + (end - start) / 2;
+        let prefix = &path[..boundaries[kept.div_ceil(2)]];
+        let suffix = &path[boundaries[count - kept / 2]..];
+        let candidate = format!("{prefix}{ellipsis}{suffix}");
+        if measure(&candidate) <= width {
+            shown = candidate;
+            start = kept + 1;
+        } else {
+            end = kept;
+        }
+    }
+    shown
+}
+
+/// Paint the shortened path in its reserved value cell and expose the full path to accessibility.
+fn show_path(ui: &mut Ui, path: &str) {
+    // The ideal sample measures one line, in the same type as the painted path
+    let text_width = |ui: &Ui, text: &str| Text::new("").sample(text.to_owned()).measure_in(ui, Proposal::Ideal).x;
+    let width = ui.available_size_before_wrap().x.clamp(0.0, f32::from(MAX_INFO_VALUE_WIDTH)).min(text_width(ui, path));
+    let (_, rect) = ui.allocate_space(egui::vec2(width, INFO_ROW_HEIGHT));
+    let visible = balanced_path(path, rect.width(), |text| text_width(ui, text));
+    Text::styled(vec![Span::new(visible)]).label(path.to_owned()).show_at(ui, rect);
+}
+
 /// The row menu of the tile `key`: the info block, then the rows that act on the asset, recording what was picked in `ran`.
 pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &RefCell<Vec<MenuAction>>) {
     let Some(entry) = entry_of(app, key) else { return };
@@ -81,8 +132,27 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
             }
         }
     }
+    let label_sample = shown
+        .iter()
+        .map(|(label, _)| (*label, Text::new(*label).measure_in(ui, Proposal::Ideal).x))
+        .max_by(|(_, left), (_, right)| left.total_cmp(right))
+        .map_or("", |(label, _)| label);
     for (label, value) in shown {
-        let _ = Text::new(format!("{label} {value}")).show(ui);
+        Row::new()
+            .fill_width()
+            .least_height(LeastHeight::Points(INFO_ROW_HEIGHT))
+            .gap(Gap::Section)
+            .pad(Pad::Control)
+            .pad_edges(PadEdges::Inline)
+            .align(RowAlign::Start)
+            .show(ui, |ui, _| {
+                let _ = Text::new(*label).sample(label_sample).show(ui);
+                if *label == tr("Path") {
+                    show_path(ui, value);
+                } else {
+                    let _ = Text::new(value.clone()).elide(Elide::End).sizing(Sizing::RoleWidthAtMost(LeastWidth::Points(MAX_INFO_VALUE_WIDTH))).show(ui);
+                }
+            });
     }
     let _ = Divider::horizontal().show(ui);
 
@@ -130,6 +200,9 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
         let _ = Divider::horizontal().show(ui);
         row(ui, ran, tr("Add as decal (view center)"), MenuAction::AddDecal);
     }
+
+    let _ = Divider::horizontal().show(ui);
+    let _ = MenuItem::new(tr("Close")).show(ui);
 }
 
 /// Runs what the menu of tile `key` recorded.
@@ -332,4 +405,19 @@ fn export_brush(app: &mut TextureCraftApp, name: &str) {
 #[cfg(target_arch = "wasm32")]
 fn export_brush(app: &mut TextureCraftApp, _: &str) {
     app.toast(tr("Exporting resources needs the desktop app"), true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_elision_keeps_both_ends_at_grapheme_boundaries() {
+        let path = "/cafe\u{301}/👩‍🎨/石材/";
+        let measure = |text: &str| text.graphemes(true).count() as f32;
+        assert_eq!(balanced_path(path, measure(path), measure), path);
+        assert_eq!(balanced_path(path, 9.0, measure), "/caf…/石材/");
+        assert_eq!(balanced_path(path, 10.0, measure), "/cafe\u{301}…/石材/");
+        assert_eq!(balanced_path(path, 0.0, measure), "");
+    }
 }

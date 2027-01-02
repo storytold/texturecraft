@@ -42,6 +42,8 @@ fn export_resource_writes_the_image_as_imported() {
     let mut bytes = Vec::new();
     image::RgbaImage::from_pixel(4, 4, image::Rgba([180, 90, 40, 255])).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
     let name = harness.state_mut().session.import_resource_bytes("plate.png", bytes.clone()).unwrap();
+    // Keep the imported image in the visible virtualized grid so the test can interact with it.
+    harness.state_mut().ui.shelf_filter = name.clone();
     harness.run_steps(3);
     let dir = super::temp_dir::TempDir::new("shelf-export-resource");
     let target = dir.join("exported.png");
@@ -98,6 +100,8 @@ fn a_project_image_menu_renames_it_keeping_its_star_and_greys_reload_without_a_f
     let mut bytes = Vec::new();
     image::RgbaImage::from_pixel(4, 4, image::Rgba([180, 90, 40, 255])).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
     let name = harness.state_mut().session.import_resource_bytes("plate.png", bytes).unwrap();
+    // Keep the imported image in the visible virtualized grid so the test can interact with it.
+    harness.state_mut().ui.shelf_filter = name.clone();
     harness.run_steps(3);
     pick_from_menu(&mut harness, &name, "Add to favorites");
 
@@ -126,6 +130,57 @@ fn pick_from_menu(harness: &mut Harness<'_, TextureCraftApp>, tile: &str, row: &
     right_click(harness, tile);
     harness.get_by_label(row).click();
     harness.run_steps(3);
+}
+
+#[test]
+fn asset_menu_keeps_description_values_in_separate_columns_and_offers_close() {
+    const ASPHALT_PATH: &str = "/Starter assets/Materials/Stone & Masonry/";
+    let mut harness = shelf(MATERIALS_TYPE);
+    harness.state_mut().ui.prefs.language = "en".into();
+    right_click(&mut harness, "Asphalt");
+
+    let name = harness.get_by_role_and_label(egui::Role::Label, "Asphalt").rect();
+    let usage = harness.get_by_role_and_label(egui::Role::Label, "material").rect();
+    let path = harness.get_by_role_and_label(egui::Role::Label, ASPHALT_PATH).rect();
+    let category = harness.get_by_role_and_label(egui::Role::Label, "Category").rect();
+    let category_value = harness.get_by_role_and_label(egui::Role::Label, "Stone & Masonry").rect();
+    let close = harness.get_by_role_and_label(egui::Role::MenuItem, "Close").rect();
+    assert!((name.left() - usage.left()).abs() <= 1.0, "the Name and Usages values share the same column start");
+    assert!((name.left() - path.left()).abs() <= 1.0, "the full accessible path shares the same column start");
+    assert!(close.right() - path.right() > 1.0, "the path keeps an inset from the end of the menu rows");
+    assert!((name.left() - category_value.left()).abs() <= 1.0, "the Category value shares the same column start");
+    assert!(category_value.left() - category.right() >= 12.0, "the Category label keeps the reference gap before its value");
+    assert!(usage.center().y - name.center().y >= 23.0, "information lines keep the reference row spacing");
+    assert!(harness.query_by_label("Name Asphalt").is_none(), "the name and value do not run together");
+
+    let mut paint: Vec<_> = harness.output().shapes.iter().map(|shape| (&shape.shape, shape.clip_rect, shape.transform_after_tessellation)).collect();
+    let (text, bounds, clip) = loop {
+        let (shape, clip, transform) = paint.pop().expect("the path value paints text in its row");
+        match shape {
+            egui::Shape::Vec(children) => paint.extend(children.iter().map(|child| (child, clip, transform))),
+            egui::Shape::PaintChunk(children) => {
+                paint.extend(
+                    children.iter().map(|child| (&child.shape, clip.intersect(transform * child.clip_rect), transform * child.transform_after_tessellation)),
+                );
+            }
+            egui::Shape::Text(text) => {
+                let bounds = transform * text.visual_bounding_rect();
+                if text.opacity_factor > 0.0 && text.galley.text().starts_with('/') && path.y_range().contains(bounds.center().y) {
+                    break (text, bounds, clip);
+                }
+            }
+            _ => {}
+        }
+    };
+    assert!(bounds.is_positive() && path.expand(1.0).contains_rect(bounds), "the path ink {bounds:?} stays inside its value cell {path:?}");
+    assert!(clip.contains_rect(bounds) && bounds.right() < close.right(), "the path ink {bounds:?} is unclipped inside {clip:?} and inset from Close");
+    assert_eq!(text.galley.rows.len(), 1, "the path paints on one line");
+    let visible = text.galley.rows[0].row.text();
+    if visible != ASPHALT_PATH {
+        let (prefix, suffix) = visible.split_once('…').expect("a shortened path has a middle ellipsis");
+        assert!(!prefix.is_empty() && !suffix.is_empty() && ASPHALT_PATH.starts_with(prefix) && ASPHALT_PATH.ends_with(suffix));
+        assert!(prefix.chars().count().abs_diff(suffix.chars().count()) <= 1, "the elision keeps a balanced prefix and suffix: {visible}");
+    }
 }
 
 #[test]
