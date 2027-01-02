@@ -680,7 +680,7 @@ impl Session {
         // A fixed Clone offset cannot follow mirrored copies
         let material = self.doc.project.texture_sets.get(active.ts).map(|t| t.material).unwrap_or(0);
         let mirror = (self.tool.tool != Tool::Clone)
-            .then(|| UvMirror::new(&settings.symmetry, active.stroke.center(), &self.mesh, &self.bvh, &cache.gbuf, material))
+            .then(|| UvMirror::new(&settings.symmetry, active.stroke.center(), &self.mesh, &self.bvh, &cache.gbuf, &cache.islands, material))
             .flatten();
         let layout = &cache.composite.block_scales;
         let to_view = |point: Vec2| Vec2::from_array(layout.view_uv(point.to_array(), point.to_array()));
