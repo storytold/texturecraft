@@ -102,7 +102,12 @@ impl TextureCraftApp {
             return false;
         }
 
-        let id = self.framework_host.files().pick(key.request.clone());
+        let files = self.framework_host.files();
+        let id = if key.request.purpose == "shader-settings" {
+            files.pick_with_read_limit(key.request.clone(), texturecraft_engine::shader_parameters::SETTINGS_BYTE_LIMIT as usize)
+        } else {
+            files.pick(key.request.clone())
+        };
         self.asked_files.push(Asked { id, key, then });
         true
     }
