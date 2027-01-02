@@ -49,6 +49,44 @@ fn uniform_set_capacity(limits: &wgpu::Limits) -> u32 {
 /// Post uniform slots: resolve and denoise init, then the five à-trous steps.
 const STEPS: [u32; 6] = [0, 1, 2, 4, 8, 16];
 const WORKGROUP: u32 = 8;
+/// Bound pixel-sample invocations in each path-trace submission.
+const MAX_SAMPLE_WORK_PER_SUBMISSION: u64 = 2_000_000;
+const MAX_SAMPLES_PER_SUBMISSION: u32 = 16;
+
+fn trace_tile_size(width: u32, height: u32) -> [u32; 2] {
+    let width = width.max(1);
+    let height = height.max(1);
+    let tile_width = width.min(MAX_SAMPLE_WORK_PER_SUBMISSION as u32);
+    let tile_height = height.min((MAX_SAMPLE_WORK_PER_SUBMISSION / u64::from(tile_width)).max(1) as u32);
+    [tile_width, tile_height]
+}
+
+fn samples_per_submission(tile: [u32; 2]) -> u32 {
+    let pixels = u64::from(tile[0]).saturating_mul(u64::from(tile[1])).max(1);
+    (MAX_SAMPLE_WORK_PER_SUBMISSION / pixels).clamp(1, u64::from(MAX_SAMPLES_PER_SUBMISSION)) as u32
+}
+
+fn trace_tile_count(width: u32, height: u32, tile: [u32; 2]) -> u64 {
+    u64::from(width.div_ceil(tile[0])) * u64::from(height.div_ceil(tile[1]))
+}
+
+fn trace_tile_at(width: u32, height: u32, tile: [u32; 2], index: u64) -> Option<[u32; 4]> {
+    let columns = width.div_ceil(tile[0]);
+    let rows = height.div_ceil(tile[1]);
+    if index >= u64::from(columns) * u64::from(rows) {
+        return None;
+    }
+    let x = (index % u64::from(columns)) as u32 * tile[0];
+    let y = (index / u64::from(columns)) as u32 * tile[1];
+    Some([x, y, tile[0].min(width - x), tile[1].min(height - y)])
+}
+
+#[cfg(test)]
+fn pixel_sample_count(width: u32, tile: [u32; 2], completed_tiles: u32, pending_spp: u32, samples: u32, x: u32, y: u32) -> u32 {
+    let columns = width.div_ceil(tile[0]);
+    let pixel_tile = (y / tile[1]) * columns + x / tile[0];
+    samples.saturating_add(if pixel_tile < completed_tiles { pending_spp } else { 0 })
+}
 const POST_SLOTS: usize = STEPS.len() + 2 * BLOOM_LEVELS - 1;
 
 fn bloom_layout(size: [u32; 2]) -> [[u32; 4]; BLOOM_LEVELS] {
@@ -66,6 +104,7 @@ struct Head {
     inv_vp: [f32; 16],
     forward: [f32; 4],
     size: [u32; 4],
+    tile: [u32; 4],
     cfg: [u32; 4],
     env: [f32; 4],
     sigma: [f32; 4],
@@ -77,6 +116,7 @@ struct Head {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct PostRaw {
     size: [u32; 4],
+    tile_progress: [u32; 4],
     display: [f32; 4],
     back_top: [f32; 4],
     back_bottom: [f32; 4],
@@ -164,6 +204,8 @@ pub struct GpuTracer {
     scene: Option<SceneConst>,
     bind: Option<wgpu::BindGroup>,
     samples: u32,
+    tile_index: u64,
+    pending_spp: u32,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -420,6 +462,8 @@ impl GpuTracer {
             scene: None,
             bind: None,
             samples: 0,
+            tile_index: 0,
+            pending_spp: 0,
         }
     }
 
@@ -434,6 +478,8 @@ impl GpuTracer {
         (self.geometry, self.env, self.materials, self.acc, self.scene, self.bind) = (None, None, None, None, None, None);
         self.spare_acc = None;
         self.samples = 0;
+        self.tile_index = 0;
+        self.pending_spp = 0;
     }
 
     /// Upload what changed of `scene`: the mesh and BVH (when the mesh or its texture-set
@@ -655,6 +701,8 @@ impl GpuTracer {
             }
 
             self.samples = 0;
+            self.tile_index = 0;
+            self.pending_spp = 0;
             self.denoised_samples = None;
             return Ok(());
         }
@@ -668,6 +716,8 @@ impl GpuTracer {
             self.spare_acc = self.acc.replace(spare);
             self.bind = None;
             self.samples = 0;
+            self.tile_index = 0;
+            self.pending_spp = 0;
             self.denoised_samples = None;
             return Ok(());
         }
@@ -692,6 +742,8 @@ impl GpuTracer {
         self.spare_acc = self.acc.replace(accumulation);
         self.bind = None;
         self.samples = 0;
+        self.tile_index = 0;
+        self.pending_spp = 0;
         self.denoised_samples = None;
         #[cfg(test)]
         {
@@ -701,7 +753,7 @@ impl GpuTracer {
         Ok(())
     }
 
-    /// Add `spp` samples per pixel (call once per submission: the uniform is rewritten). False
+    /// Add one bounded tile of samples (call until the full image's sample count advances). False
     /// until a scene, materials and a size are set.
     pub fn pass(
         &mut self,
@@ -711,6 +763,42 @@ impl GpuTracer {
         cam: &OrbitCamera,
         settings: &TraceSettings,
         spp: u32,
+    ) -> bool {
+        let Some(acc) = &self.acc else { return false };
+        let width = acc.width;
+        let height = acc.height;
+        let tile = trace_tile_size(width, height);
+        if self.pending_spp == 0 {
+            self.pending_spp = spp.max(1).min(samples_per_submission(tile));
+        }
+        let Some([tile_x, tile_y, tile_width, tile_height]) = trace_tile_at(width, height, tile, self.tile_index) else { return false };
+        let passed = self.pass_region(device, queue, encoder, cam, settings, self.pending_spp, tile_x, tile_y, tile_width, tile_height);
+        if passed {
+            self.tile_index += 1;
+            self.denoised_samples = None;
+            if self.tile_index == trace_tile_count(width, height, tile) {
+                self.samples = self.samples.saturating_add(self.pending_spp);
+                self.tile_index = 0;
+                self.pending_spp = 0;
+            }
+        }
+        passed
+    }
+
+    /// Add samples to one region while keeping full-image coordinates for rays and accumulation.
+    #[allow(clippy::too_many_arguments)]
+    fn pass_region(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        cam: &OrbitCamera,
+        settings: &TraceSettings,
+        spp: u32,
+        tile_x: u32,
+        tile_y: u32,
+        tile_width: u32,
+        tile_height: u32,
     ) -> bool {
         let (Some(acc), Some(geo), Some(env), Some(mat), Some(sc)) = (&self.acc, &self.geometry, &self.env, &self.materials, &self.scene) else { return false };
         let bind = self.bind.get_or_insert_with(|| {
@@ -734,6 +822,7 @@ impl GpuTracer {
             inv_vp: inv_vp.to_cols_array(),
             forward: cam.forward().extend(sc.eps).to_array(),
             size: [w, h, self.samples, spp.max(1)],
+            tile: [tile_x, tile_y, tile_width, tile_height],
             cfg: [settings.bounces, u32::from(sc.spec_gloss), u32::from(env.light), (mat.info.len() - 1) as u32],
             env: [sin, cos, 0.0, 0.0],
             sigma: sc.sigma.extend(0.0).to_array(),
@@ -761,9 +850,8 @@ impl GpuTracer {
         let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("tc_trace"), timestamp_writes: None });
         cpass.set_pipeline(&self.trace_pipe);
         cpass.set_bind_group(0, &*bind, &[]);
-        cpass.dispatch_workgroups(w.div_ceil(WORKGROUP), h.div_ceil(WORKGROUP), 1);
+        cpass.dispatch_workgroups(tile_width.div_ceil(WORKGROUP), tile_height.div_ceil(WORKGROUP), 1);
         drop(cpass);
-        self.samples = self.samples.saturating_add(spp.max(1));
         true
     }
 
@@ -784,9 +872,11 @@ impl GpuTracer {
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         let [top, bottom] = display.background;
         let effects = display.effects;
+        let tile = trace_tile_size(acc.width, acc.height);
         let levels = (effects.bloom > 0.0).then(|| bloom_layout(dims));
         let raw = PostRaw {
             size: [acc.width, acc.height, self.samples, 0],
+            tile_progress: [tile[0], tile[1], self.tile_index.min(u64::from(u32::MAX)) as u32, self.pending_spp],
             display: [display.exposure, flag(display.aces), display.env_opacity, flag(display.denoise)],
             back_top: [top[0], top[1], top[2], BLOOM_THRESHOLD],
             back_bottom: [bottom[0], bottom[1], bottom[2], 0.0],
@@ -898,15 +988,24 @@ impl GpuTracer {
         queue.submit([enc.finish()]);
         let (w, h) = self.acc.as_ref().map_or((1, 1), |a| (a.width, a.height));
 
-        // Keep full-resolution dispatches short
-        let chunk = (16_000_000 / (w * h).max(1)).clamp(1, 16);
+        // Split both dimensions when even one full-frame sample exceeds the submission bound.
+        let tile_size = trace_tile_size(w, h);
+        let chunk = samples_per_submission(tile_size);
         while self.samples < samples {
-            let mut enc = encoder();
-            if !self.pass(device, queue, &mut enc, cam, settings, chunk.min(samples - self.samples)) {
-                return Err("GPU path tracing: the scene is incomplete".into());
-            }
+            let spp = chunk.min(samples - self.samples);
+            for tile_y in (0..h).step_by(tile_size[1] as usize) {
+                for tile_x in (0..w).step_by(tile_size[0] as usize) {
+                    let tile_width = tile_size[0].min(w - tile_x);
+                    let tile_height = tile_size[1].min(h - tile_y);
+                    let mut enc = encoder();
+                    if !self.pass_region(device, queue, &mut enc, cam, settings, spp, tile_x, tile_y, tile_width, tile_height) {
+                        return Err("GPU path tracing: the scene is incomplete".into());
+                    }
 
-            queue.submit([enc.finish()]);
+                    queue.submit([enc.finish()]);
+                }
+            }
+            self.samples = self.samples.saturating_add(spp);
         }
 
         let out = Self::output_texture(device, w, h);
@@ -983,6 +1082,52 @@ mod tests {
     use texturecraft_compose::{BakedMaps, Composite, all_tiles, tile_bytes};
     use texturecraft_core::Channel;
     use texturecraft_geom::{Bvh, primitives};
+
+    #[test]
+    fn path_trace_submission_sample_work_is_bounded() {
+        let full = trace_tile_size(1200, 750);
+        let spp = samples_per_submission(full);
+        assert_eq!(full, [1200, 750]);
+        assert_eq!(spp, 2, "a 1200 × 750 tile queues at most two samples per pixel");
+        assert!(u64::from(spp) * u64::from(full[0]) * u64::from(full[1]) <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+        for (width, height) in [(1920, 1080), (3840, 2160), (16_384, 16_384)] {
+            let tile = trace_tile_size(width, height);
+            let spp = samples_per_submission(tile);
+            assert!(u64::from(tile[0]) * u64::from(tile[1]) * u64::from(spp) <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+
+            let mut pixels = 0u64;
+            let tiles = trace_tile_count(width, height, tile);
+            for index in 0..tiles {
+                let [_, _, tile_width, tile_height] = trace_tile_at(width, height, tile, index).expect("tile indices cover the image");
+                let work = u64::from(tile_width) * u64::from(tile_height) * u64::from(spp);
+                assert!(work <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+                pixels += u64::from(tile_width) * u64::from(tile_height);
+            }
+            assert_eq!(pixels, u64::from(width) * u64::from(height));
+            assert!(trace_tile_at(width, height, tile, tiles).is_none());
+        }
+
+        let enormous = trace_tile_size(u32::MAX, u32::MAX);
+        assert!(u64::from(enormous[0]) * u64::from(enormous[1]) <= MAX_SAMPLE_WORK_PER_SUBMISSION);
+        let last = trace_tile_at(u32::MAX, u32::MAX, enormous, trace_tile_count(u32::MAX, u32::MAX, enormous) - 1).unwrap();
+        assert_eq!(last[0] + last[2], u32::MAX);
+        assert_eq!(last[1] + last[3], u32::MAX);
+    }
+
+    #[test]
+    fn partial_tile_sample_counts_follow_completed_tiles_and_pending_spp() {
+        let tile = [2, 2];
+        let count = |completed_tiles, pending_spp, samples, x, y| pixel_sample_count(5, tile, completed_tiles, pending_spp, samples, x, y);
+
+        assert_eq!(count(0, 3, 4, 0, 0), 4, "an untouched tile keeps only completed samples");
+        assert_eq!(count(2, 3, 4, 1, 1), 7, "a completed tile includes the pending pass");
+        assert_eq!(count(2, 3, 4, 4, 0), 4, "a later tile in the same row remains untouched");
+        assert_eq!(count(2, 3, 4, 0, 2), 4, "a later tile row remains untouched");
+        assert_eq!(count(3, 3, 4, 4, 0), 7, "the final partial-width tile is counted after completion");
+        assert_eq!(count(0, 0, 0, 0, 0), 0, "an empty accumulation stays empty");
+        assert_eq!(count(1, 3, u32::MAX - 1, 0, 0), u32::MAX, "sample counts saturate");
+        assert_eq!(count(0, 0, 4, 4, 2), 4, "a completed image uses its uniform sample count");
+    }
 
     fn camera() -> OrbitCamera {
         let mut cam = OrbitCamera::default();
