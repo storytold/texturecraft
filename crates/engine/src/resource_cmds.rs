@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use texturecraft_compose::ImageRes;
+#[cfg(not(target_arch = "wasm32"))]
+use texturecraft_core::image_usage::ImageUsage;
 use texturecraft_core::{Channel, Fill, Layer, LayerKind, Source};
 use texturecraft_formats::{MAX_RESOURCE_NAME_LEN, sanitize_resource_name};
 
@@ -18,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Import resources",
             ["File"],
             None,
-            "{path — an image file (png, jpg, tga, tif, bmp, webp, exr, hdr), prefix?: put in front of the resource name (anything outside A-Z a-z 0-9 _ . - becomes _)}",
+            "{path — an image file (png, jpg, tga, tif, bmp, webp, exr, hdr), prefix?: put in front of the resource name (anything outside A-Z a-z 0-9 _ . - becomes _), usage?: alpha|environment|texture|undefined (project shelf category, default texture)}",
             always,
             import
         ),
@@ -208,7 +210,11 @@ fn list(s: &Session) -> Value {
             .iter()
             .map(|(k, v)| {
                 let (w, h) = s.images.get(k).map(|i| (i.width, i.height)).unwrap_or((0, 0));
-                json!({"name": k, "bytes": v.len(), "width": w, "height": h})
+                let mut entry = json!({"name": k, "bytes": v.len(), "width": w, "height": h});
+                if let Some(usage) = s.doc.project.resource_sources.get(k).and_then(|source| source.usage) {
+                    entry["usage"] = json!(usage);
+                }
+                entry
             })
             .collect::<Vec<_>>()
     )
@@ -219,7 +225,18 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
     let path = strp(p, "path").ok_or_else(|| bad("resource.import", "`path` is required"))?;
     let prefix = strp(p, "prefix").unwrap_or("");
 
-    let name = import_file_within(s, path, prefix, texturecraft_formats::configured_ram_budget())?;
+    let usage = match p.get("usage") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => match value.as_str() {
+            "alpha" => Some(ImageUsage::Alpha),
+            "environment" => Some(ImageUsage::Environment),
+            "texture" | "undefined" => None,
+            _ => return Err(bad("resource.import", "unknown image usage")),
+        },
+        Some(_) => return Err(bad("resource.import", "`usage` must be a string")),
+    };
+
+    let name = import_file_within(s, path, prefix, usage, texturecraft_formats::configured_ram_budget())?;
 
     Ok(json!({ "name": name }))
 }
@@ -240,8 +257,9 @@ pub(crate) fn check_decode_budget(file_name: &str, bytes: &[u8], budget: u64, fo
 /// (Max RAM for file work): the read stops at the budget, and the image header is checked
 /// against what the file leaves before any pixel is decoded
 #[cfg(not(target_arch = "wasm32"))]
-fn import_file_within(s: &mut Session, path: &str, prefix: &str, budget: u64) -> Result<String> {
-    let source = crate::resource_update_cmds::file_source(path);
+fn import_file_within(s: &mut Session, path: &str, prefix: &str, usage: Option<ImageUsage>, budget: u64) -> Result<String> {
+    let mut source = crate::resource_update_cmds::file_source(path);
+    source.usage = usage;
     let bytes = read_image_file("resource.import", path, budget)?;
     check_decode_budget(path, &bytes, budget, 0)?;
 
@@ -532,8 +550,8 @@ mod tests {
         let fits = png.len() as u64 + 16 * (size_of::<[f32; 4]>() + size_of::<u16>()) as u64;
         let before = session.images.len();
 
-        let refused = import_file_within(&mut session, path_text, "", fits - 1);
-        let imported = import_file_within(&mut session, path_text, "", fits);
+        let refused = import_file_within(&mut session, path_text, "", None, fits - 1);
+        let imported = import_file_within(&mut session, path_text, "", None, fits);
 
         std::fs::remove_file(&path).unwrap();
 

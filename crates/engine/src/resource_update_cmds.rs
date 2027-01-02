@@ -123,12 +123,16 @@ impl Session {
         let mut updated = Vec::new();
         let result = self.edit(label, |session| {
             let mut slots = std::collections::BTreeMap::new();
-            for file in files {
+            for mut file in files {
                 if let Some(slot) = file.source.mesh_map {
                     slots.entry((slot.texture_set, slot.map)).or_insert_with(|| session.mesh_map_matches(slot.texture_set, slot.map));
                 }
 
                 let name = file.name;
+
+                // Updating or relinking replaces the file, but keeps its project shelf category
+                file.source.usage = session.doc.project.resource_sources.get(&name).and_then(|source| source.usage);
+
                 if crate::fill_alpha::matches_saved_picture(&name, &file.image) {
                     session.library_alphas.insert(name.clone());
                 } else {
@@ -285,13 +289,13 @@ fn modified_ms(metadata: &std::fs::Metadata) -> u64 {
 pub(crate) fn file_source(path: &str) -> ResourceSource {
     let absolute = std::path::absolute(path).ok().and_then(|absolute| absolute.to_str().map(str::to_string)).unwrap_or_else(|| path.to_string());
     let modified_ms = std::fs::metadata(path).map_or(0, |metadata| modified_ms(&metadata));
-    ResourceSource { path: absolute, modified_ms, mesh_map: None }
+    ResourceSource { path: absolute, modified_ms, usage: None, mesh_map: None }
 }
 
 /// The browser reads no paths; the record keeps the name it was given
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn file_source(path: &str) -> ResourceSource {
-    ResourceSource { path: path.to_string(), modified_ms: 0, mesh_map: None }
+    ResourceSource { path: path.to_string(), modified_ms: 0, usage: None, mesh_map: None }
 }
 
 fn status(s: &mut Session) -> Value {

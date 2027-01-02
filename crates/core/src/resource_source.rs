@@ -14,6 +14,9 @@ pub struct ResourceSource {
     /// (0 when unknown). An unchanged time and size skip reading the file again.
     #[serde(default)]
     pub modified_ms: u64,
+    /// Ordinary textures and files imported before the shelf remembered usage have no special role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<crate::image_usage::ImageUsage>,
     /// The mesh map the file was imported as (`textureSet.meshMap.import`): an update resamples it
     /// again while the map still holds what this file gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

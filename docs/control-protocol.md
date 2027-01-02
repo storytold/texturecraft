@@ -792,6 +792,12 @@ printf '%s\n' '{"id":1,"method":"command.run","params":{"id":"project.new","para
 
 ## Resources Updater
 
+The native engine command `resource.import` accepts an optional `usage` for the project shelf.
+`alpha` and `environment` place the image in Alphas and Environments respectively.
+`texture`, `undefined` and omitted usage keep it in Textures. `resource.list` includes `usage`
+for alphas and environments. The Import Resources dialog also applies the chosen alpha or
+environment immediately. The workspace `resource_import` tool still imports ordinary textures.
+
 An image resource read from a file remembers that file (its absolute path and modification time,
 saved with the project): `resource.import {path}`, the images `file.importPbrFolder` stores unchanged
 (not ORM channels split out, not archive entries), the images of `file.importMaterialX` and the files of

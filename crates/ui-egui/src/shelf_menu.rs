@@ -56,7 +56,7 @@ fn row(ui: &mut Ui, ran: &RefCell<Vec<MenuAction>>, label: &'static str, action:
 /// The name of an asset the user owns, whose Name row is a field.
 fn owned_name(entry: &ShelfEntry) -> Option<&str> {
     match entry {
-        ShelfEntry::SavedBrush { name, .. } | ShelfEntry::Image(name) => Some(name),
+        ShelfEntry::SavedBrush { name, .. } | ShelfEntry::Image(name, _) => Some(name),
         _ => None,
     }
 }
@@ -87,7 +87,7 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
     let _ = Divider::horizontal().show(ui);
 
     match &entry {
-        ShelfEntry::Image(name) => {
+        ShelfEntry::Image(name, _) => {
             let reload = MenuItem::new(tr("Reload"));
             let reload = if app.session.doc.project.resource_sources.contains_key(name) {
                 reload
@@ -126,7 +126,7 @@ pub(crate) fn body(app: &TextureCraftApp, ui: &mut Ui, key: &ShelfKey, ran: &Ref
     });
     row(ui, ran, favorite_label(app, &entry), MenuAction::Favorite);
 
-    if matches!(entry, ShelfEntry::Image(_)) {
+    if matches!(entry, ShelfEntry::Image(..)) {
         let _ = Divider::horizontal().show(ui);
         row(ui, ran, tr("Add as decal (view center)"), MenuAction::AddDecal);
     }
@@ -143,12 +143,12 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &egui::Context, key: &ShelfK
         match action {
             MenuAction::Rename(to) => rename(app, &entry, &to),
             MenuAction::Reload => {
-                if let ShelfEntry::Image(name) = &entry {
+                if let ShelfEntry::Image(name, _) = &entry {
                     crate::shelf_updates::update_from_files(app, Some(vec![name.clone()]));
                 }
             }
             MenuAction::Delete => match &entry {
-                ShelfEntry::Image(name) => {
+                ShelfEntry::Image(name, _) => {
                     app.run("resource.remove", json!({"name": name}));
                 }
                 ShelfEntry::SavedBrush { name, .. } => {
@@ -157,7 +157,7 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &egui::Context, key: &ShelfK
                 _ => {}
             },
             MenuAction::Export => match &entry {
-                ShelfEntry::Image(name) => export_image(app, name),
+                ShelfEntry::Image(name, _) => export_image(app, name),
                 ShelfEntry::SavedBrush { name, .. } => export_brush(app, name),
                 _ => {}
             },
@@ -174,7 +174,7 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &egui::Context, key: &ShelfK
             MenuAction::ShowIn(folder) => open_folder(app, ctx, &folder),
             MenuAction::Favorite => crate::shelf_favorite::toggle(&mut app.ui.shelf_favorites, &entry),
             MenuAction::AddDecal => {
-                if let ShelfEntry::Image(name) = &entry {
+                if let ShelfEntry::Image(name, _) = &entry {
                     app.run("layer.add.decal", json!({"image": name}));
                 }
             }
@@ -186,7 +186,7 @@ pub(crate) fn apply(app: &mut TextureCraftApp, ctx: &egui::Context, key: &ShelfK
 fn rename(app: &mut TextureCraftApp, entry: &ShelfEntry, to: &str) {
     let (command, name) = match entry {
         ShelfEntry::SavedBrush { name, .. } => ("brush.preset.rename", name),
-        ShelfEntry::Image(name) => ("resource.rename", name),
+        ShelfEntry::Image(name, _) => ("resource.rename", name),
         _ => return,
     };
     if let Some(result) = app.run(command, json!({"name": name, "to": to}))
@@ -240,7 +240,7 @@ fn favorite_label(app: &TextureCraftApp, entry: &ShelfEntry) -> &'static str {
 fn asset_folder(app: &TextureCraftApp, entry: &ShelfEntry) -> Option<PathBuf> {
     let file = match entry {
         ShelfEntry::SavedBrush { name, .. } => app.session.brush_presets.file_for(name),
-        ShelfEntry::Image(name) => app.session.doc.project.resource_sources.get(name).map(|source| PathBuf::from(&source.path)),
+        ShelfEntry::Image(name, _) => app.session.doc.project.resource_sources.get(name).map(|source| PathBuf::from(&source.path)),
         _ => None,
     };
     file.as_deref().and_then(std::path::Path::parent).filter(|folder| folder.is_dir()).map(std::path::Path::to_path_buf)

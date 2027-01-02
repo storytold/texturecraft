@@ -364,7 +364,7 @@ fn import_row(app: &mut TextureCraftApp, row: &ImportRow) -> bool {
         }
     }
 
-    let Some(result) = app.run("resource.import", json!({ "path": path, "prefix": row.prefix })) else { return false };
+    let Some(result) = app.run("resource.import", json!({ "path": path, "prefix": row.prefix, "usage": row.usage.name() })) else { return false };
 
     let name = result["name"].as_str().unwrap_or_default();
     app.toast(trf("Imported {name}", &[("name", &name)]), false);

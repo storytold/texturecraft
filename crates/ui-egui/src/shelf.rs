@@ -19,6 +19,7 @@ use craft::ui::tile_grid::{CaptionPlace, TileZoom};
 use egui::Ui;
 use egui_phosphor::regular as ic;
 use serde_json::json;
+use texturecraft_engine::core::image_usage::ImageUsage;
 
 use crate::TextureCraftApp;
 use crate::i18n::{tr, trf};
@@ -38,7 +39,7 @@ pub(crate) enum Tab {
     Filters,
     Brushes,
     Alphas,
-    /// Procedural patterns and the project's images
+    /// Procedural patterns and the project's texture images
     Textures,
     Environments,
 }
@@ -74,7 +75,12 @@ impl Asset {
         matches!(self, Asset::Material(_) | Asset::Library(_))
     }
 
-    /// Assets a 3D view drop puts on the texture set under the pointer
+    pub(crate) fn image_usage(&self, app: &TextureCraftApp) -> Option<ImageUsage> {
+        let Asset::Texture(name) = self else { return None };
+        app.session.project().resource_sources.get(name).and_then(|source| source.usage)
+    }
+
+    /// Asset types that can target a texture set when dropped in the 3D view
     pub fn goes_onto_set(&self) -> bool {
         self.is_material() || matches!(self, Asset::Texture(_))
     }
@@ -111,7 +117,11 @@ pub fn apply(app: &mut TextureCraftApp, asset: &Asset) {
             return;
         }
         Asset::Alpha(id) => ("tool.brush", json!({"alpha": {"library": id}})),
-        Asset::Texture(name) => ("layer.add.image", json!({"name": name})),
+        Asset::Texture(name) => match asset.image_usage(app) {
+            Some(ImageUsage::Alpha) => ("tool.brush", json!({"alpha": {"image": name}})),
+            Some(ImageUsage::Environment) => return crate::web_files::use_environment(app, name),
+            None => ("layer.add.image", json!({"name": name})),
+        },
     };
 
     app.run(cmd, params);
@@ -431,10 +441,7 @@ fn grid(app: &mut TextureCraftApp, ui: &mut Ui, input: &GridInput<'_>) {
             .caption_place(CaptionPlace::Below)
             .current(current)
             .drags(true)
-            .drag_payload(|drag: &ListDrag<ShelfKey>| {
-                let entry = drag.grabbed.dragged()?;
-                Some(ShelfDrag { asset: entry.asset()?, label: entry.label().to_owned() })
-            })
+            .drag_payload(|drag: &ListDrag<ShelfKey>| drag.grabbed.dragged())
             .drag_picture(move |drag: &ListDrag<ShelfKey>| {
                 let key = drag_pictures.get(&drag.grabbed)?;
                 drag_thumbs.texture(&drag_ctx, key, DRAG_PICTURE_SIDE, Priority::VISIBLE)

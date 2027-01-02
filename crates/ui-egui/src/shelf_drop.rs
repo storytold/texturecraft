@@ -3,6 +3,7 @@
 use egui::{LayerId as UiLayer, Pos2, Rect, Ui};
 use serde_json::{Value, json};
 use texturecraft_engine::core::LayerId;
+use texturecraft_engine::core::image_usage::ImageUsage;
 use texturecraft_engine::geom::glam::Vec2;
 
 use craft::behavior::DropOperation;
@@ -66,16 +67,21 @@ struct ViewTarget<'a> {
     zone: AssetZone,
 }
 
+/// A project alpha or lighting image applies to the brush or scene, even over the background
+fn targets_set(app: &TextureCraftApp, asset: &Asset) -> bool {
+    asset.goes_onto_set() && asset.image_usage(app).is_none()
+}
+
 impl DropTarget<ShelfDrag> for ViewTarget<'_> {
     type Drop = ShelfDrop;
 
     fn accept(&self, payload: &ShelfDrag, at: Pos2, _: DropOperation) -> Option<ShelfDrop> {
-        if self.app.ui.mode != Mode::Painting || !takes(self.zone, &payload.asset) {
+        let project_alpha = self.zone == AssetZone::View2d && payload.asset.image_usage(self.app) == Some(ImageUsage::Alpha);
+        if self.app.ui.mode != Mode::Painting || !(project_alpha || takes(self.zone, &payload.asset)) {
             return None;
         }
 
-        // The background of the 3D view takes nothing
-        let set = if self.zone == AssetZone::View3d && payload.asset.goes_onto_set() { Some(set_at(self.app, self.rect, at)?) } else { None };
+        let set = if self.zone == AssetZone::View3d && targets_set(self.app, &payload.asset) { Some(set_at(self.app, self.rect, at)?) } else { None };
         Some(ShelfDrop { asset: payload.asset.clone(), set, at })
     }
 
@@ -124,7 +130,7 @@ pub(crate) fn set_under_drag(app: &TextureCraftApp, ui: &Ui, rect: Rect) -> Opti
 
     // The session's pointer, which stays right when the drag began in another window
     let (payload, pointer) = drag::dragging::<ShelfDrag>(ui.ctx())?;
-    if !payload.asset.goes_onto_set() || !rect.contains(pointer) {
+    if !targets_set(app, &payload.asset) || !rect.contains(pointer) {
         return None;
     }
 
