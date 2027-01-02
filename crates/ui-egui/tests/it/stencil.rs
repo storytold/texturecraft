@@ -3,7 +3,7 @@
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{Queryable, by};
+use egui_kittest::kittest::{NodeT, Queryable, by};
 use serde_json::json;
 use texturecraft_engine::Tool;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -110,6 +110,32 @@ fn stencil_reset<'a>(harness: &'a Harness<'_, TextureCraftApp>) -> egui_kittest:
         .query_all_by_role_and_label(Role::Button, "Restore defaults")
         .find(|node| node.rect().y_range().intersects(band.y_range()))
         .expect("a reset on the Stencil band")
+}
+
+#[test]
+fn the_stencil_picker_opens_from_the_far_edge_of_its_section() {
+    let (mut harness, name) = projection_app();
+    harness.get_by_role_and_label(Role::ComboBox, "Stencil").scroll_to_me();
+    harness.run_steps(REDRAW_FRAMES);
+
+    let band = harness.get_by_role_and_label(Role::Button, "Stencil").rect();
+    let right = stencil_reset(&harness).rect().right();
+    let slot = harness.get_by_role_and_label(Role::ComboBox, "Stencil");
+    let empty = slot.rect();
+    assert_eq!(slot.accesskit_node().value().as_deref(), Some("None"));
+    // Use the section's span so a narrow picker cannot pass by opening at its own center.
+    let far_x = egui::lerp(band.left()..=right, 0.85);
+    let at = Pos2::new(far_x, empty.center().y);
+    assert!(empty.contains(at), "the picker should reach across the section: {empty:?}, header {band:?} to {right}");
+    super::click_at(&mut harness, at);
+    assert_eq!(harness.get_by_role_and_label(Role::ComboBox, "Stencil").accesskit_node().data().is_expanded(), Some(true));
+
+    let image = harness.get_by_role_and_label(Role::ListItem, &name).rect();
+    super::click_at(&mut harness, image.center());
+    let selected = harness.get_by_role_and_label(Role::ComboBox, "Stencil");
+    assert_eq!(selected.accesskit_node().value().as_deref(), Some(name.as_str()));
+    assert!(selected.rect().right() >= far_x, "picking an image should keep the card wide");
+    assert_eq!(harness.state().session.tool.stencil.as_ref().map(|stencil| stencil.image.as_str()), Some(name.as_str()));
 }
 
 #[test]

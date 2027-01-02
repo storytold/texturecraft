@@ -226,13 +226,17 @@ pub(crate) fn source_line(app: &TextureCraftApp, source: &Source) -> String {
 
 /// One source's card (a channel's, a mask fill's grayscale or a filter's image input): its slot (the card opens the source picker, takes a texture dropped from the shelf), then the source's own settings; `in_card`: only its slot and Scale and Contrast, inside the card open now
 pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Source, base: &Value, slot_of: SourceSlot, reader: LayerId, in_card: bool) {
+    use craft::ui::contract::Sizing;
+
     let set = |extra: Value| with(base, with(&slot_of.fields(), extra));
     let line = source_line(app, source);
+    let mask_anchor = matches!((slot_of, source), (SourceSlot::Grayscale, Source::Anchor { anchor, .. }) if crate::dock::anchor_in_mask(app, *anchor));
     let uniform = matches!(source, Source::Uniform(_));
     let reset = match source {
         Source::Procedural { pattern, .. } => Some(differs_from_defaults(pattern)),
         _ => None,
     };
+    let full_width = matches!(slot_of, SourceSlot::Channel(_)) && !in_card;
     let current = source_choice(&app.session, source);
     let uniform_value = match source {
         Source::Uniform(value) => *value,
@@ -248,9 +252,17 @@ pub(crate) fn source_card(app: &mut TextureCraftApp, ui: &mut Ui, source: &Sourc
 
     // PLAN: `DropAction::new` needs an accept test that is `Send + Sync + 'static`; as.A14 gives `slot_takes` a plain `impl Fn(&ShelfDrag) -> bool`, so its return type takes those bounds
     let thumbs = &app.thumbs;
-    let shown = DropAction::new(slot_takes(AssetZone::ImageSlot)).show(ui, |ui, _| {
+    let drop_action = DropAction::new(slot_takes(AssetZone::ImageSlot));
+    let drop_action = if full_width { drop_action.sizing(Sizing::FillWidth) } else { drop_action };
+    let shown = drop_action.show(ui, |ui, _| {
         resource_picker::show(ui, slot_of.name(), Bind::given(Some(current.clone())), &tabs, thumbs, |picker| {
-            let picker = picker.field(PickerField::Card).detail(line.clone()).reveal_current(current != SourceChoice::Uniform);
+            let picker = picker.field(PickerField::Card).reveal_current(current != SourceChoice::Uniform);
+            let picker = if full_width { picker.face_sizing(Sizing::FillWidth).face_thumb_size(craft::ui::list::ThumbSize::Medium) } else { picker };
+            let picker = if mask_anchor {
+                picker.display_name(line.clone()).placeholder(line.clone())
+            } else {
+                picker.display_name(slot_of.name()).placeholder(slot_of.name()).detail(line.clone())
+            };
             let picker = if uniform { picker } else { picker.clear_part(tr("Clear")) };
             match reset {
                 Some(changed) => picker.reset_part(changed),
@@ -762,6 +774,20 @@ fn slider_events(ui: &mut Ui, label: String, value: f32, range: RangeInclusive<f
 #[cfg(test)]
 mod tests {
     use super::*;
+    use texturecraft_engine::core::LayerKind;
+
+    fn visible_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        let mut pending: Vec<_> = shapes.iter().map(|clipped| clipped.shape.clone()).collect();
+        let mut text = Vec::new();
+        while let Some(shape) = pending.pop() {
+            match shape {
+                egui::Shape::Text(shape) => text.push(shape.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => pending.extend(shapes),
+                _ => {}
+            }
+        }
+        text
+    }
 
     #[test]
     fn the_orb_shows_the_channel_the_layers_panel_shows_and_the_whole_material_on_material() {
@@ -788,5 +814,30 @@ mod tests {
 
         assert!(replaces_source(&tiles, &first, &first), "the tiles' first image picked alone replaces the tiles");
         assert!(!replaces_source(&single, &first, &first), "the image already shown stays");
+    }
+
+    #[test]
+    fn a_uniform_fill_channel_card_shows_its_channel_name_and_value_detail() {
+        let ctx = egui::Context::default();
+        let geometry = texturecraft_engine::geom::primitives::material_ball();
+        let session = texturecraft_engine::Session::new_project("Fill channel label", geometry, "builtin:material_ball", None, 128).unwrap();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = TextureCraftApp::new(&cc, session);
+        let layer = app.run("layer.add.fill", json!({})).unwrap()["layer"].as_u64().unwrap();
+        let id = LayerId(layer);
+        let (base_color, roughness) = match &app.session.doc.project.layer(id).unwrap().kind {
+            LayerKind::Fill(fill) => (fill.source(Channel::BaseColor).clone(), fill.source(Channel::Roughness).clone()),
+            _ => panic!("the added layer is a fill"),
+        };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            source_card(&mut app, ui, &base_color, &json!({"layer": layer}), SourceSlot::Channel(Channel::BaseColor), id, false);
+            source_card(&mut app, ui, &roughness, &json!({"layer": layer}), SourceSlot::Channel(Channel::Roughness), id, false);
+        });
+        let text = visible_text(&output.shapes);
+        output.textures_delta.clear();
+
+        assert!(text.iter().any(|shown| shown == tr("Base color")), "the visible card title names its channel");
+        assert!(text.iter().any(|shown| shown == tr("Roughness")), "other channels keep their own visible title");
+        assert!(text.iter().any(|shown| shown == tr("Uniform")), "the source remains identified in the detail");
     }
 }
