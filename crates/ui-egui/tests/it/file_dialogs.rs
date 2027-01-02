@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use texturecraft_engine::Session;
 use texturecraft_ui_egui::TextureCraftApp;
@@ -145,6 +145,84 @@ fn the_sample_picker_asks_to_save_only_after_a_path_is_chosen() {
     h.run_steps(3);
     assert_eq!(h.state().ui.windows.unsaved, Some(Unsaved::Open(path.display().to_string())));
     assert!(h.state().session.modified);
+}
+
+const CLEANUP_QUESTION: &str = "Remove resources with no references in this project? Undo restores them.";
+
+fn unused_image(h: &mut Harness<'_, TextureCraftApp>) -> String {
+    let png = texturecraft_engine::formats::gray16_png(1, 1, [0.5].into_iter()).unwrap();
+    h.state_mut().session.import_resource_bytes("unused.png", png).unwrap()
+}
+
+#[test]
+fn resource_cleanup_requires_confirmation_and_is_undoable() {
+    let mut h = harness(false);
+    h.state_mut().ui.prefs.language = "en".into();
+    let unused = unused_image(&mut h);
+    let png = texturecraft_engine::formats::gray16_png(1, 1, [0.5].into_iter()).unwrap();
+    let kept = h.state_mut().session.import_resource_bytes("brush.png", png).unwrap();
+    texturecraft_engine::execute(&mut h.state_mut().session, "tool.brush", &json!({"alpha": {"image": kept}})).unwrap();
+
+    invoke(&mut h, "file.removeUnused");
+    h.run_steps(2);
+
+    assert!(h.state().session.images.contains_key(&unused));
+    assert!(h.get_by_label("Cancel").is_focused());
+    assert!(h.get_all_by_label(CLEANUP_QUESTION).any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite));
+
+    super::click_at(&mut h, egui::pos2(10.0, 10.0));
+    assert!(h.get_by_label("Cancel").is_focused());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(h.query_by_label("Remove").is_none());
+    assert!(h.state().session.images.contains_key(&unused));
+
+    invoke(&mut h, "file.removeUnused");
+    h.run_steps(2);
+    h.get_by_label("Remove").click();
+    h.run_steps(3);
+    assert!(!h.state().session.images.contains_key(&unused));
+    assert!(h.state().session.images.contains_key(&kept));
+    assert!(h.query_by_label_contains("Removed 1 unused resource").is_some());
+    h.state_mut().run("edit.undo", Value::Null).unwrap();
+    assert!(h.state().session.images.contains_key(&unused));
+}
+
+#[test]
+fn resource_cleanup_menu_asks_but_direct_command_runs_immediately() {
+    use texturecraft_ui_egui::control::handle;
+
+    let mut h = harness(false);
+    h.state_mut().ui.prefs.language = "en".into();
+    let unused = unused_image(&mut h);
+    let ctx = h.ctx.clone();
+    let params = json!({"id": "file.removeUnused"});
+    assert_eq!(handle(h.state_mut(), &ctx, "ui.menu.invoke", &params), json!({"ok": true, "result": null}));
+    h.run_steps(2);
+    assert!(h.get_by_label("Cancel").is_focused());
+    assert!(h.state().session.images.contains_key(&unused));
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.query_by_label("Remove").is_none());
+    let reply = handle(h.state_mut(), &ctx, "command.run", &params);
+    assert_eq!(reply["ok"], true);
+    assert!(reply["result"]["removed"].as_array().unwrap().contains(&json!(unused)));
+    assert!(!h.state().session.images.contains_key(&unused));
+}
+
+#[test]
+fn resource_cleanup_answer_does_not_touch_a_replacement_project() {
+    let mut h = harness(false);
+    h.state_mut().ui.prefs.language = "en".into();
+    let unused = unused_image(&mut h);
+    invoke(&mut h, "file.removeUnused");
+    h.run_steps(2);
+    h.state_mut().session.project_id += 1;
+    h.get_by_label("Remove").click();
+    h.run_steps(3);
+    assert!(h.state().session.images.contains_key(&unused));
+    assert!(h.query_by_label_contains(PROJECT_CHANGED).is_some());
 }
 
 const PROJECT_CHANGED: &str = "The project changed while the dialog was open";

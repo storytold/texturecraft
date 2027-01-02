@@ -44,6 +44,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     export_mesh(app, ui);
     crate::pbr_import::poll(app);
     reset_ui(app);
+    remove_unused(app);
     crate::named_layouts::show(app, ui);
     crate::generator_preview_window::show(app, ui);
 }
@@ -72,6 +73,63 @@ fn reset_ui(app: &mut TextureCraftApp) {
         && matches!(answer.choice, PromptChoice::Proceed)
     {
         app.ui.reset_ui();
+    }
+}
+
+/// The cleanup confirmation can only act on the project open when it was asked.
+struct RemoveUnusedPrompt(u64);
+
+impl craft::ui::dialog::StackDialog for RemoveUnusedPrompt {
+    type Result = u64;
+
+    fn id(&self) -> DialogId {
+        craft::ui::dialog::dialog_id("remove-unused-resources")
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, _: &craft::ui::dialog::DialogStack) -> Option<DialogResult<u64>> {
+        use craft::ui::contract::Show as _;
+        use craft::ui::dialog::Prompt;
+        use craft::ui::display::Text;
+        use craft::ui::sections::{DialogRole, FooterButton};
+
+        let shown = Prompt::new(tr("Remove unused resources"), "")
+            .extras(|ui| {
+                let question = Text::new(tr("Remove resources with no references in this project? Undo restores them.")).show(ui);
+                ui.ctx().accesskit_node_builder(question.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            })
+            .escape(DialogRole::Accept)
+            .answers([FooterButton::new(tr("Cancel"), DialogRole::Accept), FooterButton::new(tr("Remove"), DialogRole::Destructive)])
+            .show(ui);
+        match shown.picked {
+            Some(1) => Some(DialogResult::Ok(self.0)),
+            Some(_) => Some(DialogResult::Cancel),
+            None if shown.closed.is_some() => Some(DialogResult::Cancel),
+            None => None,
+        }
+    }
+}
+
+/// File ▸ Remove Unused Resources asks once and uses the host's modal input routing.
+pub(crate) fn ask_remove_unused(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    let _ = app.framework_dialogs.open_unless_open_in(ctx, RemoveUnusedPrompt(app.session.project_id));
+}
+
+fn remove_unused(app: &mut TextureCraftApp) {
+    let id = craft::ui::dialog::dialog_id("remove-unused-resources");
+    if let Some(DialogResult::Ok(project)) = app.framework_dialogs.take_by_id::<RemoveUnusedPrompt>(id) {
+        if project != app.session.project_id || !app.session.project_open {
+            app.toast(tr("The project changed while the dialog was open, so nothing was done"), true);
+            return;
+        }
+        if let Some(value) = app.run("file.removeUnused", serde_json::json!({})) {
+            let removed = value["removed"].as_array().map_or(0, Vec::len);
+            let message = match removed {
+                0 => tr("No unused resources to remove.").to_owned(),
+                1 => tr("Removed 1 unused resource.").to_owned(),
+                count => trf("Removed {count} unused resources.", &[("count", &count)]),
+            };
+            app.toast(message, false);
+        }
     }
 }
 
