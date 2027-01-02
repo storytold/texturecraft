@@ -67,8 +67,9 @@ impl Slot {
 ///
 /// A member that does not fit its slot's share of the line gets an empty rect and is not shown. The centre slot of a
 /// line takes what the corner slots leave (at most a third of the line each), and the corners share what the centre
-/// leaves, so no two slots overlap. Top and bottom lines share the view's height, the top stack first; a line taller than
-/// the height left shows only when its members fit that height (a card that scrolls takes it), and is not shown otherwise.
+/// leaves, so no two slots overlap. Top and bottom lines share the view's height, the bottom stack first (Baking's bar
+/// and the lines above it); a line taller than the height left shows only when its members fit that height (a card that
+/// scrolls takes it, as the Baking card does above Baking's bar), and is not shown otherwise.
 pub(crate) struct ViewFurniture {
     slots: Vec<Slot>,
     /// The gap between members and between lines.
@@ -202,13 +203,14 @@ impl ViewFurniture {
 }
 
 impl ViewFurniture {
-    /// Places every edge's lines, the top stack first; `fit` as [`place_edge`](Self::place_edge) takes it.
+    /// Places every edge's lines, the bottom stack first, so a card on the top edge that scrolls stops above it; `fit` as
+    /// [`place_edge`](Self::place_edge) takes it.
     fn place_edges(&self, room: Rect, sizes: &[Vec2], fit: &mut dyn FnMut(usize, Vec2) -> Option<Vec2>, out: &mut Vec<Rect>) -> Vec2 {
         out.clear();
         out.resize(sizes.len(), Rect::from_min_size(room.min, Vec2::ZERO));
         let inner = room.shrink(self.pad);
         let mut taken = 0.0;
-        for edge in [SlotEdge::Top, SlotEdge::Bottom] {
+        for edge in [SlotEdge::Bottom, SlotEdge::Top] {
             let remaining = (inner.height() - taken).max(0.0);
             taken += self.place_edge(edge, inner, remaining, sizes, fit, out);
         }
