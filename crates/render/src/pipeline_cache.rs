@@ -1,7 +1,7 @@
 //! The app's own pipeline cache on disk. Vulkan drivers hand out what they compiled for a
-//! [`wgpu::PipelineCache`]; kept in a file per adapter, driver and app version, the next start
-//! reads it back instead of compiling the composite pipelines again. Other backends have no such
-//! cache in wgpu and keep relying on the driver's own.
+//! [`wgpu::PipelineCache`]; snapshots are kept per adapter, driver and app version for diagnostics
+//! and recovery. Disk snapshots are not loaded because their bytes reach an unsafe driver parser.
+//! Other backends have no such cache in wgpu and keep relying on the driver's own.
 //!
 //! The one module of the workspace with `unsafe`: wgpu marks creating a pipeline cache from data
 //! unsafe, since the data reaches the driver.
@@ -57,9 +57,7 @@ pub fn file_name(info: &wgpu::AdapterInfo, app_version: &str) -> Option<String> 
 }
 
 #[allow(unsafe_code)]
-fn create(device: &wgpu::Device, data: Option<&[u8]>) -> wgpu::PipelineCache {
-    // SAFETY: The app trusts its per-user cache directory and writes only snapshots from get_data
-    // The disk reader checks snapshot integrity before passing these bytes here
-    // wgpu checks adapter compatibility and the cache header before forwarding the snapshot
-    unsafe { device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor { label: Some("tc_pipeline_cache"), data, fallback: false }) }
+fn create(device: &wgpu::Device) -> wgpu::PipelineCache {
+    // SAFETY: No external bytes are supplied to the driver; the cache starts empty.
+    unsafe { device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor { label: Some("tc_pipeline_cache"), data: None, fallback: false }) }
 }
