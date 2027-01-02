@@ -44,6 +44,7 @@ mod color_management;
 mod color_selection_editor;
 mod compare_properties;
 mod compare_settings;
+mod contributors;
 pub mod control;
 mod decal_drop;
 mod display_settings;
