@@ -2,13 +2,16 @@
 
 use craft::behavior::IconId;
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::overlay::{OverlayFit, ViewportShare, layer_room};
+use craft::ui::contract::{Bind, LeastWidth, Props as _, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, StackDialog, dialog_id};
-use craft::ui::display::{Icon, Shade, Text};
+use craft::ui::display::{Divider, Icon, Shade, Text};
+use craft::ui::layout::RowAlign;
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::patterns::form_dialogs::FormDialog;
 use craft::ui::primitives::IconSpec;
-use craft::ui::sections::GroupBox;
+use craft::ui::runtime::env::with_env;
+use craft::ui::sections::{DialogButtonLook, DialogFooterLook};
 use egui::Ui;
 use serde_json::{Value, json};
 use texturecraft_engine::core::{Channel, ChannelGroup, TextureSet};
@@ -23,6 +26,9 @@ const COLUMNS: [&[ChannelGroup]; 4] = [
     &[ChannelGroup::Geometry, ChannelGroup::Miscellaneous],
     &[ChannelGroup::User],
 ];
+
+const DIALOG_WIDTH: u16 = 970;
+const DIALOG_SIDE_MARGIN: f32 = 12.0;
 
 /// The automation field of "Apply to all Texture Sets"; every other field is a channel id
 const ALL_SETS: &str = "allSets";
@@ -81,14 +87,32 @@ impl StackDialog for ChannelsDialog {
 
     fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<ChannelPick>> {
         let all_sets = &mut self.all_sets;
-        let shown = FormDialog::new(tr("Add or remove channels"), Bind::bound(&mut self.ticked))
-            .ok_label(tr("Apply"))
-            .closable(true)
-            .footer_extra(move |ui| footer(ui, all_sets))
-            .show(ui, |ui, _, ticked| {
-                columns(ui, ticked);
-                true
-            });
+        let room = layer_room(ui.ctx()).width().max(1.0);
+        // The content asks for the reference width, and the overlay limits it to the room between the side margins.
+        let width_share = (room - 2.0 * DIALOG_SIDE_MARGIN).clamp(1.0, f32::from(DIALOG_WIDTH)) / room;
+        // The leading checkbox and legend keep the two neutral buttons at the end of the footer.
+        let shown = with_env(
+            ui,
+            |scope| {
+                scope.values.set(DialogFooterLook::Start).set(DialogButtonLook::Standard);
+            },
+            |ui| {
+                FormDialog::new(tr("Add or remove channels"), Bind::bound(&mut self.ticked))
+                    .ok_label(tr("Apply"))
+                    .button_places(1, 0)
+                    .closable(true)
+                    .shaped(|dialog| {
+                        dialog
+                            .least_width(LeastWidth::Points(DIALOG_WIDTH))
+                            .overlay(|overlay| overlay.fit(OverlayFit::ContentCapped(ViewportShare::new(width_share, 0.9))))
+                    })
+                    .footer_extra(move |ui| footer(ui, all_sets))
+                    .show(ui, |ui, _, ticked| {
+                        columns(ui, ticked);
+                        true
+                    })
+            },
+        );
         match (shown.accepted, shown.closed) {
             (Some(ticked), _) => Some(DialogResult::Ok(ChannelPick { ts: self.ts, ticked, all_sets: self.all_sets })),
             (None, Some(_)) => Some(DialogResult::Cancel),
@@ -155,30 +179,32 @@ pub(crate) fn poll(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
 /// The groups side by side, a check per channel
 fn columns(ui: &mut Ui, ticked: &mut [bool]) {
-    Row::new().show(ui, |ui, _| {
+    Row::new().fill_width().show(ui, |ui, _| {
         for groups in COLUMNS {
-            Stack::new().show(ui, |ui, _| {
-                for group in groups {
-                    GroupBox::new(tr(group.label()), None).show(ui, |ui, _| {
-                        let channels = group.channels();
-                        if *group != ChannelGroup::User {
-                            for channel in channels {
-                                check(ui, ticked, *channel);
-                            }
-                            return;
+            Stack::new().fill_width().show(ui, |ui, _| {
+                for (index, group) in groups.iter().enumerate() {
+                    if index > 0 {
+                        let _ = Divider::horizontal().show(ui);
+                    }
+                    Text::new(tr(group.label()).to_uppercase()).show(ui);
+                    let channels = group.channels();
+                    if *group != ChannelGroup::User {
+                        for channel in channels {
+                            check(ui, ticked, *channel);
                         }
+                        continue;
+                    }
 
-                        // The User group's many rows run in two columns
-                        let (first, rest) = channels.split_at(channels.len().div_ceil(2));
-                        Row::new().show(ui, |ui, _| {
-                            for half in [first, rest] {
-                                Stack::new().show(ui, |ui, _| {
-                                    for channel in half {
-                                        check(ui, ticked, *channel);
-                                    }
-                                });
-                            }
-                        });
+                    // The User group's many rows run in two columns
+                    let (first, rest) = channels.split_at(channels.len().div_ceil(2));
+                    Row::new().show(ui, |ui, _| {
+                        for half in [first, rest] {
+                            Stack::new().show(ui, |ui, _| {
+                                for channel in half {
+                                    check(ui, ticked, *channel);
+                                }
+                            });
+                        }
                     });
                 }
             });
@@ -191,21 +217,23 @@ fn check(ui: &mut Ui, ticked: &mut [bool], channel: Channel) {
     let Some(on) = ticked.get(channel.index()).copied() else { return };
     let unread = unread(channel);
     let toggled = Row::new()
+        .fill_width()
+        .align(RowAlign::SpaceBetween)
         .id_salt(("channel", channel.id()))
         .show(ui, |ui, _| {
             let mut checkbox = Checkbox::new(Bind::given(on)).label(tr(channel.label()));
+            if unread {
+                checkbox = checkbox.description(tr("Not used by the shader"));
+            }
 
             // Every set has Base color
             if channel == Channel::BaseColor {
                 let reason = tr("Base color can't be removed");
                 checkbox = checkbox.enabled(false).tooltip(TooltipSpec::new(reason).disabled_text(reason));
             }
-            if unread {
-                checkbox = checkbox.description(tr("Not used by the shader"));
-            }
             let toggled = checkbox.show(ui).value().copied();
             if unread {
-                Icon::new(IconSpec::svg(IconId::new("ban"))).show(ui);
+                Icon::new(IconSpec::svg(IconId::new("ban"))).label(tr("Not used by the shader")).show(ui);
             }
             toggled
         })
