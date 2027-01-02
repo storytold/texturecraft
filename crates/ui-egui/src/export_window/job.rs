@@ -242,8 +242,7 @@ fn export_step(app: &mut TextureCraftApp) {
         }
     }
 
-    let set = || ConsoleLine::Set(name.clone());
-    app.ui.export.console.extend([set(), set(), ConsoleLine::Step(tr("Rendering the selected maps").into())]);
+    app.ui.export.console.extend([ConsoleLine::Set(name), ConsoleLine::Step(tr("Rendering the selected maps").into())]);
 
     // Protect concrete files and UDIM references from earlier texture sets
     if let Some(job) = app.ui.export.job.as_ref().filter(|job| !job.written.is_empty()) {
@@ -285,12 +284,11 @@ fn export_step(app: &mut TextureCraftApp) {
         }
     };
     let files: Vec<String> = response_strings(&response, "files").map(relative).collect();
-    let mut lines = vec![set(), ConsoleLine::Step(tr("Saving texture files").into())];
+    let mut lines = vec![ConsoleLine::Step(tr("Saving texture files").into())];
 
     // The USD asset and the shader parameters are no textures: they stay in the list of written files only
     for file in files.iter().filter(|file| !file.to_ascii_lowercase().ends_with(".usd") && !file.to_ascii_lowercase().ends_with(".json")) {
         let stem = file.rsplit_once('.').map_or(file.as_str(), |(stem, _)| stem);
-        lines.push(set());
         lines.push(ConsoleLine::Step(trf("Saved texture {file}", &[("file", &stem)])));
     }
 
@@ -304,11 +302,10 @@ fn export_step(app: &mut TextureCraftApp) {
 
         job.shown_warnings.push(warning.to_string());
         app.session.log.warn("MapExporter", warning);
-        lines.push(set());
         lines.push(ConsoleLine::Step(trf("Warning: {message}", &[("message", &warning)])));
     }
 
-    lines.extend([set(), ConsoleLine::Step(tr("Finished writing this texture set").into())]);
+    lines.push(ConsoleLine::Step(tr("Finished writing this texture set").into()));
     app.ui.export.console.extend(lines);
     if let Some(job) = app.ui.export.job.as_mut() {
         job.written.extend(files);
