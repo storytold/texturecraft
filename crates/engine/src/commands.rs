@@ -125,6 +125,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::generator_pick::specs());
         v.extend(crate::mask_export::specs());
         v.extend(crate::add_mask_cmds::specs());
+        #[cfg(not(target_arch = "wasm32"))]
+        v.push(crate::color_convert_cmds::spec());
         v.extend(crate::color_selection_cmds::specs());
         v.extend(crate::effect_clipboard::specs());
         v.extend(crate::mask_clipboard::specs());
@@ -186,6 +188,7 @@ fn works_without_project(id: &str) -> bool {
             | "brush.preset.list"
             | "alpha.list"
             | "filter.list"
+            | "color.convert"
             | "material.list"
             | "mask.smart.list"
             | "text.fonts"

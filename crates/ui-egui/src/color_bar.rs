@@ -132,6 +132,8 @@ pub(crate) fn color_bar(
             .remember(PICKER_SIZE)
             .picker(|picker| setup(picker).eyedropper(true).eyedropper_busy(busy))
             .below(|ui| {
+                #[cfg(not(target_arch = "wasm32"))]
+                copy_aces_values(ui, linear);
                 if let Some(edit) = swatch_row(ui, &swatches, linear, space) {
                     swatch = Some(edit);
                 }
@@ -267,4 +269,30 @@ fn swatch_row(ui: &mut Ui, swatches: &[[f32; 3]], current: [f32; 3], space: Show
         });
     });
     edit
+}
+
+/// Copy the working colour independently of the displayed picker model
+#[cfg(not(target_arch = "wasm32"))]
+fn copy_aces_values(ui: &mut Ui, linear: [f32; 3]) {
+    use craft::ui::buttons::Button;
+    use craft::ui::contract::Trigger;
+    use texturecraft_engine::color_convert_cmds::{WORKING, convert_rgb};
+
+    let button = Button::new(tr("More")).show(ui);
+    Menu::new(tr("Copy color values")).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
+        for (space, label) in [("ACEScg", tr("Copy ACEScg values")), ("ACES2065-1", tr("Copy ACES2065-1 values")), ("ACEScct", tr("Copy ACEScct values"))] {
+            match convert_rgb(linear, WORKING, space) {
+                Ok([r, g, b]) => {
+                    let text = format!("{r}, {g}, {b}");
+                    if MenuItem::new(label).tooltip(text.clone()).show(ui).ran {
+                        ui.ctx().copy_text(text);
+                    }
+                }
+                Err(error) => {
+                    MenuItem::new(label).disabled_reason(error.to_string()).show(ui);
+                    break;
+                }
+            }
+        }
+    });
 }
