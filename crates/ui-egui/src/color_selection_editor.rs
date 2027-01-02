@@ -140,16 +140,16 @@ pub(crate) fn merged_edits<T: craft::behavior::Value>(ctx: &egui::Context, event
 }
 
 /// One ID color's row: its well (a press repicks it), its values and its remove part
-#[expect(clippy::disallowed_methods, reason = "the well is the ID colour as stored: data, which no theme token names")]
 fn color_row(ui: &mut Ui, color: [f32; 3], repicking: bool) -> Option<RowAction> {
     let [red, green, blue] = display_bytes(color);
     let name = format!("{} R {red} G {green} B {blue}", tr("Pick color"));
     let remove = trf("Remove R {r} G {g} B {b}", &[("r", &red.to_string()), ("g", &green.to_string()), ("b", &blue.to_string())]);
+    #[expect(clippy::disallowed_methods, reason = "the well is the ID colour as stored: data, which no theme token names")]
+    let well = Color32::from_rgb(red, green, blue);
     let out = ListRow::new(name)
         .selected(repicking)
-        // The well is the ID colour as stored: data, which no theme token names
         .thumb(ThumbSize::Small, move |cx, rect| {
-            cx.painter.rect_filled(rect, 0.0, Color32::from_rgb(red, green, blue));
+            cx.painter.rect_filled(rect, 0.0, well);
         })
         .trailing(format!("{red} {green} {blue}"))
         .trailing_part(TrailingPart::new(REMOVE_PART), TrailingFace::Icon(IconSpec::svg(IconId::new("close"))), remove)

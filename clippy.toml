@@ -66,12 +66,25 @@ disallowed-methods = [
     # TextureCraft's own entries: text goes through the shared text components, so it takes the theme's type roles and
     # inks and is named in the accessibility tree.
     { path = "egui::Ui::label", reason = "use craft_ui::display::Text, or craft_ui::text::SelectableText for text to copy" },
+    { path = "egui::Ui::colored_label", reason = "use craft_ui::display::Text with a Shade or Tone" },
     { path = "egui::Ui::heading", reason = "use craft_ui::display::Text with a TypeRole" },
     { path = "egui::Ui::monospace", reason = "use craft_ui::text::SelectableText::mono or Text with TypeRole::Mono" },
     { path = "egui::Ui::code", reason = "use craft_ui::text::SelectableText::mono or Text with TypeRole::Mono" },
     { path = "egui::Ui::small", reason = "use craft_ui::display::Text with a TypeRole" },
     { path = "egui::Ui::strong", reason = "use craft_ui::display::Text with a TypeRole" },
     { path = "egui::Ui::weak", reason = "use craft_ui::display::Text with a Shade" },
+    { path = "egui::Ui::code_editor", reason = "use craft_ui::controls::TextField::multiline" },
+    { path = "egui::TextEdit::code_editor", reason = "use craft_ui::controls::TextField::multiline" },
+    # The colour constructors the suite's list leaves out (storytold/craft-libs#13522).
+    { path = "egui::Color32::from_rgba_unmultiplied_const", reason = "take colours from tokens; for alpha use Color32::gamma_multiply on a token colour" },
+    { path = "egui::Color32::from_additive_luminance", reason = "take colours from tokens" },
+    { path = "egui::Rgba::from_rgba_premultiplied", reason = "take colours from tokens" },
+    { path = "egui::Rgba::from_srgba_premultiplied", reason = "take colours from tokens" },
+    { path = "egui::Rgba::from_srgba_unmultiplied", reason = "take colours from tokens" },
+    { path = "egui::Rgba::from_gray", reason = "take colours from tokens" },
+    { path = "egui::Rgba::from_luminance_alpha", reason = "take colours from tokens" },
+    { path = "egui::Rgba::from_black_alpha", reason = "take colours from tokens (scrim, shadow, overlay tokens)" },
+    { path = "egui::Rgba::from_white_alpha", reason = "take colours from tokens (state layers, overlay tokens)" },
     { path = "wgpu::util::DeviceExt::create_buffer_init", reason = "panics when the device is lost; use texturecraft_render::BufferInit::buffer_init" },
 ]
 disallowed-types = [

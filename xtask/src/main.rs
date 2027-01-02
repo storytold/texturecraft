@@ -127,7 +127,8 @@ const DESIGN_BASELINE: &str = "design-lint.baseline.toml";
 /// tooltips and raw colour constructors. The sources named in `design-lint.toml` are then read for literal sizes,
 /// named colour constants and style changes, and each file's count is held at its baseline. `--list` prints every
 /// finding. `--write` merges the template into `clippy.toml` and records the counts again after findings were
-/// removed; it refuses, and writes nothing, when a count is above the recorded one.
+/// removed; it refuses, and writes nothing, when a count is above the recorded one, a file does not parse or the
+/// baseline is missing.
 fn cmd_widgets(option: Option<&str>) -> Result<(), String> {
     use craft_design_lint::{Baseline, Config, check, check_clippy, write_clippy};
     let root = root();
@@ -136,17 +137,14 @@ fn cmd_widgets(option: Option<&str>) -> Result<(), String> {
     let baseline = root.join(DESIGN_BASELINE);
     match option {
         Some("--write") => {
+            let recorded = Baseline::load(&baseline).map_err(text)?;
             let report = check(&config, &root).map_err(text)?;
-            // A recorded count only falls: a rise is a finding to remove, and nothing is written for it.
-            if baseline.is_file() {
-                let result = Baseline::load(&baseline).map_err(text)?.check(&report);
-                if result.exit_code() != 0 {
-                    print!("{}", result.render());
-                    return Err(format!("design-system findings above the baseline; {DESIGN_BASELINE} is unchanged"));
-                }
-            }
+            let lowered = lowered_baseline(&recorded, &report).map_err(|rises| {
+                print!("{rises}");
+                format!("design-system findings above the baseline; {DESIGN_BASELINE} is unchanged")
+            })?;
             write_clippy(&root).map_err(text)?;
-            std::fs::write(&baseline, Baseline::from_report(&report).to_toml()).map_err(|e| format!("{DESIGN_BASELINE}: {e}"))?;
+            std::fs::write(&baseline, lowered.to_toml_with_header(BASELINE_HEADER)).map_err(|e| format!("{DESIGN_BASELINE}: {e}"))?;
             println!("Wrote clippy.toml and {DESIGN_BASELINE}: {}", report.summary_line());
             Ok(())
         }
@@ -158,11 +156,26 @@ fn cmd_widgets(option: Option<&str>) -> Result<(), String> {
         None => {
             check_clippy(&root).map_err(text)?;
             let result = Baseline::load(&baseline).map_err(text)?.check(&check(&config, &root).map_err(text)?);
-            print!("{}", result.render());
+            // The checker names its own command line for lowering a count; this repository's is the xtask.
+            print!("{}", result.render().replace("`check --write-baseline`", "`cargo xtask widgets --write`"));
             if result.exit_code() == 0 { Ok(()) } else { Err("design-system findings above the baseline".into()) }
         }
     }
 }
+
+/// The comment at the top of the baseline file, naming this repository's commands.
+const BASELINE_HEADER: &str = "# craft-design-lint baseline: finding counts per file and rule.\n# `cargo xtask widgets` fails when a count rises; after removing findings, lower it with `cargo xtask widgets --write`.\n\n";
+
+/// The baseline `--write` may record: the counts of `report`, when none is above `recorded` and every file parses.
+/// A recorded count only falls: a rise is a finding to remove, and a file that does not parse would drop its counts,
+/// so either is an error: the checker's list of them.
+fn lowered_baseline(recorded: &craft_design_lint::Baseline, report: &craft_design_lint::Report) -> Result<craft_design_lint::Baseline, String> {
+    let result = recorded.check(report);
+    if result.exit_code() == 0 { Ok(craft_design_lint::Baseline::from_report(report)) } else { Err(result.render()) }
+}
+
+/// The crates with UI code built only for the browser, which `wasm` also lints.
+const WASM_UI_PACKAGES: &[&str] = &["texturecraft-ui-egui", "texturecraft-web"];
 
 /// Packages that must build for wasm32-unknown-unknown, in dependency order.
 const WASM_PACKAGES: &[&str] = &[
@@ -194,6 +207,16 @@ fn cmd_wasm() -> Result<(), String> {
         let ok = run(c, &format!("cargo check --target wasm32-unknown-unknown -p {pkg}")).is_ok();
         results.push((*pkg, ok));
     }
+    // `cargo check` does not run clippy, and host clippy does not build the browser-only UI code: lint the UI crates
+    // for the browser too, so `clippy.toml` refuses stock widgets and raw colours there. `--no-deps` keeps it to them.
+    let mut c = cargo();
+    c.args(["clippy", "--target", "wasm32-unknown-unknown"]);
+    for pkg in WASM_UI_PACKAGES.iter().filter(|pkg| members.iter().any(|c| c.name == **pkg)) {
+        c.args(["-p", pkg]);
+    }
+    c.args(["--no-deps", "--", "-D", "warnings"]);
+    let ok = run(c, "cargo clippy --target wasm32-unknown-unknown (UI crates)").is_ok();
+    results.push(("clippy: UI crates", ok));
     println!("\nwasm32-unknown-unknown check:");
     for (p, ok) in &results {
         println!("  {:<6} {p}", if *ok { "ok" } else { "FAIL" });
@@ -243,4 +266,28 @@ fn cmd_ci() -> Result<(), String> {
     }
     println!("\nCI summary: all {} steps passed", steps.len());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lowered_baseline;
+    use craft_design_lint::{Baseline, Finding, Report};
+    use std::path::{Path, PathBuf};
+
+    fn report(findings: &[(&str, &'static str)]) -> Report {
+        let findings = findings.iter().map(|(path, rule)| Finding { path: PathBuf::from(path), ..Finding::new(rule, 1, 1, 1, String::new()) }).collect();
+        Report { findings, ..Report::default() }
+    }
+
+    #[test]
+    fn write_records_a_fall_and_refuses_a_rise_or_a_file_that_does_not_parse() {
+        let two = Baseline::parse(Path::new("baseline.toml"), "[\"a.rs\"]\nstyle-mutation = 2\n").unwrap();
+        let fallen = lowered_baseline(&two, &report(&[("a.rs", "style-mutation")])).unwrap();
+        assert_eq!(fallen.count("a.rs", "style-mutation"), 1);
+
+        assert!(lowered_baseline(&two, &report(&[("a.rs", "style-mutation"); 3])).is_err());
+        // A count that moves to another file is a rise there, though the total is unchanged.
+        assert!(lowered_baseline(&two, &report(&[("a.rs", "style-mutation"), ("b.rs", "style-mutation")])).is_err());
+        assert!(lowered_baseline(&two, &report(&[("a.rs", "parse")])).is_err());
+    }
 }
