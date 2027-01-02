@@ -1,5 +1,6 @@
 //! The status bar over the real app
 
+use crate::click_at;
 use egui::accesskit::{Live, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -8,6 +9,27 @@ use texturecraft_ui_egui::TextureCraftApp;
 
 /// Frames for the app to lay out its shell and fill the status bar
 const SETTLE_FRAMES: usize = 4;
+
+#[test]
+fn painting_tool_options_and_view_controls_are_reachable_with_the_overflow_arrows() {
+    let session = Session::new_project("Toolbar overflow", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(640.0, 900.0))
+        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
+        .build_eframe(|creation| TextureCraftApp::new(creation, session));
+    harness.state_mut().ui.prefs.language = "en".into();
+    harness.run_steps(SETTLE_FRAMES);
+
+    for _ in 0..8 {
+        let Some(right) = harness.query_by_label("Scroll right in tool options") else { break };
+        let center = right.rect().center();
+        click_at(&mut harness, center);
+        harness.run_steps(SETTLE_FRAMES);
+    }
+
+    let screenshot = harness.get_by_label("Screenshot of the viewport");
+    assert!(!screenshot.accesskit_node().is_hidden(), "the view controls remain reachable after paging through tool options");
+}
 
 /// Guards that the status bar names the compositor mode with the reason app logic gives (the CPU fallback without a
 /// GPU, `gpu.rs` `compositor_status`) and announces it through the bar's polite live region

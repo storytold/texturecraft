@@ -47,24 +47,32 @@ pub(crate) fn tool_icon(tool: Tool) -> IconId {
 /// buttons stay at the end, outside the scroll, in every mode
 pub(crate) fn paint_bar(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mode = app.ui.mode;
-    Bar::new(tr("Tools"), BarKind::Options).trailing(move |ui: &mut Ui, _: &mut BodyCx<'_>| mode_buttons(ui, mode)).show(ui, |ui, _| {
+    let mut bar = Bar::new(tr("Tools"), BarKind::Options).trailing(move |ui: &mut Ui, _: &mut BodyCx<'_>| mode_buttons(ui, mode));
+    if mode == Mode::Painting {
+        bar = bar.wrap();
+    }
+    bar.show(ui, |ui, _| {
         if mode != Mode::Painting {
             other_mode_bar(app, ui, mode);
             return;
         }
 
-        let warp_target = WarpTarget::of(app);
-        let tool_usable = warp_target.is_none() && app.session.tool_usable(app.session.tool.tool);
-        if let Some(target) = warp_target {
-            warp_toolbar::controls(app, ui, target);
-        } else if tool_usable {
-            tool_controls(app, ui);
-        }
+        let _ = crate::toolbar_overflow::show(ui, "painting_options", |scroll| {
+            scroll.horizontal_centered(|scroll| {
+                let warp_target = WarpTarget::of(app);
+                let tool_usable = warp_target.is_none() && app.session.tool_usable(app.session.tool.tool);
+                if let Some(target) = warp_target {
+                    warp_toolbar::controls(app, scroll, target);
+                } else if tool_usable {
+                    tool_controls(app, scroll);
+                }
 
-        if warp_target.is_some() || tool_usable {
-            Divider::vertical().show(ui);
-        }
-        view_buttons(app, ui);
+                if warp_target.is_some() || tool_usable {
+                    Divider::vertical().show(scroll);
+                }
+                view_buttons(app, scroll);
+            });
+        });
     });
 }
 

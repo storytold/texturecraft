@@ -219,6 +219,7 @@ mod tool_channel_pills;
 mod tool_header;
 mod tool_page;
 pub mod toolbar;
+mod toolbar_overflow;
 pub mod ui_state_store;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod updates_ui;
