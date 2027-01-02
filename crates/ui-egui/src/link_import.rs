@@ -4,7 +4,7 @@ use std::path::PathBuf;
 // PLAN: assumed crate::jobs path (bake-w6, bk.A1): `jobs::take(&AppJobs<K, R>, &K) -> Taken<R>`, `jobs::drop_key(&AppJobs<K, R>, &K)`; not in this tree until bake-w6 lands
 use crate::jobs::{self, Taken};
 // PLAN: assumed `crate::LinkKey`, `crate::LinkResult` and the field `TextureCraftApp::link_jobs: AppJobs<LinkKey, LinkResult>` (hub-lib, pp.A18); not in this tree until hub-lib lands
-use crate::{LinkKey, LinkResult, TextureCraftApp};
+use crate::{LinkKey, LinkResult, TextureCraftApp, i18n};
 use craft::host::queue::Priority;
 use serde_json::{Value, json};
 use texturecraft_engine::link_cmds::cook_link_file;
@@ -24,7 +24,7 @@ impl TextureCraftApp {
     pub(super) fn start_link_import(&mut self, path: &str, params: &Value) -> Option<Value> {
         // At most one link job is live, so `link_jobs` holds no key but the import's while it cooks
         if !self.link_imports.is_empty() || !self.link_cooks.is_empty() {
-            self.toast("Another MaterialCraft cook is still running", true);
+            self.toast(i18n::tr("Another MaterialCraft cook is still running"), true);
             return None;
         }
 
@@ -56,7 +56,7 @@ impl TextureCraftApp {
             )
         });
         self.link_imports.push(LinkImport { project: self.session.project_id, mesh: self.session.mesh_id, set, size, place });
-        self.toast("Cooking MaterialCraft material", false);
+        self.toast(i18n::tr("Cooking MaterialCraft material"), false);
         Some(json!({"pending":true}))
     }
 
@@ -73,7 +73,7 @@ impl TextureCraftApp {
                 || !self.session.doc.project.texture_set(job.set).is_ok_and(|set| set.size() == job.size)
             {
                 jobs::drop_key(&self.link_jobs, &LinkKey::Import);
-                self.toast("Material import canceled because the target texture set changed", true);
+                self.toast(i18n::tr("Material import canceled because the target texture set changed"), true);
                 continue;
             }
 
@@ -81,7 +81,7 @@ impl TextureCraftApp {
                 && self.session.doc.project.locate(target).is_none_or(|(set, _, _)| set != job.set)
             {
                 jobs::drop_key(&self.link_jobs, &LinkKey::Import);
-                self.toast("Material import canceled because the target layer changed", true);
+                self.toast(i18n::tr("Material import canceled because the target layer changed"), true);
                 continue;
             }
 
@@ -92,13 +92,13 @@ impl TextureCraftApp {
                 }
                 Taken::Done(LinkResult::Import(result)) => result,
                 // The import key only ever delivers an import result
-                Taken::Done(LinkResult::Cook(_)) | Taken::Lost => Err(texturecraft_engine::EngineError::Other("the material import stopped".into())),
+                Taken::Done(LinkResult::Cook(_)) | Taken::Lost => Err(texturecraft_engine::EngineError::Other(i18n::tr("the material import stopped").into())),
             };
 
             match result.and_then(|(package, source_ext, cooked)| {
                 self.session.add_cooked_material_to_set(&cooked, package, source_ext, job.set, std::mem::replace(&mut job.place, Place::Selection))
             }) {
-                Ok(_) => self.toast("Material imported", false),
+                Ok(_) => self.toast(i18n::tr("Material imported"), false),
                 Err(error) => self.toast(error.to_string(), true),
             }
         }

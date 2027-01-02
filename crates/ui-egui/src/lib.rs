@@ -1079,7 +1079,7 @@ impl TextureCraftApp {
 
         #[cfg(not(target_arch = "wasm32"))]
         if !self.link_imports.is_empty() || !self.link_cooks.is_empty() {
-            self.toast("Another MaterialCraft cook is still running", true);
+            self.toast(i18n::tr("Another MaterialCraft cook is still running"), true);
             return;
         }
 
@@ -1144,7 +1144,12 @@ impl TextureCraftApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 Taken::Done(LinkResult::Import(_)) => {}
                 Taken::Lost => {
-                    done.push((c.layer, c.values.clone(), false, Err(texturecraft_engine::EngineError::Other("the MaterialCraft cook stopped".into()))));
+                    done.push((
+                        c.layer,
+                        c.values.clone(),
+                        false,
+                        Err(texturecraft_engine::EngineError::Other(i18n::tr("the MaterialCraft cook stopped").into())),
+                    ));
                 }
             }
         }
@@ -1788,6 +1793,8 @@ impl eframe::App for TextureCraftApp {
         if !self.paint_release.blocks_project_requests() {
             control::poll(self, ctx);
         }
+        // The settings window and control requests change the preference: what the polls below say is kept as said
+        i18n::set_language(&self.ui.prefs.language);
         shelf_updates::tick(self, ctx);
         if !self.paint_release.blocks_project_requests() && !self.project_loading() {
             file_dialogs::run_file_dialog_answers(self);
@@ -1859,7 +1866,6 @@ impl eframe::App for TextureCraftApp {
             self.autosave(ctx, now);
             autosave_notice::poll(self);
         }
-        i18n::set_language(&self.ui.prefs.language);
         #[cfg(target_arch = "wasm32")]
         {
             self.bindings.sync_captured();
