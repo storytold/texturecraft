@@ -14,11 +14,15 @@ static SCRIPTS: I18nScripts = I18nScripts;
 static CRAFT_FONTS: &[EmbeddedFace] = include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
 
 // `APP_FACES`: the app's Latin faces by stack name, `("inter", ..)` and `("inter-semibold", ..)`; empty without
-// the craft-fonts Latin manifest.
+// the craft-fonts Latin manifest, where the framework's Inter stands in.
 include!(concat!(env!("OUT_DIR"), "/app_fonts.rs"));
 
 /// Inter is drawn a little under its size: its letters are wide.
 const INTER_SCALE: f32 = 0.92;
+
+fn inter_tweak() -> FontTweak {
+    FontTweak { scale: INTER_SCALE, ..Default::default() }
+}
 
 /// The icon font's bytes, `None` where the page has not fetched them.
 fn icon_font() -> Option<&'static [u8]> {
@@ -35,12 +39,26 @@ fn icon_font() -> Option<&'static [u8]> {
 /// The font configuration for UI language `language`: the app's faces, the craft-fonts faces and the stack's own
 /// fallbacks.
 pub fn ui_fonts(language: &str) -> UiFonts<'static> {
+    ui_fonts_with(language, APP_FACES)
+}
+
+/// [`ui_fonts`] with `app_faces` as the app's Latin faces.
+fn ui_fonts_with(language: &str, app_faces: &[(&str, &'static [u8])]) -> UiFonts<'static> {
     let codes: Vec<&str> = LANGUAGES.iter().map(|l| l.code).collect();
     let mut fonts = UiFonts::new(&SCRIPTS).languages(&codes).ui_language(language).craft_faces(CRAFT_FONTS);
-    for &(name, bytes) in APP_FACES {
+    for &(name, bytes) in app_faces {
         let family = if name == "inter-semibold" { FontRef::named(SEMIBOLD) } else { FontRef::proportional() };
-        let data = FontData::from_static(bytes).tweak(FontTweak { scale: INTER_SCALE, ..Default::default() });
-        fonts = fonts.app_face(name, data, &[family]);
+        fonts = fonts.app_face(name, FontData::from_static(bytes).tweak(inter_tweak()), &[family]);
+    }
+    // The icon font is an app face, so without a text face of the app's own it would lead the text: the
+    // framework's Inter goes ahead of it.
+    if app_faces.is_empty() {
+        let defaults = craft::ui::fonts::deflated_default_definitions();
+        for (name, family) in [("Inter-Regular", FontRef::proportional()), ("Inter-SemiBold", FontRef::named(SEMIBOLD))] {
+            if let Some(data) = defaults.font_data.get(name) {
+                fonts = fonts.app_face(name, (**data).clone().tweak(inter_tweak()), &[family]);
+            }
+        }
     }
     if let Some(bytes) = icon_font() {
         fonts = fonts.app_face("phosphor", FontData::from_static(bytes), &[FontRef::proportional(), FontRef::named(SEMIBOLD)]);
@@ -92,4 +110,19 @@ fn engine_fonts() -> [&'static [u8]; 2] {
         }
     };
     [face("Ubuntu-Light"), face("Hack")]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_build_without_app_faces_keeps_a_text_face_ahead_of_the_icons() {
+        let stack = ui_fonts_with("en", &[]).stack();
+        for (family, text) in [(FontRef::proportional(), "Inter-Regular"), (FontRef::named(SEMIBOLD), "Inter-SemiBold")] {
+            let chain = stack.chain(&family);
+            assert_eq!(chain.first().map(String::as_str), Some(text), "{chain:?}");
+            assert!(chain.iter().any(|face| face == "phosphor"), "{chain:?}");
+        }
+    }
 }

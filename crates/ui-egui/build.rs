@@ -2,7 +2,7 @@
 //! `CRAFT_FONTS_DIR` points at a checkout: the interface faces its manifest marks (role `ui`) through
 //! `craft-fonts-build`, cut to the characters the catalogs use, as WordCraft does, and Inter for the interface from the
 //! checkout's Latin manifest, without its Private Use Area ([`without_private_use`]). Without a checkout the
-//! tables are empty and the UI uses egui's and the system's fonts.
+//! tables are empty and the UI uses the framework's, egui's and the system's fonts.
 
 use craft_fonts_build::{Embed, parse_manifest};
 use craft_i18n_build::Catalogs;
@@ -13,7 +13,8 @@ use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-/// The checkout's Latin catalog, newer than the core one: a checkout without it keeps the default interface font.
+/// The checkout's Latin catalog, newer than the core one: a checkout without it keeps the default interface font
+/// and gets a warning, or fails the build with `CRAFT_FONTS_REQUIRED=1`.
 const LATIN_MANIFEST: &str = "fonts/latin-manifest.txt";
 
 /// The interface faces: (style in the manifest, name in the app's font stack).
@@ -41,7 +42,7 @@ fn main() {
             Err(e) if std::env::var("CRAFT_FONTS_REQUIRED").is_ok_and(|v| v == "1") => {
                 println!("cargo::error=CRAFT_FONTS_DIR={}: {e}", dir.display());
             }
-            Err(e) => println!("cargo::warning=building without craft-fonts: CRAFT_FONTS_DIR={}: {e}", dir.display()),
+            Err(e) => println!("cargo::warning=building without craft-fonts' Inter: CRAFT_FONTS_DIR={}: {e}", dir.display()),
         }
     }
     src.push_str("];\n");
@@ -52,12 +53,12 @@ fn main() {
 }
 
 /// One `(name, include_bytes!(..))` initialiser per Inter face of the checkout's Latin manifest, each cut without
-/// its Private Use Area into `OUT_DIR`. Empty when the checkout has no Latin manifest.
+/// its Private Use Area into `OUT_DIR`. An error when the checkout has no Latin manifest.
 fn inter(dir: &Path) -> Result<String, String> {
     let manifest = dir.join(LATIN_MANIFEST);
     println!("cargo::rerun-if-changed={}", manifest.display());
     if !manifest.exists() {
-        return Ok(String::new());
+        return Err(format!("no {LATIN_MANIFEST}; update the checkout"));
     }
 
     let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
