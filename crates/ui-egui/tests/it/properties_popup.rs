@@ -198,6 +198,7 @@ fn bake_and_render_modes_never_open_it() {
 #[test]
 fn an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour() {
     let mut harness = harness();
+    harness.state_mut().ui.layout = ViewLayout::Split;
     texturecraft_engine::execute(&mut harness.state_mut().session, "layer.add.fill", &json!({"color": [0.2, 0.2, 0.2]})).unwrap();
     harness.run_steps(SETTLE_FRAMES);
     let center = view_center(&harness);
@@ -212,15 +213,18 @@ fn an_eyedropper_pick_from_the_popup_keeps_the_popup_open_for_its_colour() {
     harness.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| in_popup(node.rect())).unwrap().scroll_to_me();
 
     harness.run_steps(SCROLL_FRAMES);
-    let button = harness.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| in_popup(node.rect())).unwrap().rect();
-    click(&mut harness, PointerButton::Primary, button.center());
 
-    assert!(harness.state().screen_pick.armed().is_some(), "the eyedropper waits for a click on the model");
-
-    // The model's middle, left of the popup
+    // The model left of the popup and the texture in the other pane
     let model = egui::pos2(popup.left() - MODEL_LEFT_OF_POPUP, center.y);
-    click(&mut harness, PointerButton::Primary, model);
+    let texture = crate::uv_view_on_screen(&harness).rect.center();
+    for point in [model, texture] {
+        let button = harness.get_all_by_role_and_label(Role::Button, "Pick color").find(|node| in_popup(node.rect())).unwrap().rect();
+        click(&mut harness, PointerButton::Primary, button.center());
+        assert!(harness.state().screen_pick.armed().is_some(), "the eyedropper waits for a click");
 
-    assert!(harness.state().screen_pick.armed().is_none(), "the click on the model picks");
-    assert!(is_open(&harness), "and leaves the popup open for the picked colour");
+        click(&mut harness, PointerButton::Primary, point);
+
+        assert!(harness.state().screen_pick.armed().is_none(), "the click at {point:?} picks");
+        assert!(is_open(&harness), "and leaves the popup open for the picked colour");
+    }
 }

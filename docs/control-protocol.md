@@ -388,7 +388,7 @@ keeps its state in a throwaway file.
 | `ui.dialog.set`, `ui.dialog.confirm`, `ui.dialog.cancel` | `{dialog, field?, value?, fields?, choice?}` | Fills, confirms or cancels an open dialog by its id (`ui.inspect` `dialogs` lists them; framework methods) |
 | `ui.banner` | `{key}` (`null` hides it) | Shows one of the fixed banners by key, for recordings and tests |
 | `ui.pbr.open` | `{path}` or `{files}` | Scans a PBR texture folder or files and opens the PBR import dialog on the result (an error notice when nothing is found). Refused on a held agent channel |
-| `ui.eyedropper` | `{bar}` | Arms the eyedropper of the colour bar with that persistent id (as `ui.find` lists it), as its eyedropper button does |
+| `ui.eyedropper` | `{bar}` | Arms the colour bar with that persistent id (as `ui.find` lists it). Click the 3D model or the active texture in the 2D view to pick its composited base colour without painting. A click outside the texture in the 2D view leaves the pick armed. |
 | `ui.export.drop` | `{output, channel, source}` | A source dropped on channel `channel` (RGB, R, G, B, A or L) of output map `output` of the export template being edited, as a drop on the swatch |
 | `ui.update.status` | `{status: "available" \| "none" \| "error", version?}` | Starts an update check now that finds that answer, without the network (desktop only) |
 | `ui.resources.check` | | Checks the project's resource files for changes now, as the Resources Updater does on its schedule (desktop only) |

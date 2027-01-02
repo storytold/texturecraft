@@ -368,6 +368,67 @@ mod tests {
     }
 
     #[test]
+    fn the_2d_eyedropper_samples_the_smaller_tile_and_misses_empty_blocks() {
+        use texturecraft_geom::glam::Vec2;
+
+        // The second set has a gap between its two planes
+        let mut mesh = primitives::plane(1.0, 1);
+        let mut pair = primitives::udim_plane().unwrap();
+        let right = pair.uvs.len() / 2;
+        for uv in &mut pair.uvs[right..] {
+            uv.x += 1.0;
+        }
+
+        mesh.append(&pair).unwrap();
+        let mut session = Session::new_project("u", mesh, "test", None, 256).unwrap();
+        execute(&mut session, "textureSet.select", &json!({"ts": 1})).unwrap();
+        execute(&mut session, "textureSet.tile.resolution", &json!({"tile": 1003, "resolution": 128})).unwrap();
+        let set = &session.doc.project.texture_sets[1];
+        let image = session.doc.pixels.layer_mut(set.stack[0], Channel::BaseColor, set.size());
+        image.set(2 * 256 + 64, 64, &[u16::MAX, 0, 0, u16::MAX]);
+        session.caches[1].invalidate_all();
+
+        // The centre of texel (64, 64) in the 128-pixel tile displayed at full size
+        let local = 64.5 / 128.0;
+        let [red, green, _] = session.base_color_at_view_uv(Vec2::new((2.0 + local) / 3.0, local)).unwrap();
+
+        assert!(red > 0.9 && green < 0.1);
+        assert!(session.base_color_at_view_uv(Vec2::splat(0.5)).is_none());
+        assert!(session.base_color_at_view_uv(Vec2::new(1.0, 0.5)).is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_2d_eyedropper_defers_only_uncovered_picks_that_need_a_seam_map() {
+        use texturecraft_geom::glam::Vec2;
+
+        let mut session = Session::new_project("seams", primitives::crate_scene().unwrap(), "builtin:crate", None, 256).unwrap();
+        let cache = &session.caches[0];
+        let texel = |covered| {
+            let index = (0..cache.gbuf.tri.len()).find(|&i| cache.gbuf.covered(i) == covered).unwrap() as u32;
+            let width = cache.size.0;
+            (Vec2::new((index % width) as f32, (index / width) as f32) + Vec2::splat(0.5)) / width as f32
+        };
+        let (surface, gap) = (texel(true), texel(false));
+        assert!(session.base_color_at_view_uv(gap).is_some(), "flat padding is local");
+
+        execute(&mut session, "textureSet.settings", &json!({"uvPadding": "3d"})).unwrap();
+        assert!(session.caches[0].dilation.needs_seam_padding());
+        assert!(session.base_color_at_view_uv(surface).is_some());
+
+        // Keep the worker queued until the pick returns
+        let worker = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        worker.install(|| {
+            session.caches[0].dilation.prepare_on_worker();
+            assert!(session.base_color_at_view_uv(gap).is_none());
+            assert!(session.caches[0].dilation.is_building());
+        });
+
+        session.caches[0].dilation.maps();
+        assert!(session.base_color_at_view_uv(gap).is_some());
+    }
+
+    #[test]
     fn mixed_tile_resolution_keeps_stored_path_handles_under_the_pointer() {
         let mut session = udim_session();
         execute(&mut session, "tool.path", &json!({"uvPoints": [[0.75, 0.5], [0.875, 0.5]], "commit": true})).unwrap();
