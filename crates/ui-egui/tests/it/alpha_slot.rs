@@ -122,3 +122,29 @@ fn roundness_shows_only_for_the_round_shape() {
     assert_eq!(roundness(&star), 0, "other alphas have none");
     assert_eq!(star.query_all_by_role_and_label(Role::Slider, "Hardness").count(), 1, "the rest of the Parameters stay");
 }
+
+/// The bounds of every shape but text the last frame painted, groups flattened
+fn painted_bounds(harness: &Harness<'_, TextureCraftApp>) -> Vec<egui::Rect> {
+    fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().for_each(|shape| flatten(shape, out)),
+            egui::Shape::Text(_) => {}
+            shape => out.push(shape.visual_bounding_rect()),
+        }
+    }
+    let mut out = Vec::new();
+    harness.output().shapes.iter().for_each(|clipped| flatten(&clipped.shape, &mut out));
+    out
+}
+
+#[test]
+fn the_import_tile_shows_its_plus() {
+    let mut harness = app_with_brush(BrushSettings::default());
+    click(&mut harness, Role::ComboBox, SLOT);
+    harness.event(egui::Event::Text("Import".to_owned()));
+    harness.run_steps(SLOT_CLICK_FRAMES);
+    let tile = harness.get_by_role_and_label(Role::ListItem, "Import...").rect();
+    // The tile's own frame and well span it; a glyph is a small mark inside
+    let glyph = painted_bounds(&harness).into_iter().any(|bounds| tile.contains_rect(bounds) && bounds.width() < tile.width() / 2.0 && bounds.area() > 0.0);
+    assert!(glyph, "the Import... tile paints a + inside it, not an empty square");
+}
