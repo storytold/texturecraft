@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use serde_json::json;
+use texturecraft_engine::formats::RamReservation;
 use texturecraft_engine::geom::primitives;
 use texturecraft_engine::{Session, execute};
 use texturecraft_ui_egui::TextureCraftApp;
@@ -57,6 +58,14 @@ fn two_projects_of_one_name_keep_two_autosave_copies() {
     let first = autosave(unsaved_hero(1), &folder, 1);
     let second = autosave(unsaved_hero(2), &folder, 2);
     drop((first, second));
+
+    // A frame can start one more autosave after the last copy lands, and its worker outlives the app. Every save holds
+    // the save reservation until its file is written, so taking it waits for that worker
+    let started = Instant::now();
+    while RamReservation::try_for_save().is_none() {
+        assert!(started.elapsed() < WRITE_TIMEOUT, "the last autosave still holds the save reservation, in {}", folder.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     // Each copy opens as the project that wrote it
     let mut layers: Vec<usize> =
