@@ -41,6 +41,20 @@ impl Brightness {
         }
     }
 
+    /// The level an embedding page asks for in the web build's URL query (`?brightness=light`), by the settings
+    /// file's names (`dark`, `mediumDark`, `mediumLight`, `light`): none without one, and the value as the error
+    /// when it names no level.
+    pub fn from_query(search: &str) -> Option<Result<Brightness, &str>> {
+        let value = search.trim_start_matches('?').split('&').find_map(|pair| pair.strip_prefix("brightness="))?;
+        Some(match value {
+            "dark" => Ok(Brightness::Dark),
+            "mediumDark" => Ok(Brightness::MediumDark),
+            "mediumLight" => Ok(Brightness::MediumLight),
+            "light" => Ok(Brightness::Light),
+            other => Err(other),
+        })
+    }
+
     /// The built-in theme and mode this level shows.
     pub fn theme(self) -> (ThemeId, Mode) {
         let (id, mode) = match self {

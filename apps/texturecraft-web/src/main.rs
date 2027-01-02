@@ -9,7 +9,8 @@
 //! (`window.texturecraft.request(method, params)`). File I/O goes through
 //! `texturecraft_ui_egui::web_files` (file picker in, downloads out).
 //!
-//! URL query flag: `?webgl` forces the WebGL2 backend instead of WebGPU.
+//! URL query flags: `?webgl` forces the WebGL2 backend instead of WebGPU; `?brightness=light` (or `dark`,
+//! `mediumLight`, `mediumDark`) starts in that interface brightness for the run, without saving it.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]

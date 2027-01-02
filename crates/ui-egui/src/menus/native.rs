@@ -134,7 +134,7 @@ pub(crate) fn clicks(app: &mut TextureCraftApp, ctx: &egui::Context) {
             }
             "ui.brightness" => {
                 if let Some(level) = Brightness::ALL.into_iter().find(|level| command.params["level"] == level.label()) {
-                    app.ui.prefs.brightness = level;
+                    app.pick_brightness(level);
                 }
             }
             RECENT_OPEN => {

@@ -80,6 +80,7 @@ mod nav_buttons;
 mod new_project_baked_maps;
 mod new_project_window;
 mod output_templates;
+mod page_brightness;
 mod paint_tool_tabs;
 mod panel_header;
 mod path_in_view;
