@@ -4,12 +4,11 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::IconId;
 use craft::color_ui::ui::ColorPopoverKind;
-use craft::ui::buttons::Button;
+use craft::ui::buttons::{Button, FILLED};
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, BodyCx, Entry, LabelScheme, Props as _, RowAlign, Show as _, ShowContainer as _, TooltipSpec};
+use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, RowAlign, Show as _, ShowContainer as _, Sizing, TooltipSpec};
 use craft::ui::form::{Field, FieldDecimals, SliderField};
-use craft::ui::layout_components::{Row, Stack};
-use craft::ui::patterns::presets::{PickerField, PresetPicker, PresetRow, PresetSource};
+use craft::ui::layout_components::Row;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::IconSpec;
 use craft::ui::sections::{JumpSection, JumpTabs, Section};
@@ -50,22 +49,20 @@ fn sections() -> [JumpSection<&'static str>; 2] {
 
 /// The Shader Settings panel's strip, pinned above its body: the header and the section tabs. `cx` is the dock group's
 /// context, whose scroll is the body's; the result is the section a tab click asked for, which the body reveals.
-pub(crate) fn strip(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> Option<&'static str> {
-    let mut jumped = None;
-    let _ = Stack::new().fill_width().labels(LabelScheme::Inspector).show(ui, |ui, _| {
-        header(app, ui);
-        jumped = JumpTabs::new(&sections()).shows(craft::ui::tabs::TabShows::Icon).show_in_strip(ui, cx).jumped;
-    });
-    jumped
+pub(crate) fn strip(_app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> Option<&'static str> {
+    header(ui);
+    JumpTabs::new(&sections()).shows(craft::ui::tabs::TabShows::Icon).show_in_strip(ui, cx).jumped
 }
 
 /// The Shader Settings panel body (a dock tab or flyout). The dock group is the body's panel and scrolls it, so the body
 /// is measured at its content's height and a flyout opens as tall as the page; `jumped` is the section the strip's tab
 /// click asked for in this pass.
 pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui, jumped: Option<&&'static str>) {
-    let _ = Stack::new().fill_width().labels(LabelScheme::Inspector).show(ui, |ui, _| {
-        let _ = JumpTabs::section(ui, &PARAMETERS, jumped, None, |ui| shader_parameters(app, ui));
-        let _ = JumpTabs::section(ui, &DISPLACEMENT, jumped, None, |ui| displacement(app, ui));
+    let _ = JumpTabs::section(ui, &PARAMETERS, jumped, None, |ui| {
+        let _ = Section::fixed(tr("Shader parameters").to_uppercase()).show(ui, |ui, _| shader_parameters(app, ui));
+    });
+    let _ = JumpTabs::section(ui, &DISPLACEMENT, jumped, None, |ui| {
+        let _ = Section::fixed(tr("Displacement & tessellation").to_uppercase()).show(ui, |ui, _| displacement(app, ui));
     });
 }
 
@@ -129,25 +126,23 @@ fn display_checkbox(app: &mut TextureCraftApp, ui: &mut Ui, key: &str, label: &s
     }
 }
 
-/// Undo and Redo of the shader's settings, the shader picker and the instance name
-fn header(app: &mut TextureCraftApp, ui: &mut Ui) {
+/// Undo and Redo of shader settings, the only supported shader, and the instance name
+fn header(ui: &mut Ui) {
     // Undo and Redo share the row's width in equal halves
     let _ = Row::new().fill_width().show(ui, |ui, _| {
         for label in ["Undo", "Redo"] {
-            let _ = Button::new(tr(label)).fill_weight(1.0).enabled(false).tooltip(unavailable()).show(ui);
+            let _ = Button::new(tr(label)).sizing(Sizing::FillWidth).fill_weight(1.0).enabled(false).tooltip(unavailable()).show(ui);
         }
     });
 
-    // The one shader TextureCraft draws with; the picker's own search filters it
-    let rows = [PresetRow::item(CURRENT_SHADER.to_string(), CURRENT_SHADER, 0)];
-    let source = PresetSource::listed(&rows);
+    // TextureCraft currently draws with only this shader, so show it as a full-width read-only bar.
+    let _ = Row::new().fill_width().show(ui, |ui, _| {
+        let _ = Button::new(CURRENT_SHADER).variant(FILLED).sizing(Sizing::FillWidth).fill_weight(1.0).enabled(false).tooltip(unavailable()).show(ui);
+    });
 
-    let _ = PresetPicker::new(tr("Shader"), Bind::given(Some(CURRENT_SHADER.to_string())), &source, Bind::bound(&mut app.ui.shader_picker))
-        .field(PickerField::Name)
-        .show(ui);
-
-    let _ = Field::new(tr("Instance name"))
-        .show(ui, |ui, _| TextField::new(tr("Instance name"), Bind::given(tr(INSTANCE_NAME).to_string())).enabled(false).tooltip(unavailable()).show(ui));
+    let _ = Field::new(tr("Instance name")).show(ui, |ui, _| {
+        TextField::new(tr("Instance name"), Bind::given(tr(INSTANCE_NAME).to_string())).sizing(Sizing::FillWidth).enabled(false).tooltip(unavailable()).show(ui)
+    });
 }
 
 /// Base Surface, Specular, Transmission and Subsurface
@@ -201,7 +196,11 @@ fn shader_parameters(app: &mut TextureCraftApp, ui: &mut Ui) {
         checkbox_off(ui, tr("Use thickness map"), false);
 
         let description = tr("Color of the light that travels under the surface (each channel goes as far as its value)");
-        if let Some(edit) = color_bar(app, ui, tr("Scatter color"), Some(description), display.scatter_color, ColorPopoverKind::Hanging) {
+        let mut picked = None;
+        let _ = Field::new(tr("Scatter color")).show(ui, |ui, _| {
+            picked = color_bar(app, ui, tr("Scatter color"), Some(description), display.scatter_color, ColorPopoverKind::Hanging);
+        });
+        if let Some(edit) = picked {
             app.run("display.set", json!({"scatterColor": edit.color}));
         }
     });
@@ -223,8 +222,16 @@ fn shader_model(app: &mut TextureCraftApp, ui: &mut Ui, display: &DisplaySetting
     );
 
     let entries = [Entry::new(false, model_name(false)), Entry::new(true, model_name(true))];
-    let shown = Select::new(tr("Shader model"), Bind::given(display.spec_gloss), &entries).tooltip(format!("{model_text} {channels} {optional}")).show(ui);
-    if let Some(&spec_gloss) = shown.events.committed() {
+    let mut shown = None;
+    let _ = Field::new(tr("Shader model")).show(ui, |ui, _| {
+        shown = Select::new(tr("Shader model"), Bind::given(display.spec_gloss), &entries)
+            .tooltip(format!("{model_text} {channels} {optional}"))
+            .show(ui)
+            .events
+            .committed()
+            .copied();
+    });
+    if let Some(spec_gloss) = shown {
         app.run("display.set", json!({"specGloss": spec_gloss}));
     }
 }

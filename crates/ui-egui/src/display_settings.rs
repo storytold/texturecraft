@@ -2,16 +2,20 @@
 
 use std::ops::RangeInclusive;
 
-use craft::behavior::IconId;
+use craft::behavior::{IconId, Proposal};
 use craft::theme::Srgba;
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::{Checkbox, Segmented, Swatch};
-use craft::ui::contract::{Bind, BodyCx, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec};
-use craft::ui::form::{FieldDecimals, SliderField};
+use craft::ui::contract::{
+    Bind, BodyCx, Entry, InspectorLabelColumn, LabelScheme, Pad, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec, pad_of,
+};
+use craft::ui::display::Text;
+use craft::ui::form::{Field, FieldDecimals, SliderField};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
-use craft::ui::runtime::env::UnitKind;
+use craft::ui::runtime::env::{Env, UnitKind, with_env};
 use craft::ui::sections::{JumpSection, JumpTabs, Section};
+use craft::ui::style::TypeRole;
 use craft::ui::text::TextField;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -49,6 +53,20 @@ fn sections() -> [JumpSection<Part>; 5] {
 /// What the greyed wireframe color shows: the 3D wireframe's gray; the color is not settable yet
 const WIREFRAME_COLOR_SHOWN: Srgba = Srgba { r: 89.0 / 255.0, g: 89.0 / 255.0, b: 89.0 / 255.0, a: 1.0 };
 
+const TAA_CAPTION: &str = "Temporal anti-aliasing (refines the 3D view while it is still)";
+
+/// Room for the complete checkbox caption, the panel and section insets, and the dock's scroll track.
+pub(crate) fn preferred_flyout_width(ui: &mut Ui) -> f32 {
+    let env = Env::of(ui);
+    let inset = pad_of(&env.tokens, Pad::Regular);
+    let label_gap = env.tokens.space.gap.inline;
+    let scroll_room = env.tokens.size.hit.target;
+    let dock_width = env.tokens.size.dock.column;
+    let caption = Text::new(tr(TAA_CAPTION)).role(TypeRole::Body).measure_in(ui, Proposal::Ideal).x;
+    let marker = Checkbox::new(Bind::given(false)).measure_in(ui, Proposal::Ideal).x;
+    (caption + marker + label_gap + 4.0 * inset + scroll_room).ceil().max(dock_width)
+}
+
 /// The Display Settings panel's strip, pinned above its body: the view mode and the section tabs. `cx` is the dock
 /// group's context, whose scroll is the body's; the result is the section a tab click asked for, which the body reveals.
 pub(crate) fn strip(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> Option<Part> {
@@ -60,12 +78,26 @@ pub(crate) fn strip(app: &mut TextureCraftApp, ui: &mut Ui, cx: &BodyCx<'_>) -> 
 /// strip's tab click asked for in this pass
 pub(crate) fn body(app: &mut TextureCraftApp, ui: &mut Ui, jumped: Option<&Part>) {
     let mut import_hdr = false;
-    page_section(ui, Part::Environment, "Environment settings", jumped, |ui| import_hdr |= environment(app, ui));
-    page_section(ui, Part::Camera, "Camera settings", jumped, |ui| camera(app, ui));
-    // The Post effects section is its own caption: it folds and carries the reset
-    let _ = JumpTabs::section(ui, &Part::PostEffects, jumped, None, |ui| post_effects(app, ui));
-    page_section(ui, Part::Render, "Render settings", jumped, |ui| render_settings(app, ui));
-    page_section(ui, Part::Visualization, "Visualization settings", jumped, |ui| visualization(app, ui));
+    // Keep the control column aligned when its labels are measured in separate sections.
+    let label_width = ["Environment Map", "Environment Alignment", "Computation mode", "Preset", "Tone mapping", "Wireframe color"]
+        .into_iter()
+        .map(|label| Text::new(tr(label)).role(TypeRole::Label).measure_in(ui, Proposal::Ideal).x)
+        .fold(0.0, f32::max);
+    with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(LabelScheme::Inspector);
+            overrides.values.set(InspectorLabelColumn::at_least(label_width));
+        },
+        |ui| {
+            page_section(ui, Part::Environment, "Environment settings", jumped, |ui| import_hdr |= environment(app, ui));
+            page_section(ui, Part::Camera, "Camera settings", jumped, |ui| camera(app, ui));
+            // The Post effects section is its own caption: it folds and carries the reset.
+            let _ = JumpTabs::section(ui, &Part::PostEffects, jumped, None, |ui| post_effects(app, ui));
+            page_section(ui, Part::Render, "Render settings", jumped, |ui| render_settings(app, ui));
+            page_section(ui, Part::Visualization, "Visualization settings", jumped, |ui| visualization(app, ui));
+        },
+    );
 
     if import_hdr {
         let ctx = ui.ctx().clone();
@@ -126,7 +158,11 @@ fn checkbox(ui: &mut Ui, label: &'static str, on: bool, enabled: bool, tip: Opti
 
 /// A choice row over `entries`: the picked value
 fn choice<T: craft::behavior::Value + 'static>(ui: &mut Ui, label: &'static str, current: T, entries: &[Entry<T>], enabled: bool) -> Option<T> {
-    Select::new(tr(label), Bind::given(current), entries).enabled(enabled).show(ui).events.committed().cloned()
+    let mut picked = None;
+    let _ = Field::new(tr(label)).sizing(Sizing::FillWidth).show(ui, |ui, _| {
+        picked = Select::new(tr(label), Bind::given(current.clone()), entries).enabled(enabled).show(ui).events.committed().cloned();
+    });
+    picked
 }
 
 /// Environment and Shadows, greyed while a mesh map shows (it ignores lighting); true when Import HDR was picked
@@ -144,7 +180,7 @@ fn environment(app: &mut TextureCraftApp, ui: &mut Ui) -> bool {
 
             let _ = Checkbox::new(Bind::given(false)).label(tr("Override environment map color space")).enabled(false).tooltip(unavailable()).show(ui);
             let auto = [Entry::new(0_u8, tr("Auto").to_owned())];
-            let _ = Select::new(tr("Environment map color space"), Bind::given(0_u8), &auto).enabled(false).tooltip(unavailable()).show(ui);
+            Select::new(tr("Environment map color space"), Bind::given(0_u8), &auto).enabled(false).tooltip(unavailable()).show(ui);
 
             if let Some(opacity) = percent(ui, "Environment Opacity", display.env_opacity, true) {
                 set(app, json!({"opacity": opacity}));
@@ -190,7 +226,7 @@ fn camera(app: &mut TextureCraftApp, ui: &mut Ui) {
     let mut presets = vec![Entry::new(None, tr(DEFAULT_CAMERA).to_owned())];
     presets.extend(app.session.doc.project.cameras.iter().enumerate().map(|(index, camera)| Entry::new(Some(index), camera.name.clone())));
     let (mut picked, mut restore) = (None, false);
-    let _ = Row::new().show(ui, |ui, _| {
+    let _ = Row::new().fill_width().show(ui, |ui, _| {
         picked = choice(ui, "Preset", current, &presets, true);
         // Back to the preset's own view, after orbiting away from it
         restore |= Button::new(tr("Restore")).tooltip(tr("Return to the preset's view")).show(ui).clicked();
@@ -322,14 +358,15 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
 /// Temporal anti-aliasing and the viewport texture resolution (an app setting, not the project's)
 fn render_settings(app: &mut TextureCraftApp, ui: &mut Ui) {
     let taa = app.session.doc.project.display.taa;
-    if let Some(on) = checkbox(ui, "Temporal anti-aliasing (refines the 3D view while it is still)", taa, true, None) {
+    if let Some(on) = checkbox(ui, TAA_CAPTION, taa, true, None) {
         set(app, json!({"taa": on}));
     }
     let resolutions = [Entry::new(0_u8, tr("Full").to_owned()), Entry::new(1_u8, tr("Half").to_owned()), Entry::new(2_u8, tr("Quarter").to_owned())];
     let tip = "Size of the textures the viewport shows: lower uses less GPU memory with large texture sets. Painting and export keep full resolution.";
-    let out = Segmented::new(tr("Texture resolution"), Bind::given(app.ui.prefs.viewport_texture), &resolutions).tooltip(tr(tip)).show(ui);
-    if let Some(picked) = out.events.committed() {
-        app.ui.prefs.viewport_texture = *picked;
+    let out = Field::new(tr("Texture resolution"))
+        .show(ui, |ui, _| Segmented::new(tr("Texture resolution"), Bind::given(app.ui.prefs.viewport_texture), &resolutions).tooltip(tr(tip)).show(ui));
+    if let Some(picked) = out.inner.and_then(|response| response.events.committed().copied()) {
+        app.ui.prefs.viewport_texture = picked;
     }
 }
 
@@ -340,7 +377,9 @@ fn visualization(app: &mut TextureCraftApp, ui: &mut Ui) {
         if let Some(on) = checkbox(ui, "Show mesh wireframe", app.ui.mesh_wireframe, true, None) {
             app.ui.mesh_wireframe = on;
         }
-        let _ = Swatch::new(tr("Wireframe color"), WIREFRAME_COLOR_SHOWN).enabled(false).tooltip(unavailable()).show(ui);
+        let _ = Field::new(tr("Wireframe color")).show(ui, |ui, _| {
+            Swatch::new(tr("Wireframe color"), WIREFRAME_COLOR_SHOWN).enabled(false).tooltip(unavailable()).show(ui);
+        });
         if let Some(opacity) = slider(ui, "Wireframe opacity", app.ui.wireframe_opacity, 0.0..=100.0, 0, true, None) {
             app.ui.wireframe_opacity = opacity;
         }
