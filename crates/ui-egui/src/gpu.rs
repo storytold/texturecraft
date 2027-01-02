@@ -114,6 +114,8 @@ pub type MissingSeamEdges = Vec<Vec<(u32, u32)>>;
 #[derive(Default)]
 pub struct SceneSync {
     pub mesh: Option<(Arc<Mesh>, u64)>,
+    /// Its number among the updates handed to view callbacks ([`DroppedSyncs::hand_over`])
+    handed_over: u64,
     uv_vertices: Option<Vec<[f32; 4]>>,
     mesh_id: u64,
     /// (texels across and down, material) per texture set, the mesh material count and the
@@ -1956,8 +1958,8 @@ impl CallbackTrait for ViewCallback {
         let Some(dropped) = self.dropped.upgrade() else { return Vec::new() };
 
         // Scene changes of callbacks dropped unpainted (a discarded pass) come first, in the order they were made
-        let mut syncs = dropped.take();
-        syncs.extend(self.sync.lock().unwrap_or_else(PoisonError::into_inner).take());
+        let carried = self.sync.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let mut syncs = dropped.take(carried);
         let environment = syncs.iter_mut().filter_map(|sync| sync.env.take()).last();
         #[cfg(not(target_arch = "wasm32"))]
         gpu.environment_job.get_mut().unwrap_or_else(PoisonError::into_inner).update(&mut gpu.renderer, device, queue, &gpu.ctx, environment);
@@ -2778,7 +2780,7 @@ pub(crate) mod tests {
         let next = gpu.sync(&mut s, None, None, 0, FRAME_BUDGET_MS);
 
         assert!(next.mesh.is_none(), "a dropped callback does not make the next pass send the whole scene again");
-        let mut kept = gpu.dropped.take();
+        let mut kept = gpu.dropped.take(None);
         assert_eq!(kept.len(), 1, "the dropped callback's update waits for the next drawn view");
         let replay = kept.remove(0);
         assert_eq!(replay.tiles.first().map(|t| (t.2, t.3)), Some((15, 15)), "a dropped callback must preserve the dab's priority");

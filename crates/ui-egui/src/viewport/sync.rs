@@ -318,6 +318,7 @@ impl PendingSync {
             },
             sync_cpu_ms,
         );
+        let scene = gpu.dropped.hand_over(scene);
         app.profiler.sync_ms += sync_cpu_ms as f32;
         gpu_report_toasts(app, reports);
         callback.sync = Mutex::new(Some(scene));
