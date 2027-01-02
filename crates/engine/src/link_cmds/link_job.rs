@@ -116,8 +116,8 @@ fn cook_canceled(canceled: &AtomicBool) -> bool {
 
 /// Why a running cook must stop now, if it must
 #[cfg(not(target_arch = "wasm32"))]
-fn stop_reason(canceled: &AtomicBool, started: std::time::Instant, deadline: std::time::Duration) -> Option<String> {
-    if cook_canceled(canceled) {
+fn stop_reason(canceled: bool, started: std::time::Instant, deadline: std::time::Duration) -> Option<String> {
+    if canceled {
         Some(COOK_CANCELED.into())
     } else if started.elapsed() >= deadline {
         Some(format!("MaterialCraft cook did not finish within {deadline:?}, so it was stopped"))
@@ -175,7 +175,7 @@ fn run_bounded(
         .map_err(|error| io(format!("could not start the MaterialCraft cook: {error}. Install MaterialCraft next to TextureCraft or in a sibling MaterialCraft folder, or set MATERIALCRAFT_CLI")))?;
 
     loop {
-        if let Some(reason) = stop_reason(canceled, started, deadline) {
+        if let Some(reason) = stop_reason(cook_canceled(canceled), started, deadline) {
             let _ = child.kill();
             child.wait().map_err(io)?;
             return Err(io(reason));
@@ -366,7 +366,19 @@ impl LinkJob {
 #[cfg(target_os = "linux")]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
+
+    /// Long enough for a loaded machine to start the shell and write its pid
+    const READY_TIMEOUT: Duration = Duration::from_secs(30);
+
+    /// The deadline for the deadline run. A cook takes about a second, so 15s lets a loaded machine
+    /// (such as an instrumented coverage build) start the shell and write its pid before the deadline
+    /// can end it, while keeping the added wall time short.
+    const DEADLINE: Duration = Duration::from_secs(15);
+
+    /// Slack past the deadline for killing and reaping the cook on a loaded machine
+    const SLACK: Duration = Duration::from_secs(30);
 
     /// A cook that writes its process id to `pid` and then hangs
     fn hanging_cook(pid: &Path) -> std::process::Command {
@@ -375,10 +387,62 @@ mod tests {
         command
     }
 
+    /// Whether the cook has written its whole pid line
+    fn pid_written(pid: &Path) -> bool {
+        std::fs::read_to_string(pid).is_ok_and(|text| text.ends_with('\n'))
+    }
+
+    /// Wait until the cook has written its whole pid line, or `finished` reports the worker has ended.
+    /// Returns whether the line is there afterwards, so a cook that ended after writing it still
+    /// counts, as a deadline run does.
+    fn wait_for_pid(pid: &Path, finished: impl Fn() -> bool) -> bool {
+        let give_up_at = Instant::now() + READY_TIMEOUT;
+        while !pid_written(pid) {
+            if finished() || Instant::now() >= give_up_at {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        pid_written(pid)
+    }
+
+    /// Wait until the cook has written its pid while it is still running, so a stop hits a live cook.
+    /// Returns false if the cook ended first or the pid never appeared. The caller stops and joins the
+    /// worker either way, then asserts this.
+    fn wait_for_live_pid(pid: &Path, finished: impl Fn() -> bool + Copy) -> bool {
+        wait_for_pid(pid, finished) && !finished()
+    }
+
     /// The cook's process is gone: ended and reaped, not left as a zombie
     fn assert_reaped(pid: &Path) {
-        let pid = std::fs::read_to_string(pid).unwrap();
+        let pid = std::fs::read_to_string(pid).unwrap_or_else(|error| panic!("the cook left no pid in {}: {error}", pid.display()));
         assert!(!Path::new("/proc").join(pid.trim()).exists(), "the cook process {} is still there", pid.trim());
+    }
+
+    /// A start time far enough back that a one-second deadline has passed
+    fn started_past_a_second_deadline() -> Instant {
+        Instant::now().checked_sub(Duration::from_secs(2)).expect("the clock started more than two seconds ago")
+    }
+
+    #[test]
+    fn a_cook_within_its_deadline_is_not_stopped() {
+        let reason = stop_reason(false, Instant::now(), Duration::from_secs(3600));
+
+        assert!(reason.is_none(), "{reason:?}");
+    }
+
+    #[test]
+    fn a_cook_past_its_deadline_is_stopped_with_the_deadline_error() {
+        let reason = stop_reason(false, started_past_a_second_deadline(), Duration::from_secs(1)).expect("a cook past its deadline is stopped");
+
+        assert!(reason.contains("did not finish within"), "{reason}");
+    }
+
+    #[test]
+    fn a_canceled_cook_is_stopped_with_the_cancel_error_even_past_its_deadline() {
+        let reason = stop_reason(true, started_past_a_second_deadline(), Duration::from_secs(1)).expect("a canceled cook is stopped");
+
+        assert_eq!(reason, COOK_CANCELED);
     }
 
     #[test]
@@ -390,33 +454,68 @@ mod tests {
         assert!(error.contains("canceled"), "a refused cook says so: {error}");
     }
 
-    /// One test for both stops, in this order: once the app closes, every later cook stops as well
+    /// A worker that has ended, joined before the check, so nothing races the observer: a deadline
+    /// run accepts its complete pid, but a live stop needs a cook that is still running.
     #[test]
-    fn a_hanging_cook_is_ended_at_its_deadline_and_every_cook_when_the_app_closes() {
+    fn a_finished_worker_with_a_pid_is_ready_for_a_deadline_but_not_for_a_live_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("finished.pid");
+        let worker_pid = pid.clone();
+        let worker = std::thread::spawn(move || std::fs::write(&worker_pid, "4242\n"));
+        worker.join().unwrap().unwrap();
+
+        // Joined, so the worker has ended
+        assert!(wait_for_pid(&pid, || true), "a cook that ended after writing its pid is ready for its deadline");
+        assert!(!wait_for_live_pid(&pid, || true), "a cook that has ended is not running to be stopped");
+    }
+
+    /// One test for all three stops, in this order: a cook past its deadline is ended with the
+    /// deadline error, a canceled cook is ended and reaped, and once the app closes, every later cook
+    /// stops as well. The app-closing flag is process-global, so it must stay last. Each cook is
+    /// waited on until it has started, so the stops hit a running cook. The deadline run adds
+    /// `DEADLINE` of wall time; the other two stop at once.
+    #[test]
+    fn a_hanging_cook_is_ended_at_its_deadline_when_canceled_and_every_cook_when_the_app_closes() {
         let dir = tempfile::tempdir().unwrap();
         let budget = LinkMemoryBudget::new(8 << 30);
+
         let pid = dir.path().join("deadline.pid");
-
         let started = Instant::now();
-        let error = invoke(hanging_cook(&pid), dir.path(), budget, &AtomicBool::new(false), Duration::from_millis(300)).unwrap_err().to_string();
+        let (worker_dir, worker_pid) = (dir.path().to_path_buf(), pid.clone());
+        let worker = std::thread::spawn(move || invoke(hanging_cook(&worker_pid), &worker_dir, budget, &AtomicBool::new(false), DEADLINE));
+        let result = worker.join().unwrap();
 
-        assert!(error.contains("did not finish within 300ms"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(30), "the cook ran past its deadline");
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains(&format!("did not finish within {DEADLINE:?}")), "{error}");
+        assert!(started.elapsed() < DEADLINE + SLACK, "the deadline took {:?}", started.elapsed());
+        assert!(pid_written(&pid), "the cook did not write its pid before the deadline ended it");
+        assert_reaped(&pid);
+
+        let pid = dir.path().join("canceled.pid");
+        let canceled = Arc::new(AtomicBool::new(false));
+        let (worker_dir, worker_pid, worker_canceled) = (dir.path().to_path_buf(), pid.clone(), Arc::clone(&canceled));
+        let worker = std::thread::spawn(move || invoke(hanging_cook(&worker_pid), &worker_dir, budget, &worker_canceled, COOK_DEADLINE));
+        let ready = wait_for_live_pid(&pid, || worker.is_finished());
+
+        canceled.store(true, Ordering::Relaxed);
+        let result = worker.join().unwrap();
+
+        assert!(ready, "the cook did not write its pid while it was running");
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("canceled"), "{error}");
         assert_reaped(&pid);
 
         let pid = dir.path().join("closing.pid");
         let (worker_dir, worker_pid) = (dir.path().to_path_buf(), pid.clone());
         let worker = std::thread::spawn(move || invoke(hanging_cook(&worker_pid), &worker_dir, budget, &AtomicBool::new(false), COOK_DEADLINE));
-        while std::fs::read_to_string(&pid).map_or(true, |text| !text.ends_with('\n')) {
-            assert!(!worker.is_finished(), "the cook did not start");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let ready = wait_for_live_pid(&pid, || worker.is_finished());
 
         stop_running_cooks();
+        let result = worker.join().unwrap();
 
-        assert_reaped(&pid);
-        let error = worker.join().unwrap().unwrap_err().to_string();
-
+        assert!(ready, "the cook did not write its pid while it was running");
+        let error = result.unwrap_err().to_string();
         assert!(error.contains("canceled"), "{error}");
+        assert_reaped(&pid);
     }
 }

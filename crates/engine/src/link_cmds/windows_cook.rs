@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use processkit::{ProcessGroup, ProcessGroupOptions};
 
-use super::{CANCEL_POLL_INTERVAL, EngineError, Result, RunningCook, io, stop_reason};
+use super::{CANCEL_POLL_INTERVAL, EngineError, Result, RunningCook, cook_canceled, io, stop_reason};
 
 pub(super) fn run_bounded(
     command: &Command,
@@ -31,7 +31,7 @@ pub(super) fn run_bounded(
                     let mut wait = std::pin::pin!(process.wait());
                     let stop = async {
                         loop {
-                            if let Some(reason) = stop_reason(canceled, started, deadline) {
+                            if let Some(reason) = stop_reason(cook_canceled(canceled), started, deadline) {
                                 break reason;
                             }
 

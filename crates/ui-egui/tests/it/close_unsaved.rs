@@ -147,16 +147,19 @@ fn stopping_a_bake_to_quit_drops_its_finished_maps_instead_of_asking_to_save_the
     set.bake.maps.select([texturecraft_engine::core::BakedMap::Normal, texturecraft_engine::core::BakedMap::AmbientOcclusion]);
     set.bake.maps.ao.parameters.rays.rays = 256;
     h.state_mut().start_bake(vec![0]);
+    h.step();
 
-    // The normal map finishes long before the ambient occlusion map
-    let started = std::time::Instant::now();
+    // The normal map finishes long before the ambient occlusion map. Wait on the worker channel
+    // because other tests share the pool, then file the map as poll_bake does.
+    let running = h.state().bake.as_ref().and_then(|job| job.current.as_ref()).expect("the bake worker started");
+    let first = running.maps.recv_timeout(std::time::Duration::from_secs(600)).expect("a map finished within 600 seconds");
+    let running = h.state_mut().bake.as_mut().and_then(|job| job.current.as_mut()).unwrap();
+    running.finished.resolution = first.resolution;
+    running.finished.maps.insert(first.map, first.data);
+
     let maps_done = |h: &Harness<'_, TextureCraftApp>| {
         h.state().bake.as_ref().and_then(|job| job.current.as_ref()).map_or(0, |running| running.maps_done.load(std::sync::atomic::Ordering::Relaxed))
     };
-    while maps_done(&h) == 0 && started.elapsed() < std::time::Duration::from_secs(120) {
-        h.step();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
     assert!(maps_done(&h) > 0 && h.state().bake.is_some(), "a map finished while the bake runs");
 
     request_close(&mut h);
