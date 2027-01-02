@@ -7,6 +7,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the older run of the same branch, so superseded pushes
+# stop spending about 35 minutes each. A manual run on main gets a group of its own and cancels nothing.
+concurrency:
+  group: gpu-parity-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   parity:
     uses: storytold/craft-common-actions/.github/workflows/gate.yml@main

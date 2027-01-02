@@ -1,10 +1,11 @@
 name: Cache prune
 
 # Keeps one rolling gate entry on main, so the repository stays within its 10 GB Actions cache
-# budget, where GitHub evicts entries a run still needs. Each main CI attempt's `cache warm` leg
-# saves a new rolling entry; this deletes the entry it replaced once the attempt ends. It runs once
-# after every attempt, re-runs of failed jobs and canceled runs included (craft-common-actions
-# actions/cache-prune).
+# budget, where GitHub evicts entries a run still needs. Each main CI attempt saves a new rolling
+# entry from its gate legs (ci.yml sets no warm-command, so there is no `cache warm` leg), and the
+# gate's `cache replace` job deletes the entry it replaced as soon as the saving leg ends. This
+# workflow runs once after every attempt, re-runs of failed jobs and canceled runs included, and
+# deletes any replaced entry that job missed (craft-common-actions actions/cache-prune).
 on:
   workflow_run:
     workflows: [CI]
@@ -18,7 +19,9 @@ jobs:
   cache-prune:
     name: cache prune
     # A fork's pull request from a branch named main also matches `branches`.
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    # Pushes and the nightly schedule both save a rolling entry on main; prune after either, so a
+    # scheduled replacement the gate's own cache-replace job missed still gets cleaned up.
+    if: (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
     timeout-minutes: 10
     runs-on: ubuntu-24.04
     permissions:

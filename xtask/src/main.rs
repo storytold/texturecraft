@@ -4,6 +4,7 @@
 
 mod ico;
 mod layers;
+mod shard;
 mod version;
 
 use std::path::{Path, PathBuf};
@@ -16,6 +17,9 @@ commands:
   layers          enforce the crate dependency layering (xtask/src/layers.rs)
   wasm            cargo check --target wasm32-unknown-unknown for the wasm crates and the web app
   ci              fmt --check, layers, clippy -D warnings, test, wasm (stops at the first failure)
+  ci --lint       fmt --check, layers, clippy -D warnings, wasm (the lint leg; wasm not run on Windows)
+  ci --shard      the test shard GATE_SHARD of GATE_SHARDS (xtask/src/shard.rs), after checking
+                  the shard map against cargo metadata
   version [set X.Y.Z[-pre]]
                   print the workspace version, or set it (Cargo.toml + Cargo.lock)
   ico <out.ico> <in.png>...
@@ -30,7 +34,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("layers") => cmd_layers(),
         Some("wasm") => cmd_wasm(),
-        Some("ci") => cmd_ci(),
+        Some("ci") => cmd_ci(&rest),
         Some("version") => version::run(&root(), &rest),
         Some("ico") => ico::run_ico(&rest),
         Some("icns") => ico::run_icns(&rest),
@@ -147,30 +151,61 @@ fn cmd_wasm() -> Result<(), String> {
     if failed == 0 { Ok(()) } else { Err(format!("{failed} package(s) failed the wasm check")) }
 }
 
-fn cmd_ci() -> Result<(), String> {
-    let cargo_step = |args: &'static [&'static str]| {
-        move || {
-            let mut c = cargo();
-            c.args(args);
-            run(c, &format!("cargo {}", args.join(" ")))
+type Step = (&'static str, Box<dyn Fn() -> Result<(), String>>);
+
+fn cargo_step(args: &'static [&'static str]) -> Box<dyn Fn() -> Result<(), String>> {
+    Box::new(move || {
+        let mut c = cargo();
+        c.args(args);
+        run(c, &format!("cargo {}", args.join(" ")))
+    })
+}
+
+fn cmd_ci(rest: &[&str]) -> Result<(), String> {
+    match rest {
+        [] => {
+            let mut steps: Vec<Step> = vec![
+                // Reject invalid dependency layering before spending time compiling and running the workspace.
+                ("fmt", cargo_step(&["fmt", "--all", "--", "--check"])),
+                ("layers", Box::new(cmd_layers)),
+                ("clippy", cargo_step(&["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])),
+                ("test", cargo_step(&["test", "--workspace"])),
+            ];
+            push_wasm_step(&mut steps);
+            run_steps(&steps)
         }
-    };
-    type Step = (&'static str, Box<dyn Fn() -> Result<(), String>>);
-    // Reject invalid dependency layering before spending time compiling and running the workspace.
-    let mut steps: Vec<Step> = vec![
-        ("fmt", Box::new(cargo_step(&["fmt", "--all", "--", "--check"]))),
-        ("layers", Box::new(cmd_layers)),
-        ("clippy", Box::new(cargo_step(&["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]))),
-        ("test", Box::new(cargo_step(&["test", "--workspace"]))),
-    ];
-    // The check compiles for wasm32 and gives the same answer on any host, so the non-Windows legs
-    // cover it and the slower Windows leg skips it. A skipped step is not in the list, so the
-    // summary never reports it as ok.
+        ["--lint"] => {
+            let mut steps: Vec<Step> = vec![
+                ("fmt", cargo_step(&["fmt", "--all", "--", "--check"])),
+                ("layers", Box::new(cmd_layers)),
+                ("clippy", cargo_step(&["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])),
+            ];
+            push_wasm_step(&mut steps);
+            run_steps(&steps)
+        }
+        ["--shard"] => {
+            let gate_shard = std::env::var("GATE_SHARD").ok();
+            let gate_shards = std::env::var("GATE_SHARDS").ok();
+            let shard = shard::Shard::from_gate_env(gate_shard.as_deref(), gate_shards.as_deref())?;
+            eprintln!("\n=== ci: shard {shard:?} ===");
+            shard.run()
+        }
+        _ => Err(format!("ci: unknown option(s) {rest:?}; see `cargo xtask help`")),
+    }
+}
+
+/// The wasm check compiles for wasm32 and gives the same answer on any host, so the non-Windows legs
+/// cover it and the slower Windows leg skips it. A skipped step is not in the list, so the summary
+/// never reports it as ok.
+fn push_wasm_step(steps: &mut Vec<Step>) {
     if cfg!(windows) {
         eprintln!("ci: wasm check not run on Windows (the other hosts cover it)");
     } else {
         steps.push(("wasm", Box::new(cmd_wasm)));
     }
+}
+
+fn run_steps(steps: &[Step]) -> Result<(), String> {
     for (i, (name, step)) in steps.iter().enumerate() {
         eprintln!("\n=== ci: {name} ===");
         if let Err(e) = step() {
