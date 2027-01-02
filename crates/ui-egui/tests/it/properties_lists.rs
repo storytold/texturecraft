@@ -25,6 +25,8 @@ const GESTURE_SHARE: f32 = 0.3;
 
 /// Frames for a scroll to a list to finish its animation
 const SCROLL_FRAMES: usize = 30;
+/// Escapes between lists, so one that stays open can't leave its popup over the next
+const ESCAPES_TO_CLEAR: usize = 2;
 
 /// The Properties screen a `setup` leaves selected in the sample session
 fn screen(setup: impl FnOnce(&mut Session)) -> Harness<'static, TextureCraftApp> {
@@ -54,13 +56,17 @@ fn with_effect(session: &mut Session, target: &str, command: &str, params: Value
     session.target = StackTarget::Effect(LayerId(effect));
 }
 
-/// The lists right of the view (the docked panels), top to bottom, each as its rect and what it shows
+/// The lists in the Properties panel, top to bottom, each as its rect and what it shows
 fn lists(harness: &Harness<'_, TextureCraftApp>) -> Vec<(Rect, String)> {
-    let view = harness.state().viewport_rect;
+    let properties_tab = harness
+        .query_all_by_role(Role::Tab)
+        .find(|tab| tab.accesskit_node().label().is_some_and(|label| label.starts_with("Properties")))
+        .expect("the Properties panel tab is visible");
+    let panel = properties_tab.rect();
     let window = Rect::from_min_size(Pos2::ZERO, PROPERTIES_WINDOW);
     let mut lists: Vec<(Rect, String)> = harness
         .query_all_by_role(Role::ComboBox)
-        .filter(|node| node.rect().left() >= view.right() && window.contains_rect(node.rect()))
+        .filter(|node| node.rect().left() >= panel.left() && node.rect().top() >= panel.bottom() && window.contains_rect(node.rect()))
         .map(|node| (node.rect(), format!("{:?} = {:?}", node.accesskit_node().label(), node.value())))
         .collect();
     lists.sort_by(|(a, _), (b, _)| a.top().total_cmp(&b.top()).then(a.left().total_cmp(&b.left())));
@@ -123,6 +129,79 @@ fn gesture_start(harness: &Harness<'_, TextureCraftApp>) -> Pos2 {
     view.left_center() + vec2(view.width() * GESTURE_SHARE, 0.0)
 }
 
+/// Opens the list at `button` with a click; false when it did not open
+fn open_list(harness: &mut Harness<'_, TextureCraftApp>, button: Rect) -> bool {
+    click_at(harness, button.center());
+    harness.run_steps(SETTLE_FRAMES);
+    is_open(harness, button)
+}
+
+/// What goes wrong with the list at `button`, each a line naming it
+fn check_list(harness: &mut Harness<'_, TextureCraftApp>, button: Rect, name: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let gesture_start = gesture_start(harness);
+    if !open_list(harness, button) {
+        return vec![format!("{name}: a click does not open it")];
+    }
+
+    if !zooms(harness, gesture_start) {
+        problems.push(format!("{name}: the wheel over the view does not zoom while it is open"));
+    }
+
+    // Each gesture starts with the list open, whatever the one before did to it
+    if !is_open(harness, button) && !open_list(harness, button) {
+        return [problems, vec![format!("{name}: it does not open again after the wheel")]].concat();
+    }
+
+    if !pans(harness, gesture_start) {
+        problems.push(format!("{name}: a middle drag in the view does not pan while it is open"));
+    }
+
+    // A middle drag may close it, as a click outside does; the orbit is checked with it open again
+    if !is_open(harness, button) && !open_list(harness, button) {
+        return [problems, vec![format!("{name}: a second click does not open it")]].concat();
+    }
+
+    if !orbits(harness, gesture_start) {
+        problems.push(format!("{name}: an Alt drag in the view does not orbit while it is open"));
+    }
+
+    if !is_open(harness, button) && !open_list(harness, button) {
+        return [problems, vec![format!("{name}: it does not open again")]].concat();
+    }
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    if is_open(harness, button) {
+        problems.push(format!("{name}: Escape does not close it"));
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(SETTLE_FRAMES);
+    }
+
+    if !open_list(harness, button) {
+        problems.push(format!("{name}: it does not reopen before the outside click"));
+        return problems;
+    }
+
+    click_at(harness, gesture_start);
+    if is_open(harness, button) {
+        problems.push(format!("{name}: a click in the view does not close it"));
+        return problems;
+    }
+
+    if !open_list(harness, button) {
+        problems.push(format!("{name}: it does not reopen before the stroke"));
+        return problems;
+    }
+
+    drag(harness, gesture_start, GESTURE, PointerButton::Primary, Modifiers::NONE);
+    if is_open(harness, button) {
+        problems.push(format!("{name}: a stroke on the model does not close it"));
+    }
+
+    problems
+}
+
 /// Whether the list whose field is at `field` shows its open listbox
 fn is_open(harness: &Harness<'_, TextureCraftApp>, field: Rect) -> bool {
     harness.query_all_by_role(Role::ComboBox).find(|node| node.rect() == field).and_then(|node| node.accesskit_node().data().is_expanded()) == Some(true)
@@ -136,6 +215,99 @@ fn reopen(harness: &mut Harness<'_, TextureCraftApp>, field: Rect) {
         harness.run_steps(SETTLE_FRAMES);
     }
     assert!(is_open(harness, field), "a click on its field opens the list");
+}
+
+/// Check every list on one screen so a slow or failing screen can be rerun on its own
+fn check_lists(screen_name: &str, setup: fn(&mut Session)) {
+    let mut harness = screen(setup);
+    let count = lists(&harness).len();
+    assert!(count > 0, "{screen_name}: lists show");
+
+    let mut problems = Vec::new();
+    for index in 0..count {
+        // Looked up again each time: a closed list or a stroke may move the rows below
+        let fields = lists(&harness);
+        let Some((button, shown)) = fields.get(index) else {
+            problems.push(format!("{screen_name}: list {index} of {count} is gone"));
+            continue;
+        };
+
+        // A list low in a long panel sits below its visible part until scrolled to
+        let same_before = fields[..index].iter().filter(|(_, other)| other == shown).count();
+        if let Some(node) = harness.query_all_by_role(Role::ComboBox).find(|node| node.rect() == *button) {
+            node.scroll_to_me();
+        }
+        harness.run_steps(SCROLL_FRAMES);
+        let Some((button, _)) = lists(&harness).into_iter().filter(|(_, other)| other == shown).nth(same_before) else {
+            problems.push(format!("{screen_name}: {shown} is gone after scrolling to it"));
+            continue;
+        };
+
+        problems.extend(check_list(&mut harness, button, &format!("{screen_name}: {shown}")));
+        for _ in 0..ESCAPES_TO_CLEAR {
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(SETTLE_FRAMES);
+        }
+    }
+
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn paint_tool_lists() {
+    check_lists("paint tool", |_| {});
+}
+
+#[test]
+fn fill_layer_lists() {
+    check_lists("fill layer", |session| {
+        execute(session, "layer.add.fill", &json!({})).unwrap();
+    });
+}
+
+#[test]
+fn mask_fill_lists() {
+    check_lists("mask fill", |session| with_effect(session, "mask", "effect.add.fill", json!({})));
+}
+
+#[test]
+fn mask_paint_lists() {
+    check_lists("mask paint", |session| with_effect(session, "mask", "effect.add.paint", json!({})));
+}
+
+#[test]
+fn colour_selection_lists() {
+    check_lists("colour selection", |session| with_effect(session, "mask", "effect.add.colorSelection", json!({})));
+}
+
+#[test]
+fn compare_mask_lists() {
+    check_lists("compare mask", |session| with_effect(session, "mask", "effect.add.compare", json!({})));
+}
+
+#[test]
+fn levels_lists() {
+    check_lists("levels", |session| with_effect(session, "content", "effect.add.levels", json!({})));
+}
+
+#[test]
+fn generator_lists() {
+    check_lists("generator", |session| with_effect(session, "mask", "effect.add.generator", json!({"generator": "curvature"})));
+}
+
+#[test]
+fn blur_filter_lists() {
+    check_lists("blur filter", |session| with_effect(session, "content", "effect.add.filter", json!({"filter": "blur"})));
+}
+
+#[test]
+fn gradient_filter_lists() {
+    check_lists("gradient filter", |session| with_effect(session, "content", "effect.add.filter", json!({"filter": "gradient"})));
+}
+
+#[test]
+fn warp_filter_lists() {
+    check_lists("warp filter", |session| with_effect(session, "mask", "effect.add.filter", json!({"filter": "warp"})));
 }
 
 #[test]
