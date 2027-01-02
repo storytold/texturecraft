@@ -155,7 +155,8 @@ pub(crate) fn sync(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let states = states(app);
     let prefs = &app.ui.prefs;
     let project = (app.session.project_open, app.session.tool.tool.label(), &app.ui.recent);
-    let inputs = (project, prefs.language.as_str(), prefs.brightness.label(), &app.ui.keymap, &states);
+    let language = (prefs.language.as_str(), i18n::current().code);
+    let inputs = (project, language, prefs.brightness.label(), &app.ui.keymap, &states);
     native.sync_with(&inputs, || layout(app));
     app.native_menu = Some(native);
 }
@@ -163,6 +164,44 @@ pub(crate) fn sync(app: &mut TextureCraftApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_native_menu_follows_the_system_language_while_automatic_stays_selected() {
+        use craft::menu::{Backend, Dispatch, Event, NativeMenu};
+        use std::{cell::RefCell, rc::Rc};
+
+        #[derive(Clone, Default)]
+        struct FileTitle(Rc<RefCell<String>>);
+        impl Backend for FileTitle {
+            fn sync(&mut self, bar: &MenuBar) {
+                let file = bar.menus.iter().find(|menu| menu.role == MenuRole::File).unwrap();
+                self.0.borrow_mut().clone_from(&file.title);
+            }
+            fn drain(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn attach(&mut self, _: Dispatch) {}
+        }
+
+        let session = texturecraft_engine::Session::closed().unwrap();
+        let mut harness =
+            egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        let title = FileTitle::default();
+        app.native_menu = Some(NativeMenu::new(Box::new(title.clone())));
+        app.ui.prefs.language = i18n::SYSTEM_LANGUAGE.into();
+        let before = i18n::current().code;
+
+        for code in ["en", "es"] {
+            i18n::set_language(code);
+            super::super::sync(app, &ctx);
+            sync(app, &ctx);
+
+            assert_eq!(title.0.borrow().as_str(), tr("File"));
+        }
+        i18n::set_language(before);
+    }
 
     #[test]
     fn mac_menu_keeps_file_and_yields_the_settings_key_to_a_saved_command() {
@@ -181,6 +220,10 @@ mod tests {
         let [application, file, ..] = &bar.menus[..] else { panic!("missing menu") };
         assert_eq!(application.role, MenuRole::App);
         assert_eq!(file.role, MenuRole::File);
+        let save = bar.find(&CommandRef::new("file.save")).unwrap();
+        assert!(!save.enabled, "there is no project to save");
+        assert_eq!(save.shortcut, crate::keymap::parse("Ctrl+S"));
+        assert_eq!(bar.menus.iter().filter(|menu| menu.role == MenuRole::Window).count(), 1);
         let file = MenuBar::new(vec![file.clone()]);
         assert!(file.find(&CommandRef::with_params(RECENT_OPEN, json!({"path": recent}))).is_some());
         assert_eq!(file.find(&CommandRef::new("file.open")).unwrap().shortcut, crate::keymap::parse("Ctrl+Comma"));
