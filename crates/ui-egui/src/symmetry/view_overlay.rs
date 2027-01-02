@@ -3,6 +3,8 @@
 use craft::ui::primitives::{DataWidth, Draw, PaintShape};
 use craft::ui::style::{DataChannel, DataColor};
 use egui::{Color32, Pos2, Rect};
+use texturecraft_engine::StackTarget;
+use texturecraft_engine::core::{EffectKind, FillSymmetry, LayerKind, SymmetryKind};
 use texturecraft_engine::geom::glam::Vec3;
 use texturecraft_render::OverlayQuad;
 
@@ -63,10 +65,70 @@ pub(super) fn color(linear: [f32; 3], alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, alpha)
 }
 
+fn mirror_plane(origin: Vec3, axis: usize, lo: Vec3, hi: Vec3, color: [f32; 3]) -> OverlayQuad {
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    let corner = |at_u: f32, at_v: f32| {
+        let mut point = origin;
+        (point[u], point[v]) = (at_u, at_v);
+        point
+    };
+    let corners = [corner(lo[u], lo[v]), corner(hi[u], lo[v]), corner(hi[u], hi[v]), corner(lo[u], hi[v])];
+    OverlayQuad { corners, color, opacity: PLANE_OPACITY }
+}
+
+/// The selected fill has a guide only while 3D symmetry is enabled
+pub(crate) fn guide_symmetry(app: &TextureCraftApp) -> Option<FillSymmetry> {
+    if !app.ui.show_fill_symmetry || app.ui.mode != crate::state::Mode::Painting || !app.session.project_open {
+        return None;
+    }
+    let project = &app.session.doc.project;
+    let layer = app.session.selected_layer()?;
+    let (projection, symmetry) = match app.session.target {
+        StackTarget::Content => {
+            let LayerKind::Fill(fill) = &project.content_layer(layer)?.kind else { return None };
+            (&fill.projection, fill.sampling.symmetry)
+        }
+        StackTarget::Effect(id) => match &project.effect(id)?.1.kind {
+            EffectKind::Fill { projection, sampling, .. } => (projection, sampling.symmetry),
+            EffectKind::Material(fill) => (&fill.projection, fill.sampling.symmetry),
+            _ => return None,
+        },
+        StackTarget::Mask => return None,
+    };
+    (symmetry.on && projection.takes_symmetry()).then_some(symmetry)
+}
+
+/// Use the same mesh frame and normalized offsets as the fill compositor
+fn fill_guide(app: &TextureCraftApp, rect: Rect) -> Option<OverlayQuad> {
+    let symmetry = guide_symmetry(app)?;
+    let (lo, hi) = app.viewport_mesh_bounds.get(&app.session.mesh);
+    let (center, radius) = texturecraft_engine::compose::pattern::mesh_frame((lo, hi));
+    let axis = symmetry.axis_index();
+    let reach = FillSymmetry::REACH;
+    let position = symmetry.position.map(|value| if value.is_finite() { value.clamp(-reach, reach) } else { 0.0 });
+    let mut origin = center + Vec3::from(position) * radius;
+    let color = app.ui.fill_symmetry_color.map(|value| value.clamp(0.0, 1.0));
+    Some(match symmetry.kind {
+        SymmetryKind::Mirror => {
+            let margin = Vec3::splat(radius * PLANE_MARGIN);
+            mirror_plane(origin, axis, lo - margin, hi + margin, color)
+        }
+        SymmetryKind::Radial => {
+            // Moving along the axis cannot change the line the copies turn about
+            origin[axis] = center[axis];
+            let mut extent = Vec3::ZERO;
+            extent[axis] = radius;
+            Ribbons::new(app, rect).quad(origin - extent, origin + extent, AXIS_WIDTH, color, AXIS_OPACITY)
+        }
+    })
+}
+
 /// The planes, the axis and where the planes cut the mesh, drawn by the renderer: the mesh hides them pixel by pixel where it is in front
 pub(crate) fn scene_overlay(app: &TextureCraftApp, rect: Rect) -> Vec<OverlayQuad> {
+    let mut quads = Vec::new();
+    quads.extend(fill_guide(app, rect));
     if !shown(app) {
-        return Vec::new();
+        return quads;
     }
 
     let symmetry = app.session.tool.brush.symmetry;
@@ -74,7 +136,6 @@ pub(crate) fn scene_overlay(app: &TextureCraftApp, rect: Rect) -> Vec<OverlayQua
     let (lo, hi) = app.viewport_mesh_bounds.get(&app.session.mesh);
     let origin = symmetry.origin((lo + hi) * 0.5);
     let ribbon = Ribbons::new(app, rect);
-    let mut quads = Vec::new();
 
     for (axis, on) in [symmetry.x, symmetry.y, symmetry.z].into_iter().enumerate() {
         if !on {
@@ -83,15 +144,7 @@ pub(crate) fn scene_overlay(app: &TextureCraftApp, rect: Rect) -> Vec<OverlayQua
 
         if display.show_plane {
             let margin = (hi - lo) * PLANE_MARGIN;
-            let (lo, hi) = (lo - margin, hi + margin);
-            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-            let corner = |at_u: f32, at_v: f32| {
-                let mut point = origin;
-                (point[u], point[v]) = (at_u, at_v);
-                point
-            };
-            let corners = [corner(lo[u], lo[v]), corner(hi[u], lo[v]), corner(hi[u], hi[v]), corner(lo[u], hi[v])];
-            quads.push(OverlayQuad { corners, color: display.color, opacity: PLANE_OPACITY });
+            quads.push(mirror_plane(origin, axis, lo - margin, hi + margin, display.color));
         }
         if display.show_intersection {
             // The session keeps the cut at the plane's own offset, refreshed when the mesh or the offset changes
