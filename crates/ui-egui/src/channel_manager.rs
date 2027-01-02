@@ -1,6 +1,7 @@
 //! The dialog that adds and removes a texture set's channels: every channel by group, ticked when the set has it
 
 use craft::behavior::IconId;
+use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
 use craft::ui::dialog::{DialogId, DialogResult, DialogStack, FieldRefusal, StackDialog, dialog_id};
@@ -27,11 +28,25 @@ const COLUMNS: [&[ChannelGroup]; 4] = [
 /// The automation field of "Apply to all Texture Sets"; every other field is a channel id
 const ALL_SETS: &str = "allSets";
 
+/// A draft checkbox and whether an action explicitly set it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChannelTick {
+    on: bool,
+    edited: bool,
+}
+
+impl ChannelTick {
+    fn set(&mut self, on: bool) {
+        self.on = on;
+        self.edited = true;
+    }
+}
+
 /// The Channels dialog on texture set `ts` of mesh `mesh_id`: each channel's tick (indexed like [`Channel::ALL`]) and
 /// whether Apply goes to every set
 pub(crate) struct ChannelsDialog {
     ts: usize,
-    ticked: Vec<bool>,
+    ticked: Vec<ChannelTick>,
     all_sets: bool,
     mesh_id: u64,
 }
@@ -42,33 +57,37 @@ pub(crate) struct ChannelsDialog {
 pub(crate) struct ChannelPick {
     /// The set the dialog was opened on, which `poll` reads after the dialog has closed
     ts: usize,
-    ticked: Vec<bool>,
+    /// The mesh the set belonged to when the dialog opened
+    mesh_id: u64,
+    ticked: Vec<ChannelTick>,
     all_sets: bool,
 }
 
 impl ChannelPick {
-    /// The channels to add and to remove: against `set` alone, or for every set the whole ticked list
+    /// Apply explicit selections to one set, or the whole ticked list to every set.
     fn edits(&self, set: &TextureSet) -> (Vec<Channel>, Vec<Channel>) {
-        let ticked = |c: &Channel| self.ticked.get(c.index()).copied().unwrap_or(false);
-        let (on, off): (Vec<Channel>, Vec<Channel>) = Channel::ALL.into_iter().partition(ticked);
+        // A single-set Apply must leave edits made outside this dialog alone
+        let channels = Channel::ALL.into_iter().filter(|c| self.all_sets || self.ticked.get(c.index()).is_some_and(|tick| tick.edited));
+        let (on, off): (Vec<Channel>, Vec<Channel>) = channels.partition(|c| self.ticked.get(c.index()).is_some_and(|tick| tick.on));
+        let off = off.into_iter().filter(|c| *c != Channel::BaseColor);
         if self.all_sets {
             // Other sets may differ from this one: send the whole list so every set ends up the same
-            return (on, off.into_iter().filter(|c| *c != Channel::BaseColor).collect());
+            return (on, off.collect());
         }
 
-        (on.into_iter().filter(|c| !set.has_channel(*c)).collect(), off.into_iter().filter(|c| set.has_channel(*c)).collect())
+        (on.into_iter().filter(|c| !set.has_channel(*c)).collect(), off.filter(|c| set.has_channel(*c)).collect())
     }
 }
 
 impl ChannelsDialog {
     fn new(set: &TextureSet, ts: usize, mesh_id: u64) -> Self {
-        let ticked = Channel::ALL.iter().map(|c| set.has_channel(*c)).collect();
+        let ticked = Channel::ALL.iter().map(|c| ChannelTick { on: set.has_channel(*c), edited: false }).collect();
         ChannelsDialog { ts, ticked, all_sets: false, mesh_id }
     }
 
     /// The answer Apply gives with the ticks as they stand
     fn pick(&self) -> ChannelPick {
-        ChannelPick { ts: self.ts, ticked: self.ticked.clone(), all_sets: self.all_sets }
+        ChannelPick { ts: self.ts, mesh_id: self.mesh_id, ticked: self.ticked.clone(), all_sets: self.all_sets }
     }
 }
 
@@ -90,7 +109,7 @@ impl StackDialog for ChannelsDialog {
                 true
             });
         match (shown.accepted, shown.closed) {
-            (Some(ticked), _) => Some(DialogResult::Ok(ChannelPick { ts: self.ts, ticked, all_sets: self.all_sets })),
+            (Some(ticked), _) => Some(DialogResult::Ok(ChannelPick { ts: self.ts, mesh_id: self.mesh_id, ticked, all_sets: self.all_sets })),
             (None, Some(_)) => Some(DialogResult::Cancel),
             (None, None) => None,
         }
@@ -104,7 +123,7 @@ impl StackDialog for ChannelsDialog {
         let mut fields = serde_json::Map::new();
         fields.insert(ALL_SETS.to_owned(), Value::Bool(self.all_sets));
         for channel in Channel::ALL {
-            fields.insert(channel.id().to_owned(), Value::Bool(self.ticked.get(channel.index()).copied().unwrap_or(false)));
+            fields.insert(channel.id().to_owned(), Value::Bool(self.ticked.get(channel.index()).is_some_and(|tick| tick.on)));
         }
         Some(Value::Object(fields))
     }
@@ -121,9 +140,23 @@ impl StackDialog for ChannelsDialog {
                 return Err(FieldRefusal::Inactive.message(field));
             }
             let tick = self.ticked.get_mut(channel.index()).ok_or_else(|| FieldRefusal::Unknown.message(field))?;
-            *tick = on;
+            tick.set(on);
         }
         ctx.request_repaint();
+        Ok(())
+    }
+
+    fn set_json_fields(&mut self, ctx: &egui::Context, fields: &[(String, Value)]) -> Result<(), String> {
+        // Restore the selected values and the intent together if any field is refused
+        let before = self.ticked.clone();
+        let all_sets = self.all_sets;
+        for (field, value) in fields {
+            if let Err(refusal) = self.set_json_field(ctx, field, value.clone()) {
+                self.ticked = before;
+                self.all_sets = all_sets;
+                return Err(refusal);
+            }
+        }
         Ok(())
     }
 }
@@ -144,6 +177,10 @@ pub(crate) fn poll(app: &mut TextureCraftApp, ctx: &egui::Context) {
         app.framework_dialogs.cancel::<ChannelsDialog>(ctx);
     }
     let Some(DialogResult::Ok(pick)) = app.framework_dialogs.take::<ChannelsDialog>() else { return };
+    if pick.mesh_id != app.session.mesh_id {
+        return;
+    }
+
     let Some(set) = app.session.doc.project.texture_sets.get(pick.ts) else { return };
     let (add, remove) = pick.edits(set);
     if add.is_empty() && remove.is_empty() {
@@ -154,13 +191,20 @@ pub(crate) fn poll(app: &mut TextureCraftApp, ctx: &egui::Context) {
 }
 
 /// The groups side by side, a check per channel
-fn columns(ui: &mut Ui, ticked: &mut [bool]) {
+fn columns(ui: &mut Ui, ticked: &mut [ChannelTick]) {
     Row::new().show(ui, |ui, _| {
         for groups in COLUMNS {
             Stack::new().show(ui, |ui, _| {
                 for group in groups {
                     GroupBox::new(tr(group.label()), None).show(ui, |ui, _| {
                         let channels = group.channels();
+                        Row::new().show(ui, |ui, _| {
+                            for (enabled, label) in [(true, "All"), (false, "None")] {
+                                if Button::new(tr(label)).show(ui).clicked() {
+                                    set_group(ticked, *group, enabled);
+                                }
+                            }
+                        });
                         if *group != ChannelGroup::User {
                             for channel in channels {
                                 check(ui, ticked, *channel);
@@ -187,13 +231,13 @@ fn columns(ui: &mut Ui, ticked: &mut [bool]) {
 }
 
 /// A channel's check, and the "Not used by the shader" mark after it on a material channel the shader ignores
-fn check(ui: &mut Ui, ticked: &mut [bool], channel: Channel) {
-    let Some(on) = ticked.get(channel.index()).copied() else { return };
+fn check(ui: &mut Ui, ticked: &mut [ChannelTick], channel: Channel) {
+    let Some(tick) = ticked.get_mut(channel.index()) else { return };
     let unread = unread(channel);
     let toggled = Row::new()
         .id_salt(("channel", channel.id()))
         .show(ui, |ui, _| {
-            let mut checkbox = Checkbox::new(Bind::given(on)).label(tr(channel.label()));
+            let mut checkbox = Checkbox::new(Bind::given(tick.on)).label(tr(channel.label()));
 
             // Every set has Base color
             if channel == Channel::BaseColor {
@@ -203,7 +247,7 @@ fn check(ui: &mut Ui, ticked: &mut [bool], channel: Channel) {
             if unread {
                 checkbox = checkbox.description(tr("Not used by the shader"));
             }
-            let toggled = checkbox.show(ui).value().copied();
+            let toggled = checkbox.show(ui).events.committed().copied();
             if unread {
                 Icon::new(IconSpec::svg(IconId::new("ban"))).show(ui);
             }
@@ -211,8 +255,8 @@ fn check(ui: &mut Ui, ticked: &mut [bool], channel: Channel) {
         })
         .inner
         .flatten();
-    if let (Some(value), Some(tick)) = (toggled, ticked.get_mut(channel.index())) {
-        *tick = value;
+    if let Some(value) = toggled {
+        tick.set(value);
     }
 }
 
@@ -231,11 +275,21 @@ fn footer(ui: &mut Ui, all_sets: &mut bool) {
     });
 }
 
+fn set_group(ticked: &mut [ChannelTick], group: ChannelGroup, enabled: bool) {
+    for channel in group.channels() {
+        if let Some(tick) = ticked.get_mut(channel.index()) {
+            tick.set(enabled || *channel == Channel::BaseColor);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use texturecraft_engine::core::{Channel, TextureSet};
+    use craft::ui::dialog::StackDialog;
+    use serde_json::Value;
+    use texturecraft_engine::core::{Channel, ChannelGroup, TextureSet};
 
-    use super::ChannelsDialog;
+    use super::{ChannelTick, ChannelsDialog, set_group};
 
     fn set() -> TextureSet {
         texturecraft_engine::sample_session(128, 64).map(|s| s.doc.project.texture_sets[0].clone()).unwrap()
@@ -247,10 +301,15 @@ mod tests {
         let mut manager = ChannelsDialog::new(&set, 0, 0);
         assert_eq!(manager.pick().edits(&set), (vec![], vec![]), "an untouched dialog changes nothing");
 
-        manager.ticked[Channel::Ior.index()] = true;
-        manager.ticked[Channel::Height.index()] = false;
+        manager.ticked[Channel::Ior.index()].set(true);
+        manager.ticked[Channel::Height.index()].set(false);
         assert!(set.has_channel(Channel::Height));
         assert_eq!(manager.pick().edits(&set), (vec![Channel::Ior], vec![Channel::Height]));
+
+        let before = manager.pick();
+        let fields = [("allSets".to_owned(), Value::Bool(true)), ("user7".to_owned(), Value::Bool(true)), ("baseColor".to_owned(), Value::Bool(false))];
+        assert!(manager.set_json_fields(&egui::Context::default(), &fields).is_err());
+        assert_eq!(manager.pick(), before, "a refused batch restores both the draft and which choices are explicit");
     }
 
     #[test]
@@ -263,5 +322,24 @@ mod tests {
         assert!(set.channels.iter().all(|(c, _)| add.contains(c)));
         assert_eq!(add.len() + remove.len(), Channel::ALL.len(), "every channel is sent one way or the other");
         assert!(!remove.contains(&Channel::BaseColor) && !remove.iter().any(|c| set.has_channel(*c)));
+    }
+
+    #[test]
+    fn selecting_none_for_a_group_keeps_base_color_enabled() {
+        let mut ticked = vec![ChannelTick { on: true, edited: false }; Channel::ALL.len()];
+        set_group(&mut ticked, ChannelGroup::Base, false);
+        assert!(ticked[Channel::BaseColor.index()].on);
+        assert!(ChannelGroup::Base.channels().iter().filter(|channel| **channel != Channel::BaseColor).all(|channel| !ticked[channel.index()].on));
+
+        // A group action is explicit even when its value matches the draft
+        for tick in &mut ticked {
+            tick.edited = false;
+        }
+        set_group(&mut ticked, ChannelGroup::Base, true);
+        assert!(ChannelGroup::Base.channels().iter().all(|channel| {
+            let tick = ticked[channel.index()];
+            tick.on && tick.edited
+        }));
+        assert!(!ticked[Channel::User7.index()].edited);
     }
 }
