@@ -33,7 +33,7 @@ sys-locale = "0.3"
 # (control server, token, connection file), the launcher's switch and the Agents page of Settings
 # (agents.rs: `automation-agents`, `control-agents`); the web build has no control server. The pen force
 # craft-tablet's adapter hands each frame (viewport.rs: `tablet-egui`); the desktop app starts the adapter.
-craft = { workspace = true, features = ["automation-agents", "control-agents", "dialogs", "tablet-egui", "update"] }
+craft = { workspace = true, features = ["automation-agents", "control-agents", "dialogs", "tablet-egui", "update", "window-appkit"] }
 tempfile = "3"
 # Whether the app runs in a real window (Wayland or not).
 raw-window-handle = "0.6"
