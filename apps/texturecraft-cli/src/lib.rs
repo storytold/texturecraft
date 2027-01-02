@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 use texturecraft_automation::agents;
 use texturecraft_automation::security::{client_token, server_token};
 use texturecraft_automation::{AuthorizedWorkspace, BridgeClient, DesktopPrefs, Filesystem, Headless, RenderOptions, TexturecraftMcp, rpc};
-use texturecraft_engine::formats::{self, ImportedMesh, MeshReport, import_mesh, import_mesh_bytes, mesh_report};
+use texturecraft_engine::formats::mesh_import::embedded_mesh_report;
+use texturecraft_engine::formats::{self, MeshReport, import_mesh, mesh_report};
 
 use args::{
     BakeArgs, BatchArgs, Cli, Command, CommandsArgs, ExportArgs, InfoArgs, McpArgs, NewArgs, RenderArgs, RootArgs, RunArgs, ServeArgs, is_project, parse,
@@ -209,14 +210,14 @@ fn info(args: &InfoArgs, prefs: &DesktopPrefs, out: &mut dyn Write) -> Result<()
         return Ok(());
     }
 
-    project_info(open(&args.input, None, prefs)?, file, out, import_mesh_bytes)
+    project_info(open(&args.input, None, prefs)?, file, out, embedded_mesh_report)
 }
 
 fn project_info(
     mut headless: Headless,
     file: &str,
     out: &mut dyn Write,
-    import: impl FnOnce(&str, &[u8]) -> formats::Result<ImportedMesh>,
+    report: impl FnOnce(&str, &[u8]) -> formats::Result<MeshReport>,
 ) -> Result<(), CliError> {
     let mut inspection = headless.inspect();
     inspection["file"] = json!(file);
@@ -227,8 +228,8 @@ fn project_info(
     let source = headless.session.mesh_source.take();
     drop(headless);
     if let Some((ext, bytes)) = source {
-        match import(&format!("mesh.{ext}"), &bytes) {
-            Ok(mesh) => inspection["uv"] = report_json(&mesh.report),
+        match report(&format!("mesh.{ext}"), &bytes) {
+            Ok(uv) => inspection["uv"] = report_json(&uv),
             Err(error) => {
                 print(out, &inspection);
                 return Err(CliError::Read { path: file.into(), message: error.to_string() });
@@ -459,7 +460,7 @@ mod tests {
 
     fn project_with_saved_layout() -> Result<Headless, Box<dyn std::error::Error>> {
         let original = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\n".to_vec();
-        let mut mesh = import_mesh_bytes("mesh.obj", &original)?.mesh;
+        let mut mesh = formats::import_mesh_bytes("mesh.obj", &original)?.mesh;
 
         // Give the session a second layout while the original still needs unwrapping
         mesh.extra_uvs.push(mesh.uvs.clone());
@@ -474,7 +475,7 @@ mod tests {
         let mut output = Vec::new();
         project_info(project, "test.tcraft", &mut output, |name, bytes| {
             assert!(working.upgrade().is_none());
-            import_mesh_bytes(name, bytes)
+            embedded_mesh_report(name, bytes)
         })?;
 
         let info: Value = serde_json::from_slice(&output)?;
