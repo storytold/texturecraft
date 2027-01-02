@@ -456,6 +456,9 @@ pub struct ExportOptions {
     /// UV-tiled sets: one image of the whole tile atlas per map instead of a file per tile
     /// (for formats without UDIM support, with the mesh's UVs in atlas space).
     pub atlas: bool,
+    /// Optional selection of UV tile numbers for per-tile outputs
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiles: Option<BTreeSet<u32>>,
     /// The colour space of the colour maps (data maps are never converted); None writes sRGB
     /// into integer files and linear Rec.709 into float files.
     #[serde(skip)]
@@ -469,6 +472,11 @@ pub struct ExportOptions {
 }
 
 impl ExportOptions {
+    /// A material's UDIM pattern addresses every tile of the set, including files left by earlier exports.
+    pub fn covers_tiles(&self, set: &TextureSet) -> bool {
+        self.atlas || self.tiles.as_ref().is_none_or(|tiles| set.uv_tiles.iter().all(|tile| tiles.contains(tile)))
+    }
+
     /// The output size of the preset's map `map`: its own, else the export's (None: the texture set's)
     pub fn map_size(&self, map: usize) -> Option<u32> {
         self.maps.get(&map).and_then(|own| own.size).or(self.size)
@@ -523,6 +531,7 @@ impl ExportOptions {
             size: None,
             normal_format: None,
             atlas: false,
+            tiles: None,
             color_space: None,
             maps: Default::default(),
             dither: false,
@@ -879,6 +888,11 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
     let mesh_stem = mesh_name.replace('/', "_");
     let set_stem = set.name.replace('/', "_");
     let tiles: Vec<Option<u32>> = if set.uv_tiles.is_empty() || opts.atlas { vec![None] } else { set.uv_tiles.iter().copied().map(Some).collect() };
+    let selected = |tile: Option<u32>| tile.is_none_or(|tile| opts.tiles.as_ref().is_none_or(|numbers| numbers.contains(&tile)));
+    if !tiles.iter().copied().any(selected) {
+        return Ok(out);
+    }
+
     let (block_width, block_height) = set.block_size();
     for (map_index, map) in opts.preset.maps.iter().enumerate() {
         if !map.is_available_for(set) {
@@ -966,7 +980,7 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
             };
 
             if format == FileFormat::Psd {
-                if enabled {
+                if enabled && selected(tile) {
                     warnings.extend(packs_colour(&stem));
                     if psd_layers.is_empty() {
                         psd_layers.resize_with(tiles.len(), Vec::new);
@@ -976,8 +990,9 @@ fn plan_outputs(project: &Project, ts: usize, mesh_name: &str, opts: &ExportOpti
                 continue;
             }
 
+            // Reserve unselected tile names too, keeping disambiguating suffixes stable in partial exports
             let (name, uncut_suffix) = unique_name(&mut used, &stem, ext, &mut warnings);
-            if !enabled {
+            if !enabled || !selected(tile) {
                 continue;
             }
 

@@ -281,6 +281,25 @@ fn the_tiles_of_a_uv_tiled_set_are_read_through_one_udim_name() {
     }
 }
 
+#[test]
+fn a_partial_tile_selection_never_binds_an_old_tile_to_the_mesh() {
+    let mut s = Session::new_project("t", primitives::udim_plane(), "builtin:udim_plane", None, 128).unwrap();
+    let dir = temp("partial");
+    let previous = export(&mut s, &dir, json!({}));
+    assert!(files(&previous).iter().any(|file| file.contains(".1002.")));
+
+    let ts = json!({"sets": 0, "tiles": [1001]});
+    for asset in [json!(true), json!([{"ts": ts}])] {
+        let result = export(&mut s, &dir, json!({"ts": ts, "usdAsset": asset}));
+
+        assert!(files(&result).iter().any(|file| file.contains(".1001.")));
+        assert!(!files(&result).iter().any(|file| file.contains(".1002.")));
+        let materials = materials(&std::fs::read(dir.join("udim_plane.usd")).unwrap(), &s.mesh.materials);
+        assert!(materials[0].0.is_empty(), "{materials:?}");
+        assert!(result["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("USD")), "{result}");
+    }
+}
+
 /// A template with one map, the base colour, whose name does not tell texture sets apart
 fn shared_name_template() -> Value {
     let rgb: Vec<Value> = (0..3)

@@ -421,6 +421,10 @@ fn output_for_slot<'m>(slot: usize, map: &'m MapSpec, set: &TextureSet, format: 
 /// no data for. `project_normal` is the project's normal convention, used by normal maps that
 /// follow it. Layered PSD files are omitted.
 pub fn usd_texture_bindings(set: &TextureSet, opts: &ExportOptions, project_normal: NormalFormat, files: &[PlannedFile]) -> Vec<UsdTextureBinding> {
+    if !opts.covers_tiles(set) {
+        return Vec::new();
+    }
+
     let mut out: Vec<UsdTextureBinding> = Vec::new();
     let mut seen_maps = Vec::new();
     for file in files {

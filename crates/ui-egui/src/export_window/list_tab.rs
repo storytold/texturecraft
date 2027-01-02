@@ -31,6 +31,8 @@ const SIZE: ColumnKey = ColumnKey::new("size");
 /// The file type
 const TYPE: ColumnKey = ColumnKey::new("type");
 /// The bit depth
+const COLOR: ColumnKey = ColumnKey::new("color_space");
+const LAYERS: ColumnKey = ColumnKey::new("layers");
 const BITS: ColumnKey = ColumnKey::new("bits");
 
 /// The two bodies of the tab, in reading order
@@ -221,6 +223,8 @@ fn file_tree(ui: &mut Ui, lines: &Lines<'_>, opened: &mut Vec<(String, bool)>) {
         ColumnSpec::new(SIZE, tr("File size"), ColumnWidth::Content),
         ColumnSpec::new(TYPE, tr("File format"), ColumnWidth::Content),
         ColumnSpec::new(BITS, tr("File bit depth"), ColumnWidth::Content),
+        ColumnSpec::new(COLOR, tr("Color space"), ColumnWidth::Content),
+        ColumnSpec::new(LAYERS, tr("PSD layers"), ColumnWidth::Content),
     ];
     let out = List::<TreeKey>::new(tr("Files to export")).id_salt("export_tree").select(SelectMode::None).tree(true).header(false).columns(columns).show_items(
         ui,
@@ -247,6 +251,8 @@ fn file_tree(ui: &mut Ui, lines: &Lines<'_>, opened: &mut Vec<(String, bool)>) {
                         .cell_tip(SIZE, file.path.clone())
                         .cell_tip(TYPE, file.path.clone())
                         .cell_tip(BITS, file.path.clone())
+                        .cell(COLOR, file.color_space.clone())
+                        .cell(LAYERS, file.layers.clone())
                 }
             }
         },
@@ -305,6 +311,8 @@ pub(super) fn tree_files(set: &ExportSetPlan, directory: &str) -> Vec<TreeFile> 
             size: super::set_size_label(size, source_size),
             format: format.map_or("", FileFormat::name).to_string(),
             bits: depth_label(format, depth, dithering),
+            color_space: output["colorSpace"].as_str().unwrap_or_default().to_owned(),
+            layers: output["layers"].as_array().into_iter().flatten().filter_map(|layer| layer["name"].as_str()).collect::<Vec<_>>().join(", "),
             path: std::path::Path::new(directory).join(file).display().to_string(),
         }
     };

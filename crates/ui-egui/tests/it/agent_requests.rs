@@ -98,6 +98,231 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
 }
 
 #[test]
+fn the_agent_cannot_grant_or_inspect_desktop_export_approvals() {
+    let folder = TempDir::new("agent-export-folder");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let chosen = path_text(&folder.join("chosen"));
+    let file = path_text(&folder.join("project.tcraft"));
+    app.ui.export_folders.insert(file.clone(), chosen.clone());
+    let mut proposed = app.ui.export.clone();
+    proposed.dir = path_text(&folder.join("other"));
+    for patch in [json!({"export_folders": {(file.clone()): proposed.dir}}), json!({"export": proposed})] {
+        assert_eq!(handle_agent(app, &ctx, "ui.set", &patch, &scope)["ok"], false);
+    }
+    assert_eq!(handle_agent(app, &ctx, "ui.set", &json!({"swap_views": true}), &scope)["ok"], true);
+    assert!(app.ui.swap_views);
+    assert_ne!(app.ui.export.dir, proposed.dir);
+    let reply = handle_agent(app, &ctx, "ui.inspect", &Value::Null, &scope);
+    let state = &reply["result"]["state"];
+    assert_eq!(state["swap_views"], true);
+    assert!(state.get("export_folders").is_none());
+    assert!(state["export"].get("dir").is_none());
+    let local = handle(app, &ctx, "ui.inspect", &Value::Null);
+    assert_eq!(local["result"]["state"]["export_folders"][&file], chosen);
+}
+
+#[test]
+fn resetting_the_layout_keeps_local_export_approvals() {
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    app.ui.export_folders.insert("model.tcraft".into(), "textures".into());
+
+    assert_eq!(handle(app, &ctx, "ui.reset", &Value::Null)["ok"], true);
+    assert_eq!(app.ui.export_folders["model.tcraft"], "textures");
+}
+
+#[test]
+fn export_inspection_shows_the_live_draft_without_changing_preferences() {
+    let folder = TempDir::new("agent-export-inspect");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    h.state_mut().ui.export.size = 1024;
+    let mut saved = json!(h.state().ui.export);
+    saved["size"] = json!(4096);
+    h.state_mut().session.doc.project.export_settings = Some(saved);
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+
+    let app = h.state_mut();
+    for size in [4096, 2048] {
+        let local = handle(app, &ctx, "ui.inspect", &Value::Null);
+        let remote = handle_agent(app, &ctx, "ui.inspect", &Value::Null, &scope);
+        assert_eq!(local["result"]["state"]["export"]["size"], size);
+        assert_eq!(remote["result"]["state"]["export"]["size"], size);
+        assert!(remote["result"]["state"]["export"].get("dir").is_none());
+        assert_eq!(json!(app.ui)["export"]["size"], 1024);
+        app.ui.export.size = 2048;
+    }
+}
+
+#[test]
+fn export_folder_errors_stay_on_the_desktop_when_the_destination_changes() {
+    use egui_kittest::kittest::Queryable as _;
+
+    let folder = TempDir::new("agent-export-notice");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let blocked = folder.join("private-folder");
+    std::fs::write(&blocked, b"not a directory").unwrap();
+    h.state_mut().ui.prefs.language = "en".into();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    h.state_mut().ui.export.dir = path_text(&blocked);
+    h.state_mut().ui.export.tab = 2;
+    h.run_steps(4);
+    h.get_by_label("Open output directory").click();
+    h.run_steps(2);
+
+    let app = h.state_mut();
+    assert!(blocked.is_file());
+    app.ui.export.dir = path_text(&folder);
+    assert!(app.run("unknown.visibleNotice", Value::Null).is_none());
+    let local = handle(app, &ctx, "ui.inspect", &Value::Null);
+    let remote = handle_agent(app, &ctx, "ui.inspect", &Value::Null, &scope);
+    assert!(local["result"]["toasts"].to_string().contains("private-folder"));
+    assert!(!remote.to_string().contains("private-folder"));
+    assert!(remote["result"]["toasts"].to_string().contains("unknown.visibleNotice"));
+    assert!(
+        craft::ui::runtime::toast::snapshot(&h.ctx).into_iter().any(|(_, card)| card
+            .toast
+            .title
+            .as_ref()
+            .unwrap_or(&card.toast.message)
+            .as_str()
+            .contains("Could not open")
+            && card.toast.politeness == craft::ui::contract::Politeness::Assertive)
+    );
+}
+
+#[test]
+fn export_agent_patches_open_as_complete_settings_even_after_clear() {
+    let folder = TempDir::new("agent-export-init");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let patch = |app: &mut TextureCraftApp, settings| {
+        let request = json!({"id": "export.settings", "params": {"settings": settings}});
+        handle_agent(app, &ctx, "command.run", &request, &scope)
+    };
+
+    for size in [512, 2048] {
+        assert_eq!(patch(h.state_mut(), json!({"size": size, "sets": {"0": {"size": 1024}}}))["ok"], true);
+        let stored = h.state().session.doc.project.export_settings.clone();
+        assert!(stored.as_ref().unwrap().get("dir").is_none());
+        h.state_mut().ui.windows.export = true;
+        h.run_steps(4);
+        assert_eq!(h.state().ui.export.size, size);
+        assert_eq!(h.state().ui.export.sets[&0].size, Some(1024));
+        h.state_mut().ui.windows.export = false;
+        h.run_steps(2);
+        assert_eq!(patch(h.state_mut(), json!({"size": "wrong"}))["ok"], false);
+        assert_eq!(h.state().session.doc.project.export_settings, stored);
+        assert_eq!(patch(h.state_mut(), json!({}))["ok"], true);
+        assert_eq!(h.state().session.doc.project.export_settings, Some(json!({})));
+    }
+}
+
+#[test]
+fn export_agent_selects_the_current_texture_set_after_a_rename() {
+    use egui_kittest::kittest::Queryable as _;
+
+    let folder = TempDir::new("agent-export-rename");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let patch = |app: &mut TextureCraftApp, settings| {
+        let request = json!({"id": "export.settings", "params": {"settings": settings}});
+        handle_agent(app, &ctx, "command.run", &request, &scope)
+    };
+    h.state_mut().ui.prefs.language = "en".into();
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    h.get_all_by_label("Save settings").last().unwrap().click();
+    h.run_steps(4);
+    assert!(!h.state().ui.windows.export);
+
+    h.state_mut().run("textureSet.rename", json!({"ts": 0, "name": "First rename"})).unwrap();
+    assert_eq!(patch(h.state_mut(), json!({"skip": [0]}))["ok"], true);
+    h.state_mut().ui.windows.export = true;
+    h.run_steps(4);
+    assert_eq!(h.state().ui.export.skip, [0]);
+    h.state_mut().ui.windows.export = false;
+    h.run_steps(2);
+
+    let app = h.state_mut();
+    app.run("textureSet.rename", json!({"ts": 0, "name": "Second rename"})).unwrap();
+    let before = app.session.doc.project.export_settings.clone();
+    let sets = json!({"0": {"size": 512}});
+    assert_eq!(patch(app, json!({"sets": sets}))["ok"], false);
+    assert_eq!(app.session.doc.project.export_settings, before);
+    assert_eq!(patch(app, json!({"sets": sets, "skip": []}))["ok"], true);
+    app.ui.windows.export = true;
+    h.run_steps(4);
+    assert!(h.state().ui.export.skip.is_empty());
+    assert_eq!(h.state().ui.export.sets[&0].size, Some(512));
+}
+
+#[test]
+fn export_agent_repairs_an_incomplete_setup_without_replacing_hidden_fields() {
+    let folder = TempDir::new("agent-export-repair");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let saved =
+        json!({"dir": path_text(&folder.join("private")), "templates": {"Studio": app.session.export_preset("Separate maps").unwrap()}, "materialx": true});
+    app.session.doc.project.export_settings = Some(saved.clone());
+    let request = json!({"id": "export.settings", "params": {"settings": {"size": 512}}});
+    let reply = handle_agent(app, &ctx, "command.run", &request, &scope);
+    assert_eq!(reply["ok"], true);
+    let stored = app.session.doc.project.export_settings.as_ref().unwrap();
+    for field in ["dir", "templates", "materialx"] {
+        assert_eq!(stored[field], saved[field]);
+    }
+    let restored: texturecraft_ui_egui::state::ExportUi = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(restored.size, 512);
+}
+
+#[test]
+fn scoped_export_settings_allow_edits_without_disclosing_the_folder_or_templates() {
+    let folder = TempDir::new("agent-export-options");
+    let scope = scope(&folder);
+    let mut h = harness(false);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    let mut saved = json!(app.ui.export);
+    saved["dir"] = json!(path_text(&folder.join("chosen")));
+    saved["templates"] = json!({"Studio": app.session.export_preset("Separate maps").unwrap()});
+    saved["materialx"] = json!(true);
+    app.session.doc.project.export_settings = Some(saved.clone());
+    let request = |params: Value| json!({"id": "export.settings", "params": params});
+    let agent = |app: &mut TextureCraftApp, params| handle_agent(app, &ctx, "command.run", &request(params), &scope);
+
+    let visible = agent(app, json!({}));
+    assert_eq!(visible["result"]["materialx"], true);
+    for key in ["dir", "templates"] {
+        assert!(visible["result"].get(key).is_none());
+        assert_eq!(agent(app, json!({"settings": {(key): saved[key]}}))["ok"], false);
+    }
+    assert_eq!(agent(app, json!({"settings": {"size": 512}}))["ok"], true);
+    saved["size"] = json!(512);
+    assert_eq!(handle(app, &ctx, "command.run", &request(json!({})))["result"], saved);
+
+    assert_eq!(agent(app, json!({"settings": {}}))["ok"], true);
+    assert_eq!(app.session.doc.project.export_settings, Some(json!({})));
+    assert_eq!(agent(app, json!({"settings": visible["result"]}))["ok"], true);
+    let restored: texturecraft_ui_egui::state::ExportUi = serde_json::from_value(app.session.doc.project.export_settings.clone().unwrap()).unwrap();
+    assert!(restored.materialx);
+    assert_eq!(restored.dir, texturecraft_ui_egui::state::ExportUi::default().dir);
+}
+
+#[test]
 fn an_agent_keeps_the_project_with_unsaved_changes() {
     let folder = TempDir::new("agent-unsaved");
     let scope = scope(&folder);

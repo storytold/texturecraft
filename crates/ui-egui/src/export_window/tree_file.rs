@@ -4,5 +4,7 @@ pub(super) struct TreeFile {
     pub(super) size: String,
     pub(super) format: String,
     pub(super) bits: String,
+    pub(super) color_space: String,
+    pub(super) layers: String,
     pub(super) path: String,
 }
