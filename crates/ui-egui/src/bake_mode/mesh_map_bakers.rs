@@ -287,9 +287,10 @@ fn map_list(
         let shown = &*checks;
         // The include column flips from what the source says is on; a mixed check turns on
         let source = keyed(&maps[..], |map| *map).with_toggled(move |map, _| shown.state(*map) == Some(true));
-        // One row per map, a short fixed list: it scrolls with the header and Check All above it
+        // One row per map, scrolling with Check All above it
         List::<BakedMap>::new(tr("Mesh Map Bakers"))
             .columns(columns)
+            .header(false)
             .select(SelectMode::Single)
             .selection(Bind::given(Selection::single(selected)))
             .natural_height(true)
