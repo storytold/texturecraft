@@ -142,6 +142,7 @@ struct PostRaw {
     c: [f32; 4],
     d: [f32; 4],
     e: [f32; 4],
+    optics: [f32; 4],
     back_top: [f32; 4],
     back_bottom: [f32; 4],
 }
@@ -219,6 +220,8 @@ pub struct Shade {
     pub vignette: f32,
     pub sharpen: f32,
     pub grain: f32,
+    pub fringe: f32,
+    pub lens_flare: f32,
     /// Draw the mesh edges over the shaded 3D view (depth tested).
     pub wireframe_3d: bool,
     /// Opacity of the 3D wireframe and the UV wireframe, 0..1.
@@ -289,6 +292,8 @@ impl Shade {
             vignette: d.vignette,
             sharpen: d.sharpen,
             grain: d.grain,
+            fringe: d.fringe,
+            lens_flare: d.lens_flare,
             spec_gloss: d.spec_gloss,
             parallax: d.parallax,
             taa: d.taa,
@@ -345,6 +350,8 @@ impl Default for Shade {
             vignette: 0.0,
             sharpen: 0.0,
             grain: 0.0,
+            fringe: 0.0,
+            lens_flare: 0.0,
             wireframe_3d: false,
             wireframe_opacity: 0.4,
             highlight: None,
@@ -4059,6 +4066,7 @@ impl Renderer {
             c: dof_c,
             d: sss_d,
             e: [flag(cam.ortho), sample as f32, raw.set_hover[3], 0.0],
+            optics: [if s.view_mode == 0 { fx(s.fringe) } else { 0.0 }, if s.view_mode == 0 { fx(s.lens_flare) } else { 0.0 }, 0.0, 0.0],
             back_top: [s.background[0][0], s.background[0][1], s.background[0][2], 0.0],
             back_bottom: [s.background[1][0], s.background[1][1], s.background[1][2], 0.0],
         };

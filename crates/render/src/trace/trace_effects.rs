@@ -27,13 +27,22 @@ pub struct TraceEffects {
     pub vignette: f32,
     pub sharpen: f32,
     pub grain: f32,
+    pub fringe: f32,
+    pub lens_flare: f32,
 }
 
 impl TraceEffects {
     pub(super) fn from_display(display: &DisplaySettings) -> Self {
         let amount = |value: f32| if display.post_effects { value.clamp(0.0, 1.0) } else { 0.0 };
 
-        Self { bloom: amount(display.bloom), vignette: amount(display.vignette), sharpen: amount(display.sharpen), grain: amount(display.grain) }
+        Self {
+            bloom: amount(display.bloom),
+            vignette: amount(display.vignette),
+            sharpen: amount(display.sharpen),
+            grain: amount(display.grain),
+            fringe: amount(display.fringe),
+            lens_flare: amount(display.lens_flare),
+        }
     }
 }
 
@@ -174,6 +183,20 @@ pub(super) fn encode(size: [u32; 2], display: &TraceDisplay, pixel: impl Fn(usiz
                 pixel(i).shade(display, backdrop(uv, display), amount)
             };
 
+            // Sample the unmodified display image so optics do not feed back into themselves.
+            if effects.fringe > 0.0 {
+                let delta = (uv - Vec2::splat(0.5)) * (0.025 * effects.fringe);
+                let base = shade_pixel(i);
+                color += Vec3::new(sample(uv + delta, size, &shade_pixel).x - base.x, 0.0, sample(uv - delta, size, &shade_pixel).z - base.z);
+            }
+            if effects.lens_flare > 0.0 {
+                let ghost = Vec2::ONE - uv;
+                let offset = Vec2::new(0.02, 0.0);
+                let bright = |at| (sample(at, size, &shade_pixel) - Vec3::splat(0.6)).max(Vec3::ZERO);
+                let streak = Vec2::new(0.012, 0.0);
+                let glare = (bright(uv + streak) + bright(uv - streak)) * 0.12 + (bright(uv + streak * 2.0) + bright(uv - streak * 2.0)) * 0.06;
+                color += ((bright(ghost) * 0.5 + (bright(ghost + offset) + bright(ghost - offset)) * 0.25) + glare) * effects.lens_flare;
+            }
             if effects.sharpen > 0.0 {
                 let column = i % width;
                 let left = if column == 0 { i } else { i - 1 };

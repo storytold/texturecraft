@@ -7,6 +7,7 @@ struct Post {
     back_top: vec4<f32>, // rgb background color at the top (linear), a bloom threshold
     back_bottom: vec4<f32>, // rgb background color at the bottom (linear), a unused
     effects: vec4<f32>, // glow gain, vignette, sharpen, grain
+    optics: vec4<f32>, // radial fringe and lens flare strengths
     bloom_from: vec4<u32>, // width, height, buffer offset, 1 to sample scene radiance
     bloom_to: vec4<u32>, // width, height, buffer offset, unused
 };
@@ -162,6 +163,15 @@ fn shade_px(xy: vec2<i32>) -> vec3<f32> {
     return mix(shade_background(p, vec3<f32>(0.0)), tonemap(scene.rgb), scene.a);
 }
 
+// Bilinear display sampling for the radial fringe and reflected bright-source flare.
+fn shade_uv(uv: vec2<f32>) -> vec3<f32> {
+    let pos = clamp(uv * vec2<f32>(Q.size.xy) - 0.5, vec2<f32>(0.0), vec2<f32>(Q.size.xy - 1u));
+    let lo = vec2<i32>(floor(pos));
+    let t = fract(pos);
+    return mix(mix(shade_px(lo), shade_px(lo + vec2<i32>(1, 0)), t.x),
+        mix(shade_px(lo + vec2<i32>(0, 1)), shade_px(lo + vec2<i32>(1, 1)), t.x), t.y);
+}
+
 fn bloom_texel(p: vec2<u32>) -> vec3<f32> {
     let i = Q.bloom_from.z + p.y * Q.bloom_from.x + p.x;
     if (Q.bloom_from.w == 1u) {
@@ -252,6 +262,24 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
         color = mix(shade_background(id.xy, glow), tonemap(scene.rgb + glow), scene.a);
     }
 
+    if (Q.optics.x > 0.0) {
+        let delta = (uv - vec2<f32>(0.5)) * 0.025 * Q.optics.x;
+        color += vec3<f32>(shade_uv(uv + delta).r - base.r, 0.0, shade_uv(uv - delta).b - base.b);
+    }
+    if (Q.optics.y > 0.0) {
+        let ghost = vec2<f32>(1.0) - uv;
+        let offset = vec2<f32>(0.02, 0.0);
+        let threshold = vec3<f32>(0.6);
+        let flare = max(shade_uv(ghost) - threshold, vec3<f32>(0.0)) * 0.5
+            + (max(shade_uv(ghost + offset) - threshold, vec3<f32>(0.0))
+            + max(shade_uv(ghost - offset) - threshold, vec3<f32>(0.0))) * 0.25;
+        let streak = vec2<f32>(0.012, 0.0);
+        let glare = (max(shade_uv(uv + streak) - threshold, vec3<f32>(0.0))
+            + max(shade_uv(uv - streak) - threshold, vec3<f32>(0.0))) * 0.12
+            + (max(shade_uv(uv + streak * 2.0) - threshold, vec3<f32>(0.0))
+            + max(shade_uv(uv - streak * 2.0) - threshold, vec3<f32>(0.0))) * 0.06;
+        color += (flare + glare) * Q.optics.y;
+    }
     if (Q.effects.z > 0.0) {
         const SHARPEN_GAIN: f32 = 2.0;
         let xy = vec2<i32>(id.xy);

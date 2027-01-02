@@ -284,9 +284,9 @@ fn cameras(app: &mut TextureCraftApp, ui: &mut Ui) {
 
 /// The post effects switch and amounts, with a reset on their header
 fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
-    // The switch gates all four amounts (the engine has one switch for the group); each amount 0 leaves that effect out
+    // The switch gates the effect amounts; each zero amount leaves that effect out.
     let display = app.session.doc.project.display.clone();
-    let fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.vignette, d.sharpen, d.grain);
+    let fields = |d: &DisplaySettings| (d.post_effects, d.bloom, d.vignette, d.sharpen, d.grain, d.fringe, d.lens_flare);
     let defaults = DisplaySettings::default();
     let changed = fields(&display) != fields(&defaults);
     let mut reset = false;
@@ -312,10 +312,19 @@ fn post_effects(app: &mut TextureCraftApp, ui: &mut Ui) {
             if let Some(grain) = slider(ui, "Film grain", display.grain, 0.0..=1.0, 2, on, Some("Adds fine noise over the view")) {
                 set(app, json!({"grain": grain}));
             }
+            if let Some(fringe) = slider(ui, "Color fringes", display.fringe, 0.0..=1.0, 2, on, Some("Separates colors toward the view edges")) {
+                set(app, json!({"fringe": fringe}));
+            }
+            if let Some(flare) = slider(ui, "Lens flare", display.lens_flare, 0.0..=1.0, 2, on, Some("Adds glare and reflects bright spots across the view")) {
+                set(app, json!({"lensFlare": flare}));
+            }
         });
     if reset {
-        let (post_effects, bloom, vignette, sharpen, grain) = fields(&defaults);
-        set(app, json!({"postEffects": post_effects, "bloom": bloom, "vignette": vignette, "sharpen": sharpen, "grain": grain}));
+        let (post_effects, bloom, vignette, sharpen, grain, fringe, lens_flare) = fields(&defaults);
+        set(
+            app,
+            json!({"postEffects": post_effects, "bloom": bloom, "vignette": vignette, "sharpen": sharpen, "grain": grain, "fringe": fringe, "lensFlare": lens_flare}),
+        );
     }
 }
 

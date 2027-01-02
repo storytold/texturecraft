@@ -8,6 +8,7 @@ struct Post {
     c: vec4<f32>, // depth of field (fx.wgsl): x circle of confusion at infinity (pixels), y focus depth, z largest circle radius (pixels), w accumulation sample
     d: vec4<f32>, // subsurface blur (fx.wgsl): xyz mean free path per channel (world units), w pixels per world unit at depth 1
     e: vec4<f32>, // x orthographic camera, y accumulation sample, z hover tint opacity for the scattering composite, w -
+    optics: vec4<f32>, // radial fringe and lens flare strengths
     back_top: vec4<f32>, // rgb background color at the top of the view (linear), a -
     back_bottom: vec4<f32>, // rgb background color at the bottom of the view (linear), a -
 };
@@ -71,6 +72,26 @@ fn fs_post(i: FsOut) -> @location(0) vec4<f32> {
         col = mix(backdrop(i.uv) + tonemap(glow), tonemap(c.rgb / max(c.a, 1e-4) + glow), clamp(c.a, 0.0, 1.0));
     } else {
         col = shade_px(i.uv);
+    }
+    if (post.optics.x > 0.0) {
+        let delta = (i.uv - vec2<f32>(0.5)) * 0.025 * post.optics.x;
+        let red = shade_px(clamp(i.uv + delta, vec2<f32>(0.0), vec2<f32>(1.0))).r;
+        let blue = shade_px(clamp(i.uv - delta, vec2<f32>(0.0), vec2<f32>(1.0))).b;
+        col += vec3<f32>(red - shade_px(i.uv).r, 0.0, blue - shade_px(i.uv).b);
+    }
+    if (post.optics.y > 0.0) {
+        let ghost = vec2<f32>(1.0) - i.uv;
+        let offset = vec2<f32>(0.02, 0.0);
+        let threshold = vec3<f32>(0.6);
+        let flare = max(shade_px(ghost) - threshold, vec3<f32>(0.0)) * 0.5
+            + (max(shade_px(clamp(ghost + offset, vec2<f32>(0.0), vec2<f32>(1.0))) - threshold, vec3<f32>(0.0))
+            + max(shade_px(clamp(ghost - offset, vec2<f32>(0.0), vec2<f32>(1.0))) - threshold, vec3<f32>(0.0))) * 0.25;
+        let streak = vec2<f32>(0.012, 0.0);
+        let glare = (max(shade_px(clamp(i.uv + streak, vec2<f32>(0.0), vec2<f32>(1.0))) - threshold, vec3<f32>(0.0))
+            + max(shade_px(clamp(i.uv - streak, vec2<f32>(0.0), vec2<f32>(1.0))) - threshold, vec3<f32>(0.0))) * 0.12
+            + (max(shade_px(clamp(i.uv + streak * 2.0, vec2<f32>(0.0), vec2<f32>(1.0))) - threshold, vec3<f32>(0.0))
+            + max(shade_px(clamp(i.uv - streak * 2.0, vec2<f32>(0.0), vec2<f32>(1.0))) - threshold, vec3<f32>(0.0))) * 0.06;
+        col += (flare + glare) * post.optics.y;
     }
     if (post.b.y > 0.0) {
         // Unsharp mask on the display image (no HDR halos around highlights).

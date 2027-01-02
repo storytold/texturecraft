@@ -472,6 +472,10 @@ pub struct DisplaySettings {
     pub vignette: f32,
     pub sharpen: f32,
     pub grain: f32,
+    /// Radial chromatic separation toward the view edges, 0..1.
+    pub fringe: f32,
+    /// Strength of the bright-source lens reflection, 0..1.
+    pub lens_flare: f32,
     pub ao_intensity: f32,
     /// Accumulate jittered frames while the view is still (temporal anti-aliasing).
     pub taa: bool,
@@ -607,6 +611,8 @@ impl Default for DisplaySettings {
             vignette: 0.0,
             sharpen: 0.0,
             grain: 0.0,
+            fringe: 0.0,
+            lens_flare: 0.0,
             ao_intensity: 0.75,
             taa: true,
             spec_gloss: false,
