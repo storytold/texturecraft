@@ -289,7 +289,9 @@ fn text_rows(app: &mut TextureCraftApp, ui: &mut Ui) {
     let families: Vec<Entry<usize>> = std::iter::once(Entry::new(0, tr("Default").to_owned()))
         .chain(text.fonts.iter().enumerate().map(|(index, (family, _))| Entry::new(index + 1, family.clone())))
         .collect();
-    if let Some(index) = Select::new(tr("Font").to_owned(), Bind::given(family), &families).show(ui).value().copied().filter(|index| *index != family) {
+    if let Some(index) =
+        Select::new(tr("Font").to_owned(), Bind::given(family), &families).searchable().show(ui).value().copied().filter(|index| *index != family)
+    {
         text.font = if index == 0 { String::new() } else { text.fonts[index - 1].0.clone() };
         text.style = String::new();
     }
