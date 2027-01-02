@@ -21,7 +21,7 @@ use crate::nav_buttons::NavView;
 use crate::uv_tile_grid::UvTileMarks;
 use crate::uv_view::{self, SavedUvView};
 use crate::viewport::layout::VIEW_2D;
-use crate::viewport::paint_tool::{ViewTarget as ToolTarget, ViewportTool, clone_source_held, tool_acts};
+use crate::viewport::paint_tool::{ViewTarget as ToolTarget, ViewportTool, brush_tool, clone_source_held, projection_hint_shown, tool_acts};
 use crate::viewport::sync::{PendingSync, shade_2d};
 
 /// Shows the 2D pane in `ui`'s rect: follows this pass's divider drag (`divider_move`, the pane's size before and
@@ -69,6 +69,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
     let mut tool_view = None;
     let mut v_held = false;
     let mut context = None;
+    // Capture pending picks before the viewport tool consumes the click
+    let tool = app.session.tool.tool;
+    let paints = tool_acts(app) && !projection_hint_shown(app) && (brush_tool(tool) || tool == Tool::PolygonFill);
+    let using_click = paints || BakePaintTool::active(app) || app.picking_id_color.is_some();
     let shown = with_env(
         ui,
         |overrides| {
@@ -135,10 +139,10 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut Ui, sync: &mut PendingSyn
         view = moved;
     }
 
-    // A double click on the background puts the view back to fit zoom 1, upright, unless the path tool is editing. The
+    // A double click on the background puts the view back to fit zoom 1, upright, unless a tool uses the click. The
     // response carries the click only in the pass that received it, so a second pass of the frame does not reset again.
     let response = &shown.output.response;
-    if response.double_clicked() && !(tool_acts(app) && app.session.tool.tool == Tool::Path) {
+    if response.double_clicked() && !using_click && !v_held {
         view = uv_view::reset_view(&view, atlas, pixels_per_point);
     }
 
