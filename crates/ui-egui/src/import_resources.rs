@@ -180,10 +180,15 @@ fn apply_usage(window: &mut ImportResources, id: u64, usage: ResourceUsage) {
     }
 }
 
+/// Whether an open PBR Import or Project Configuration form keeps the dialog hidden: the form finishes before the
+/// images an external drop queued show.
+pub(crate) fn waits_behind_a_form(app: &TextureCraftApp) -> bool {
+    app.framework_dialogs.is_open::<crate::pbr_import::PbrImportDialog>() || app.framework_dialogs.is_open::<crate::project_config::ProjectConfigDialog>()
+}
+
 /// Shows the dialog while it is open and runs what it asked for.
 pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
-    // Let the active form finish before showing images queued by an external drop
-    if app.framework_dialogs.is_open::<crate::pbr_import::PbrImportDialog>() || app.framework_dialogs.is_open::<crate::project_config::ProjectConfigDialog>() {
+    if waits_behind_a_form(app) {
         return;
     }
 
@@ -233,9 +238,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
         ];
         let source = keyed(&visible, |id: &u64| *id);
 
+        // Modal, with the backdrop that dims the app behind it, as File > New Project is
         let shown = Dialog::new(tr("Import Resources"))
             .opened(Bind::bound(&mut open))
-            .modeless()
             .resizable(true)
             .close_on_enter(true)
             .buttons([
