@@ -1036,6 +1036,13 @@ with `material.apply` instead. The command rejects linked MaterialCraft fills. T
 
 ## Folders, effect blending and masks
 
+Effect Add commands accept `above`, an effect ID in the requested content or mask stack.
+The new effect is inserted immediately above it. Without `above`, the command
+appends at the top, regardless of selection. The Layers panel supplies the selected
+or clicked effect when adding within its matching stack. Invalid or stale explicit IDs are rejected without editing.
+Linked content and inherited masks use their source's stack. Mask creation commands
+continue to create or edit the layer's own mask.
+
 - `folder.contents.set {layer?, scale?, rotation?}` lays a Scale (multiplying every fill's tiling inside)
   and a Rotation (degrees added to every fill's angle) on a folder's contents, never written into the fills;
   `folder.contents.reset {layer?}` drops them and puts back the seeds `folder.randomizeSeeds {layer?}` changed.
