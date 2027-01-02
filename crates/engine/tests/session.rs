@@ -139,6 +139,85 @@ fn generator_offset_survives_save_and_reopen_and_undo_restores_it() {
 }
 
 #[test]
+fn saving_a_copy_cannot_replace_the_projects_archive() {
+    let mut session = session();
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("original.tcraft");
+    execute(&mut session, "file.saveAs", &json!({"path": original})).unwrap();
+    let original_bytes = std::fs::read(&original).unwrap();
+    let original_name = session.project().name.clone();
+
+    execute(&mut session, "project.rename", &json!({"name": "Edited project"})).unwrap();
+    let subfolder = directory.path().join("subfolder");
+    std::fs::create_dir(&subfolder).unwrap();
+    let alias_without_extension = subfolder.join("..").join("original");
+    let alternate_case = directory.path().join("ORIGINAL.tcraft");
+    let mut rejected = vec![&original, &alias_without_extension];
+    let copy = if alternate_case.exists() {
+        rejected.push(&alternate_case);
+        directory.path().join("copy.tcraft")
+    } else {
+        alternate_case.clone()
+    };
+
+    for path in rejected {
+        let error = execute(&mut session, "file.saveCopy", &json!({"path": path})).unwrap_err();
+        assert!(error.to_string().contains("Choose a different file"), "{error}");
+        assert!(std::fs::read(&original).unwrap() == original_bytes, "the rejected copy changed the original archive");
+        assert!(session.modified);
+        assert_eq!(session.project().name, "Edited project");
+        assert_eq!(session.path.as_deref(), original.to_str());
+    }
+
+    execute(&mut session, "file.saveCopy", &json!({"path": copy})).unwrap();
+    let reopened_copy = texturecraft_engine::file_cmds::open_path(copy.to_str().unwrap()).unwrap();
+    assert_eq!(reopened_copy.project().name, session.project().name);
+    assert!(std::fs::read(&original).unwrap() == original_bytes, "the distinct copy changed the original archive");
+    assert_eq!(texturecraft_engine::file_cmds::open_path(original.to_str().unwrap()).unwrap().project().name, original_name);
+    assert!(session.modified);
+    assert_eq!(session.path.as_deref(), original.to_str());
+
+    execute(&mut session, "file.save", &Value::Null).unwrap();
+    assert!(!session.modified);
+    assert_eq!(texturecraft_engine::file_cmds::open_path(original.to_str().unwrap()).unwrap().project().name, "Edited project");
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_a_copy_rejects_the_missing_referent_of_the_open_archive() {
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("original.tcraft");
+    let links = directory.path().join("links");
+    std::fs::create_dir(&links).unwrap();
+    let alias = directory.path().join("active.tcraft");
+    let intermediate = links.join("second.tcraft");
+    std::os::unix::fs::symlink("links/second.tcraft", &alias).unwrap();
+    std::os::unix::fs::symlink("../original.tcraft", &intermediate).unwrap();
+
+    execute(&mut session(), "file.saveAs", &json!({"path": original})).unwrap();
+    let mut session = texturecraft_engine::file_cmds::open_path(alias.to_str().unwrap()).unwrap();
+    assert_eq!(session.path.as_deref(), alias.to_str());
+    execute(&mut session, "project.rename", &json!({"name": "Unsaved edit"})).unwrap();
+    std::fs::remove_file(&original).unwrap();
+
+    for destination in [&original, &intermediate] {
+        let error = execute(&mut session, "file.saveCopy", &json!({"path": destination.with_extension("")})).unwrap_err();
+        assert!(error.to_string().contains("Choose a different file"), "{destination:?}: {error}");
+    }
+    assert!(!original.exists());
+    assert_eq!(std::fs::read_link(&alias).unwrap().as_path(), std::path::Path::new("links/second.tcraft"));
+    assert_eq!(std::fs::read_link(&intermediate).unwrap().as_path(), std::path::Path::new("../original.tcraft"));
+
+    let copy = directory.path().join("copy.tcraft");
+    execute(&mut session, "file.saveCopy", &json!({"path": copy})).unwrap();
+    let reopened = texturecraft_engine::file_cmds::open_path(copy.to_str().unwrap()).unwrap();
+    assert_eq!(reopened.project().name, "Unsaved edit");
+    assert_eq!(session.path.as_deref(), alias.to_str());
+    assert!(session.modified);
+    assert!(!original.exists());
+}
+
+#[test]
 fn generator_offset_works_alongside_curvature_mode_and_sizes() {
     let mut s = session();
     execute(&mut s, "layer.add.fill", &json!({})).unwrap();

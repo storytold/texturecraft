@@ -30,6 +30,9 @@ web-time = "1"
 epaint_default_fonts = { workspace = true }
 tempfile = "3"
 
+[target.'cfg(all(not(unix), not(target_arch = "wasm32")))'.dependencies]
+same-file = "1"
+
 [target.'cfg(any(target_os = "macos", target_os = "freebsd"))'.dependencies]
 sysinfo = { workspace = true }
 

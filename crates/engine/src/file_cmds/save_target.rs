@@ -3,4 +3,5 @@ pub(super) struct SaveTarget {
     pub(super) saved_revision: Option<u64>,
     pub(super) adopt: bool,
     pub(super) path: String,
+    pub(super) copy_from: Option<String>,
 }
