@@ -42,6 +42,8 @@ pub mod gpu_orm_export;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gpu_preview;
 pub mod gpu_quick_mask;
+#[cfg(test)]
+mod gpu_reference;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gpu_resize;
 pub mod gpu_stencil;
