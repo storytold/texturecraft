@@ -8,9 +8,9 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use texturecraft_core::{Channel, Project, TextureSet};
 #[cfg(not(target_arch = "wasm32"))]
 use texturecraft_core::{NormalFormat, PROJECT_EXT};
-use texturecraft_core::{Project, TextureSet};
 use texturecraft_formats::PlannedFile;
 #[cfg(not(target_arch = "wasm32"))]
 use texturecraft_formats::mesh_import::{MeshUvSource, import_mesh_geometry};
@@ -316,7 +316,7 @@ impl Session {
         Self::from_project_file_with_uv_budget(project_file, u64::MAX)
     }
 
-    fn from_project_file_with_uv_budget(project_file: ProjectFile, max_extra_uv_bytes: u64) -> Result<Session> {
+    fn from_project_file_with_uv_budget(mut project_file: ProjectFile, max_extra_uv_bytes: u64) -> Result<Session> {
         let start = Instant::now();
         project_file.validate_mesh_uvs().map_err(fe)?;
 
@@ -334,6 +334,7 @@ impl Session {
         check_materials(&project_file.project, &mesh)?;
         let resources = project_file.resources.into_iter().map(|(name, bytes)| (name, Arc::new(bytes))).collect();
         let mesh_time = Instant::now();
+        let paint_color = project_file.project.paint_color.take();
 
         let mut session = Session::new(
             Document {
@@ -356,6 +357,12 @@ impl Session {
             .map(|data| crate::stroke_replay::StrokeReplays::load(&data, &session.doc.project, &session.doc.pixels, &session.mesh))
             .unwrap_or_default();
         session.doc.stroke_replays = stroke_replays;
+        if let Some(color) = paint_color
+            && color.iter().all(|component| component.is_finite())
+        {
+            session.tool.values.insert(Channel::BaseColor, color.map(|component| component.clamp(0.0, 1.0)));
+        }
+
         session.sync_images();
         session.load_bake_meshes(project_file.high_poly, project_file.cage);
         session.load_bake_paint(project_file.bake_paint);
@@ -382,8 +389,10 @@ impl Session {
     /// Capture just the archive inputs. The caller prepares derived data before writing.
     fn capture_archive<Bytes>(&self, resources: BTreeMap<String, Bytes>, store_mesh_bytes: impl Fn(&Arc<Vec<u8>>) -> Bytes) -> ProjectFile<Bytes, Bytes> {
         let bake_mesh = |mesh: &crate::BakeMesh| (mesh.name.clone(), store_mesh_bytes(&mesh.bytes));
+        let mut project = self.doc.project.clone();
+        project.paint_color = self.tool.values.get(&Channel::BaseColor).copied().filter(|color| color.iter().all(|component| component.is_finite()));
         ProjectFile {
-            project: self.doc.project.clone(),
+            project,
             pixels: self.doc.pixels.clone(),
             stroke_replay: None,
             baked: self.doc.baked.clone(),

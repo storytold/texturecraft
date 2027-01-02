@@ -198,6 +198,25 @@ fn committed_paths_stay_editable_in_a_path_sublayer() {
 }
 
 #[test]
+fn editing_a_stored_path_marks_only_a_changed_paint_colour_as_modified() {
+    let mut s = Session::new_project("t", primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [1.0, 0.0, 0.0]})).unwrap();
+    let path = execute(&mut s, "tool.path", &json!({"uvPoints": [[0.2, 0.5], [0.8, 0.5]], "commit": true})).unwrap();
+    let edit = &path["committed"];
+    let mut s = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    execute(&mut s, "path.edit", edit).unwrap();
+    assert!(!s.modified, "loading the same colour leaves a clean document alone");
+    execute(&mut s, "tool.path", &json!({"clear": true})).unwrap();
+    execute(&mut s, "tool.material", &json!({"channel": "baseColor", "color": [0.0, 0.0, 1.0]})).unwrap();
+    let mut reopened = Session::from_project_bytes(&s.to_project_bytes().unwrap()).unwrap();
+    assert!(!reopened.modified);
+    assert_eq!(reopened.tool.values[&Channel::BaseColor], [0.0, 0.0, 1.0]);
+    execute(&mut reopened, "path.edit", edit).unwrap();
+    assert_eq!(reopened.tool.values[&Channel::BaseColor], [1.0, 0.0, 0.0]);
+    assert!(reopened.modified, "the path restored a different colour that will be saved with the project");
+}
+
+#[test]
 fn undo_while_editing_a_path_stops_the_edit() {
     let mut s = session(primitives::sphere(1.0, 48, 24));
     let r = execute(&mut s, "tool.path", &json!({"points": [[140, 210], [200, 180], [260, 210]], "commit": true})).unwrap();
