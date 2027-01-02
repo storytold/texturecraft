@@ -10,16 +10,17 @@ use craft::ui::list::ThumbAspect;
 use craft::ui::primitives::IconSpec;
 use craft::ui::sections::{HeaderStrength, JumpSection, JumpTabs, Section};
 use craft::ui::style::SurfaceKind;
-use egui::{Rect, Ui, pos2, vec2};
+use egui::{Rect, Sense, Ui, pos2, vec2};
 use texturecraft_engine::Session;
 use texturecraft_engine::core::Channel;
 use texturecraft_engine::texel::linear_to_srgb;
 
 use crate::TextureCraftApp;
 use crate::brush_pictures::{BrushPicture, StrokeTint};
+use crate::brush_stroke_preview::{BrushStrokePreview, TestStroke, preview_light};
 use crate::i18n::tr;
 use crate::paint_section::PaintSection;
-use crate::thumbs::{AppThumbKey, SPHERE_DEFAULT_METALLIC, SPHERE_DEFAULT_ROUGHNESS, paint_material_sphere};
+use crate::thumbs::{AppThumbKey, SPHERE_DEFAULT_METALLIC, SPHERE_DEFAULT_ROUGHNESS, paint_material_sphere, paint_material_sphere_with_light};
 
 /// The base colour the preview shows while the tool paints no Base Color
 const PREVIEW_FALLBACK_BASE_COLOR: [f32; 3] = [0.8; 3];
@@ -137,19 +138,77 @@ pub(crate) fn brush_preview_band(app: &TextureCraftApp, ui: &mut Ui) {
     // PLAN: assumed `AppThumbKey::brush(picture: BrushPicture, place: &'static str)` (decision 29, assets-w6)
     let stroke = AppThumbKey::brush(BrushPicture::stroke(brush, alpha, look.stroke.clone()), "properties.band");
 
-    Stack::new().surface(SurfaceKind::Canvas).fill_width().show(ui, |ui, _| {
+    let interactive = app.session.tool.tool == texturecraft_engine::Tool::Paint;
+    let band_id = ui.scope_id().with("properties.brush_preview_band");
+    let shown = Stack::new().id_salt(band_id).surface(SurfaceKind::Canvas).fill_width().show(ui, |ui, _| {
         Picture::painter(tr("Brush preview"), ThumbAspect::SQUARE, |cx, rect| {
             let half_width = rect.width() * 0.5;
-            // The store fits the stroke picture inside its cell at the picture's own aspect
-            app.thumbs.paint(cx, Rect::from_min_size(rect.min, vec2(half_width, rect.height())), &stroke);
-            if let Some(sphere) = look.sphere {
-                let center = pos2(rect.left() + half_width * 1.5, rect.center().y);
-                paint_material_sphere(&cx.painter, center, rect.height() * SPHERE_HEIGHT_SHARE, sphere.base_color, sphere.metallic, sphere.roughness);
+            if !interactive {
+                // The store fits the example stroke inside its cell at the picture's own aspect.
+                app.thumbs.paint(cx, Rect::from_min_size(rect.min, vec2(half_width, rect.height())), &stroke);
+                if let Some(sphere) = look.sphere {
+                    let center = pos2(rect.left() + half_width * 1.5, rect.center().y);
+                    paint_material_sphere(&cx.painter, center, rect.height() * SPHERE_HEIGHT_SHARE, sphere.base_color, sphere.metallic, sphere.roughness);
+                }
             }
         })
         .extent(PictureSize::Band)
         .show(ui);
     });
+
+    if !interactive {
+        return;
+    }
+
+    // Panel measures its header strip before the real run, reusing the region's stable scope at a different rect.
+    // Keep the reset row's size but leave the transient interactions for the real pass, or egui reports an ID clash.
+    if ui.is_sizing_pass() {
+        let _ = ui.button(tr("Reset brush preview"));
+        return;
+    }
+
+    let rect = shown.rect;
+    let half_width = rect.width() * 0.5;
+    let stroke_rect = Rect::from_min_size(rect.min, vec2(half_width, rect.height()));
+    let stroke_response = ui.interact(stroke_rect, band_id.with("test_stroke"), Sense::click_and_drag());
+    let reset = ui.button(tr("Reset brush preview")).clicked();
+    if reset {
+        ui.data_mut(|data| data.get_temp_mut_or_default::<TestStroke>(stroke_response.id).clear());
+    }
+    let test_stroke = TestStroke::update(ui, &stroke_response);
+    stroke_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, tr("Test stroke")));
+    stroke_response.clone().on_hover_text(tr("Draw a temporary test stroke here."));
+
+    let tint = look.stroke.clone();
+    let tint_at = move |across: f32| match &tint {
+        StrokeTint::Flat(color) => *color,
+        StrokeTint::MaskGray(samples) => {
+            let index = ((across * samples.len() as f32) as usize).min(samples.len().saturating_sub(1));
+            [samples.get(index).copied().unwrap_or(u8::MAX); 3]
+        }
+    };
+    let painter = ui.painter_at(stroke_rect);
+    BrushStrokePreview::paint_stroke(ui.ctx(), &painter, stroke_rect, (brush, alpha), tint_at, Some((&test_stroke, stroke_response.id)));
+    if stroke_response.has_focus() {
+        painter.rect_stroke(stroke_rect, 2.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
+    }
+
+    if let Some(sphere) = look.sphere {
+        let center = pos2(rect.left() + half_width * 1.5, rect.center().y);
+        let light_rect = Rect::from_center_size(center, vec2(rect.height() * SPHERE_HEIGHT_SHARE * 2.0, rect.height() * SPHERE_HEIGHT_SHARE * 2.0))
+            .intersect(Rect::from_min_max(stroke_rect.right_top(), rect.max));
+        let light_response = ui.interact(light_rect, band_id.with("preview_light"), Sense::click_and_drag());
+        let light = preview_light::update(ui, &light_response, reset);
+        paint_material_sphere_with_light(
+            ui.painter(),
+            center,
+            rect.height() * SPHERE_HEIGHT_SHARE,
+            sphere.base_color,
+            sphere.metallic,
+            sphere.roughness,
+            light,
+        );
+    }
 }
 
 #[cfg(test)]

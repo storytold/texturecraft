@@ -18,6 +18,7 @@ mod bake_sync;
 mod baking_log;
 mod brush_cursor_2d;
 mod brush_drag;
+mod brush_preview_interaction;
 mod brush_section_reset;
 mod camera_views;
 mod clone_source_view;

@@ -1,10 +1,83 @@
 //! The stroke picture of the paint tool's brush preview: the current brush's own stamps along a hand-drawn gesture
 
-use egui::{ColorImage, vec2};
+use std::sync::{Arc, Weak};
+
+use egui::{Color32, ColorImage, Context, Event, Id, Painter, PointerButton, Pos2, Rect, Response, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use texturecraft_engine::compose::ImageRes;
 use texturecraft_engine::paint::BrushSettings;
 
 use crate::preview_image::stroke_strip;
+
+pub(crate) mod preview_light;
+mod test_stroke;
+pub(crate) use test_stroke::TestStroke;
+
+/// The primary gesture captured by one preview widget.
+#[derive(Default)]
+struct PreviewPointer {
+    started: bool,
+    held: bool,
+    finished: bool,
+    /// The primary press in global coordinates, used when the drag is captured.
+    origin: Option<Pos2>,
+}
+
+#[derive(Clone, Copy)]
+struct PreviewCapture {
+    frame: u64,
+    held: bool,
+    origin: Pos2,
+}
+
+impl PreviewPointer {
+    fn read(ui: &Ui, response: &Response) -> Self {
+        let id = response.id.with("preview_pointer");
+        let (focused, interrupted, press, down) = ui.input(|input| {
+            // A frame can end focused after a loss. Start only from a new press after focus returned
+            let events = &input.raw.events;
+            let loss = events.iter().rposition(|event| matches!(event, Event::WindowFocused(false)));
+            let events = match loss {
+                None => events.as_slice(),
+                Some(index) => {
+                    let later = &events[index + 1..];
+                    later.iter().position(|event| matches!(event, Event::WindowFocused(true))).map_or(&[][..], |regain| &later[regain + 1..])
+                }
+            };
+            let press = events.iter().rev().find_map(|event| match *event {
+                Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => Some(pos),
+                _ => None,
+            });
+            (input.focused, loss.is_some(), press, input.pointer.primary_down())
+        });
+        let pressed = press.is_some();
+        if !focused || !response.enabled() || (interrupted && !pressed) {
+            ui.data_mut(|data| data.remove::<PreviewCapture>(id));
+            return Self::default();
+        }
+
+        let held_here = down && response.is_pointer_button_down_on();
+        let clicked = response.clicked_by(PointerButton::Primary);
+        let stopped = response.drag_stopped_by(PointerButton::Primary);
+        let frame = ui.ctx().cumulative_frame_nr();
+        ui.data_mut(|data| {
+            // A hidden preview misses input. Egui can still report its old capture when it returns
+            let previous = data.get_temp::<PreviewCapture>(id).filter(|last| !interrupted && frame.saturating_sub(last.frame) <= 1);
+            let captured = previous.is_some_and(|last| last.held);
+            let pending = previous.is_some_and(|last| !last.held);
+            let started = (pressed || pending) && (held_here || (!down && clicked));
+            let held = held_here && (started || captured);
+            let finished = captured && !down && (stopped || clicked);
+            let origin = press.or(previous.map(|last| last.origin));
+            // Egui can defer reporting the new capture when a release and press share a frame
+            if let Some(origin) = origin.filter(|_| held || (pressed && down)) {
+                data.insert_temp(id, PreviewCapture { frame, held, origin });
+            } else {
+                data.remove::<PreviewCapture>(id);
+            }
+            Self { started, held, finished, origin }
+        })
+    }
+}
 
 /// The stroke's margin from the edges of its half of the preview, in points
 const STROKE_MARGIN: f32 = 6.0;
@@ -23,10 +96,82 @@ const STROKE_PRESSURE: std::ops::RangeInclusive<f32> = 0.35..=1.0;
 const STROKE_WIDTH_PER_ROOT_SIZE: f32 = 70.0;
 const STROKE_WIDTH: std::ops::RangeInclusive<f32> = 2.0..=32.0;
 
+/// The rendered stroke and what it was rendered from, kept in egui's memory behind an `Arc` so a frame with the same brush reuses it without copying it
+pub(crate) struct BrushStrokePreview {
+    brush: BrushSettings,
+    stroke_revision: Option<u64>,
+    // A hidden picture keeps its texture without owning the decoded alpha
+    image: Option<Weak<ImageRes>>,
+    tints: Vec<[u8; 3]>,
+    size: [usize; 2],
+    pixels_per_point: f32,
+    texture: TextureHandle,
+}
+
+impl BrushStrokePreview {
+    /// Draw the example gesture or the temporary test stroke owned by this preview.
+    pub(crate) fn paint_stroke(
+        ctx: &Context,
+        painter: &Painter,
+        rect: Rect,
+        (brush, image): (&BrushSettings, Option<&Arc<ImageRes>>),
+        tint: impl Fn(f32) -> [u8; 3],
+        stroke: Option<(&TestStroke, Id)>,
+    ) {
+        let identity = stroke.map(|(stroke, id)| (id, stroke.revision()));
+        let render = |brush: &BrushSettings, image: Option<&ImageRes>, size, scale, tints: &[[u8; 3]]| match stroke {
+            Some((stroke, _)) if !stroke.is_empty() => stroke.render(brush, image, size, scale, tints),
+            _ => stroke_image(brush, image, size, scale, tints),
+        };
+        Self::paint_cached(ctx, painter, rect, ("brush_stroke_preview", identity), (brush, image), tint, render);
+    }
+
+    fn paint_cached(
+        ctx: &Context,
+        painter: &Painter,
+        rect: Rect,
+        (key, stroke): (&'static str, Option<(Id, u64)>),
+        (brush, image): (&BrushSettings, Option<&Arc<ImageRes>>),
+        tint: impl Fn(f32) -> [u8; 3],
+        render: impl FnOnce(&BrushSettings, Option<&ImageRes>, [usize; 2], f32, &[[u8; 3]]) -> ColorImage,
+    ) {
+        let pixels_per_point = ctx.pixels_per_point();
+        let size = [(rect.width() * pixels_per_point).round().max(1.0) as usize, (rect.height() * pixels_per_point).round().max(1.0) as usize];
+        let column_tint = |x: usize| tint((x as f32 + 0.5) / size[0] as f32);
+
+        // The docked panel and the right-click popup draw the same picture at their own widths: one cache each
+        let id = Id::unique(key).with(painter.layer_id()).with(stroke.map(|(id, _)| id));
+        let stroke_revision = stroke.map(|(_, revision)| revision);
+        let cached = ctx.data(|data| data.get_temp::<Arc<BrushStrokePreview>>(id)).filter(|preview| {
+            preview.brush == *brush
+                && preview.stroke_revision == stroke_revision
+                && preview.size == size
+                && preview.pixels_per_point == pixels_per_point
+                && preview.image.as_ref().map(Weak::as_ptr) == image.map(Arc::as_ptr)
+                && preview.tints.iter().enumerate().all(|(x, shown)| *shown == column_tint(x))
+        });
+
+        let texture = match cached {
+            Some(preview) => preview.texture.id(),
+            None => {
+                let tints: Vec<[u8; 3]> = (0..size[0]).map(column_tint).collect();
+                let picture = render(brush, image.map(|image| &**image), size, pixels_per_point, &tints);
+                let texture = ctx.load_texture(key, picture, TextureOptions::LINEAR);
+                let texture_id = texture.id();
+                let preview =
+                    BrushStrokePreview { brush: brush.clone(), stroke_revision, image: image.map(Arc::downgrade), tints, size, pixels_per_point, texture };
+                ctx.data_mut(|data| data.insert_temp(id, Arc::new(preview)));
+                texture_id
+            }
+        };
+        painter.image(texture, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+}
+
 /// The brush's stroke as a `size` image at `pixels_per_point`: a hand-drawn gesture as wide as the brush size, narrowed towards Minimum Size at its light start; column `x` in `tints[x]`
 pub(crate) fn stroke_image(brush: &BrushSettings, image: Option<&ImageRes>, size: [usize; 2], pixels_per_point: f32, tints: &[[u8; 3]]) -> ColorImage {
     let (width, height) = (size[0] as f32 / pixels_per_point, size[1] as f32 / pixels_per_point);
-    let stroke_width = (brush.size.max(0.0).sqrt() * STROKE_WIDTH_PER_ROOT_SIZE).clamp(*STROKE_WIDTH.start(), *STROKE_WIDTH.end());
+    let stroke_width = preview_width(brush);
     let inset = STROKE_MARGIN + stroke_width * 0.5;
     let span_y = (height - 2.0 * inset).max(0.0);
     let span = vec2((width - 2.0 * inset).clamp(0.0, span_y * STROKE_ASPECT), span_y);
@@ -41,6 +186,10 @@ pub(crate) fn stroke_image(brush: &BrushSettings, image: Option<&ImageRes>, size
     };
     let tint = |x: usize| tints.get(x).copied().unwrap_or([u8::MAX; 3]);
     stroke_strip(brush, image, size, radius, curve, tint)
+}
+
+fn preview_width(brush: &BrushSettings) -> f32 {
+    (brush.size.max(0.0).sqrt() * STROKE_WIDTH_PER_ROOT_SIZE).clamp(*STROKE_WIDTH.start(), *STROKE_WIDTH.end())
 }
 
 /// The point at `t` (0..1) along [`STROKE_PATH`], a Catmull-Rom spline through its points
