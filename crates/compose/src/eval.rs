@@ -100,7 +100,7 @@ pub struct Stencil {
     pub image: std::sync::Arc<crate::store::ImageRes>,
     /// Camera view-projection captured when the stroke started
     pub view_proj: texturecraft_geom::glam::Mat4,
-    /// Image placement in normalized device coordinates: center, half extents, rotation
+    /// Center and half extents in the projected plane's units (half view height), rotation in radians
     pub center: [f32; 2],
     pub half: [f32; 2],
     pub rotation: f32,
