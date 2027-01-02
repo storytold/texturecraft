@@ -52,7 +52,8 @@ pub(crate) fn cell<'a>(app: &'a TextureCraftApp, modes: &'a [Entry<String>]) -> 
                 Some(blend) => BlendPair::new(modes.to_vec(), &format!("{:?}", blend.mode), f64::from(blend.opacity) * 100.0),
                 None => BlendPair::new(modes.to_vec(), &format!("{:?}", BlendMode::Normal), 100.0).off(),
             };
-            Some(pair.name(&layer.name))
+            // The mode over the percent as text, a narrow column at the row's end ("Norm ⌄" over "100%")
+            Some(pair.arrangement(BlendArrangement::StackedText).name(&layer.name))
         }
         LayerRowKey::Effects(..) | LayerRowKey::MaskEffects(..) => {
             let (effect, in_mask) = effect_of(app, key)?;
