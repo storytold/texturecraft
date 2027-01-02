@@ -6,9 +6,42 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PackagingRoot 'nightly.ps1') -FunctionsOnly
 $sign = Join-Path $PackagingRoot 'sign.ps1'
+function Assert-Policy([bool] $Value, [string] $Message) { if (-not $Value) { throw $Message } }
+$signSource = Get-Content -LiteralPath $sign -Raw
+$versionMarker = "`$trustedSigningClientVersion = '1.0.95'"
+$hashMarker = "`$trustedSigningClientSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de070c2de86f28a59b2795d904d8a920f'"
+$uriMarker = '$packageUri = "https://api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/$trustedSigningClientVersion/microsoft.trusted.signing.client.$trustedSigningClientVersion.nupkg"'
+$downloadMarker = 'Invoke-WebRequest -Uri $packageUri -OutFile $pkg'
+$verifyMarker = '$actualPackageSha256 = (Get-FileHash -LiteralPath $pkg -Algorithm SHA256).Hash.ToLowerInvariant()'
+$comparisonMarker = 'if ($actualPackageSha256 -cne $trustedSigningClientSha256) {'
+$throwMarker = 'throw "Microsoft.Trusted.Signing.Client $trustedSigningClientVersion SHA-256 mismatch"'
+$extractMarker = 'Expand-Archive -Path $pkg'
+
+# Match the refusal as one block so an unrelated throw cannot satisfy the guard.
+function Test-ClientSource([string] $Source) {
+  $guard = @($comparisonMarker, $throwMarker, '}') -join "`n"
+  $previous = -1
+  foreach ($marker in @($versionMarker, $hashMarker, $uriMarker, $downloadMarker, $verifyMarker, $guard, $extractMarker)) {
+    $offset = $Source.IndexOf("`n$marker", [StringComparison]::Ordinal)
+    if ($offset -lt 0 -or $offset -le $previous) { return $false }
+    $previous = $offset
+  }
+  return $true
+}
+
+# Only inspect text, including the broken variants below. No package or credentials are needed.
+$signSource = ($signSource -split '\r?\n' | ForEach-Object { $_.Trim() }) -join "`n"
+Assert-Policy (Test-ClientSource $signSource) 'Expected pinned client URL, download and SHA-256 mismatch refusal before extraction'
+foreach ($marker in @($downloadMarker, $verifyMarker, $comparisonMarker, $throwMarker, $extractMarker)) {
+  Assert-Policy (-not (Test-ClientSource ($signSource.Replace($marker, '')))) "accepted missing step: $marker"
+}
+$wrongVersion = $signSource.Replace('$trustedSigningClientVersion/', '1.0.94/').Replace('$trustedSigningClientVersion.nupkg', '1.0.94.nupkg')
+Assert-Policy (-not (Test-ClientSource $wrongVersion)) 'accepted a URL pinned independently of the client version'
+$earlyExtraction = $signSource.Replace($verifyMarker, "$extractMarker`n$verifyMarker")
+Assert-Policy (-not (Test-ClientSource $earlyExtraction)) 'accepted extraction before verification'
+Write-Output 'PASS: trusted-signing-client-pinned-and-verified-before-extraction'
 $names = @('WINDOWS_CERTIFICATE','WINDOWS_CERTIFICATE_PASSWORD','AZURE_TENANT_ID','AZURE_CLIENT_ID','AZURE_CLIENT_SECRET','AZURE_SIGNING_ENDPOINT','AZURE_SIGNING_ACCOUNT','AZURE_CERT_PROFILE')
 function Clear-SigningFixtures { foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) } }
-function Assert-Policy([bool] $Value, [string] $Message) { if (-not $Value) { throw $Message } }
 function Invoke-Refusal([scriptblock] $Operation, [string] $Message) {
   $errorText = ''
   try { & $Operation | Out-Null } catch { $errorText = $_.Exception.Message }
