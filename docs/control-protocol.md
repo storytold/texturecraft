@@ -684,11 +684,16 @@ empty one; `agent_folders` names them. In the window:
   `bake_mesh_add`, `resource_import`, `material_save`, `material_load`, `textures_export`) take
   forward-slash paths relative to those folders, as without a window. `project_save` without a path
   saves the project's own file only when it is in the save folder.
-- The window itself refuses host paths in `command_run` (the same rules as above), File › Save and
+- The window itself refuses host paths in `command_run` (the same rules as above), the same command
+  ids through `ui_menu_invoke` (`file.*` except `file.close` and `file.removeUnused`, the `resource.*`
+  Resources Updater ids, `project.autosaves`, `project.autosave.discard`), File › Save and
   Save and Reduce File Size through `ui_menu_invoke`, `ui.set` of `prefs` (they name folders), and
   the commands that change files in the person's libraries (`brush.preset.store`, `.rename`,
   `.delete`, `export.preset.save`, `.remove`, `project.template.save`). Nothing in the settings
-  folder is opened or written, even when an agent folder holds it.
+  folder is opened or written, even when an agent folder holds it. `ui_menu_invoke` also refuses
+  `file.reimportMesh` (the menu reads the mesh file the project names; use `mesh_reimport`) and the
+  items that create a folder before they ask for a file (`project.sample`, `ui.saveAsTemplate`,
+  `ui.layout.save` and its `.painting`, `.rendering`, `.baking` forms).
 - An agent doesn't replace or close a project with unsaved changes (`project_open`, `mesh_import`,
   `file.close`, `project.new`, `project.sample`): it saves first, or asks the person. While a bake
   runs these are refused too, as is `command.run` of `file.open`, `file.new`, `file.close`,
